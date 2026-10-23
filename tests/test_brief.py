@@ -115,6 +115,27 @@ class BriefFlowTest(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertEqual(self.studio.store.get(p['id'])['brief']['id'], latest['brief']['id'])
 
+    def test_approving_unrelated_rule_preserves_direct_font_adjustment(self):
+        from studio.brief import validated_candidates
+        p = self.studio.import_brief(self.project['id'], {'name':'문서.md','text':'말투는 존댓말.'})
+        rows = validated_candidates(p['brief'], {'candidates':[{'category':'tone','rule':'존댓말','quote':'말투는 존댓말.','settings':{}}]})
+        def manual(q):
+            q['brief']['candidates']=rows
+            q['style']['fontSize']=64
+        self.studio.store.mutate(p['id'], manual)
+        saved=self.studio.approve_style(p['id'], {'documentId':p['brief']['id'],'selections':[{'id':rows[0]['id']}]})
+        self.assertEqual(saved['style']['fontSize'],64)
+
+    def test_removing_rule_preserves_later_manual_override_of_its_color(self):
+        from studio.brief import validated_candidates
+        p=self.studio.import_brief(self.project['id'], {'name':'문서.md','text':'자막은 노란색.'})
+        rows=validated_candidates(p['brief'],{'candidates':[{'category':'caption','rule':'노란색','quote':'자막은 노란색.','settings':{'captionColor':'#ffcc00'}}]})
+        self.studio.store.mutate(p['id'],lambda q:q['brief'].update(candidates=rows))
+        self.studio.approve_style(p['id'],{'documentId':p['brief']['id'],'selections':[{'id':rows[0]['id']}]})
+        self.studio.store.mutate(p['id'],lambda q:q['style'].update(captionColor='#88aaff'))
+        saved=self.studio.approve_style(p['id'],{'documentId':p['brief']['id'],'selections':[]})
+        self.assertEqual(saved['style']['captionColor'],'#88aaff')
+
 
 if __name__ == '__main__':
     unittest.main()

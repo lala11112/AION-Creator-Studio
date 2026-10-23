@@ -57,6 +57,7 @@ export default function AionApp() {
     Record<string, { checked: boolean; rule: string }>
   >({});
   const [dirty, setDirty] = useState(false),
+    [docDirty, setDocDirty] = useState(false),
     [busy, setBusy] = useState(false),
     [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState(""),
@@ -65,7 +66,8 @@ export default function AionApp() {
       "대사는 유지하고, 중요한 동작이 잘 보이게 구도를 정리해 주세요.",
     );
   const [viewer, setViewer] = useState<"video" | "board">("video"),
-    [clipTime, setClipTime] = useState(0);
+    [clipTime, setClipTime] = useState(0),
+    [trimReset, setTrimReset] = useState(0);
   const video = useRef<HTMLVideoElement>(null),
     projectRef = useRef<AionProject | null>(null);
   projectRef.current = project;
@@ -109,6 +111,7 @@ export default function AionApp() {
       setSceneId(project.scenes[0]?.id || "");
       setDocName(project.brief?.name || "채널 기획.md");
       setDocText(project.brief?.text || "");
+      setDocDirty(false);
     }
   }, [project?.id]);
   useEffect(() => {
@@ -119,9 +122,9 @@ export default function AionApp() {
           b.candidates.map((c) => [
             c.id,
             {
-              checked:
-                b.approved.some((a) => a.id === c.id) ||
-                c.evidence === "document",
+              checked: b.appliedAt
+                ? b.approved.some((a) => a.id === c.id)
+                : c.evidence === "document",
               rule: b.approved.find((a) => a.id === c.id)?.rule || c.rule,
             },
           ]),
@@ -164,6 +167,7 @@ export default function AionApp() {
   async function act(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
+    setMessage("");
     try {
       await fn();
     } catch (e) {
@@ -186,11 +190,27 @@ export default function AionApp() {
   }
   async function save(p = project) {
     if (!p) throw Error("프로젝트를 먼저 만들어 주세요.");
-    const saved = await api<AionProject>(`/api/projects/${p.id}`, "PUT", {
+    if (
+      docDirty &&
+      (!docName.trim() ||
+        docName.length > 200 ||
+        !docText.trim() ||
+        docText.length > 20000)
+    )
+      throw Error("문서 이름과 1~20,000자의 내용을 확인해 주세요.");
+    let saved = await api<AionProject>(`/api/projects/${p.id}`, "PUT", {
       project: p,
       expectedRevision: p.revision,
     });
     loadProject(saved);
+    if (docDirty) {
+      saved = await api<AionProject>(`/api/projects/${p.id}/brief`, "POST", {
+        name: docName,
+        text: docText,
+      });
+      loadProject(saved);
+      setDocDirty(false);
+    }
     setMessage("저장했어요.");
     return saved;
   }
@@ -209,7 +229,7 @@ export default function AionApp() {
     setMessage("");
   }
   async function create() {
-    if (project && dirty) await save();
+    if (project && (dirty || docDirty)) await save();
     const p = await api<AionProject>("/api/projects", "POST", {
       title: "나의 새 영상",
       mode: "script",
@@ -226,17 +246,20 @@ export default function AionApp() {
   }
   async function analyze() {
     if (!project) return;
-    await save();
-    const p = await api<AionProject>(
-      `/api/projects/${project.id}/brief`,
-      "POST",
-      { name: docName, text: docText },
-    );
-    loadProject(p);
+    let p = await save();
+    if (!p.brief) {
+      p = await api<AionProject>(`/api/projects/${p.id}/brief`, "POST", {
+        name: docName,
+        text: docText,
+      });
+      loadProject(p);
+    }
     await startJob("style-extract", {}, p);
   }
   async function approve() {
     if (!project?.brief) return;
+    if (docDirty)
+      throw Error("문서가 바뀌었습니다. 저장하고 스타일을 다시 분석해 주세요.");
     await save();
     const p = await api<AionProject>(
       `/api/projects/${project.id}/apply-style`,
@@ -287,16 +310,23 @@ export default function AionApp() {
       throw Error("20,000자 이내의 문서를 사용해 주세요.");
     setDocText(await file.text());
     setDocName(file.name);
+    setDocDirty(true);
     setMessage("문서를 읽었어요. AI로 스타일 찾기를 누르면 분석합니다.");
   }
   function trim(start: number, end: number) {
     try {
-      editScene((s) =>
-        editClip(s, start, end, source?.duration || Number.MAX_SAFE_INTEGER),
+      if (!scene) return;
+      const changed = editClip(
+        scene,
+        start,
+        end,
+        source?.duration || Number.MAX_SAFE_INTEGER,
       );
+      editScene(() => changed);
       setError("");
     } catch (e) {
       setError((e as Error).message);
+      setTrimReset((v) => v + 1);
     }
   }
   const styleControls = project && (
@@ -433,7 +463,11 @@ export default function AionApp() {
             <span>내 채널의 개성을, 다음 영상에도.</span>
           )}
           <span className="save-state">
-            {dirty ? "저장 전" : project ? "저장됨" : "로컬 제작 공간"}
+            {dirty || docDirty
+              ? "저장 전"
+              : project
+                ? "저장됨"
+                : "로컬 제작 공간"}
           </span>
         </div>
         <button
@@ -474,7 +508,7 @@ export default function AionApp() {
             <select
               aria-label="프로젝트 선택"
               value={project?.id || ""}
-              disabled={working || dirty}
+              disabled={working || dirty || docDirty}
               onChange={(e) =>
                 act(async () =>
                   loadProject(
@@ -607,12 +641,18 @@ export default function AionApp() {
                     <input
                       aria-label="문서 이름"
                       value={docName}
-                      onChange={(e) => setDocName(e.target.value)}
+                      onChange={(e) => {
+                        setDocName(e.target.value);
+                        setDocDirty(true);
+                      }}
                     />
                     <textarea
                       aria-label="기획 문서 내용"
                       value={docText}
-                      onChange={(e) => setDocText(e.target.value)}
+                      onChange={(e) => {
+                        setDocText(e.target.value);
+                        setDocDirty(true);
+                      }}
                       placeholder="기획·대본·편집 기준을 붙여 넣어 주세요. 말투나 자막 규칙이 적혀 있으면 더 구체적으로 제안할 수 있어요."
                     />
                     <div className="document-footer">
@@ -620,6 +660,7 @@ export default function AionApp() {
                         onClick={() => {
                           setDocText(sample);
                           setDocName("예시 채널 기획.md");
+                          setDocDirty(true);
                         }}
                       >
                         샘플 문서
@@ -712,6 +753,7 @@ export default function AionApp() {
                       <button
                         className="primary full"
                         onClick={() => act(approve)}
+                        disabled={docDirty}
                       >
                         확인한 스타일 적용
                       </button>
@@ -930,7 +972,7 @@ export default function AionApp() {
                           <label>
                             시작(초)
                             <input
-                              key={scene.id + "in" + scene.videoIn}
+                              key={scene.id + "in" + scene.videoIn + trimReset}
                               aria-label="시작 시간"
                               type="number"
                               step="0.1"
@@ -947,7 +989,9 @@ export default function AionApp() {
                           <label>
                             끝(초)
                             <input
-                              key={scene.id + "out" + scene.videoOut}
+                              key={
+                                scene.id + "out" + scene.videoOut + trimReset
+                              }
                               aria-label="끝 시간"
                               type="number"
                               step="0.1"

@@ -18,7 +18,7 @@ from .jobs import JobManager
 from .media import MediaEngine
 from .store import Conflict, Invalid, ProjectStore, atomic_json, now, uid
 from .youtube import YouTubeService
-from .brief import document_snapshot, apply_candidates
+from .brief import document_snapshot, reapply_candidates
 
 
 class Studio:
@@ -100,7 +100,8 @@ class Studio:
             document = project.get('brief') or {}
             if document.get('id') != data.get('documentId'):
                 raise Conflict('문서가 변경되었습니다. 최신 문서를 확인해 주세요.')
-            result = apply_candidates(document.get('baseStyle', project['style']), document.get('candidates', []), data.get('selections'))
+            result = reapply_candidates(project['style'], document.get('baseStyle', project['style']),
+                                        document.get('approved', []), document.get('candidates', []), data.get('selections'))
             project['style'] = result['style']
             document['approved'] = result['approved']
             document['appliedAt'] = now()

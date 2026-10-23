@@ -62,3 +62,20 @@ def apply_candidates(style, candidates, selections):
     for field, values in notes.items():
         updated[field] = '\n'.join(values)
     return {'style': validate_style(updated), 'approved': approved}
+
+
+def reapply_candidates(current, base, previous, candidates, selections):
+    """Remove only unchanged effects of the previous approval; retain manual edits."""
+    starting = copy.deepcopy(current)
+    old = apply_candidates(base, previous, [{'id': row['id'], 'rule': row['rule']} for row in previous])['style']
+    touched = set()
+    for row in previous:
+        touched.update(row['settings'])
+        touched.add(NOTES[row['category']])
+    for key in touched:
+        if starting.get(key) == old.get(key):
+            if key in base:
+                starting[key] = copy.deepcopy(base[key])
+            else:
+                starting.pop(key, None)
+    return apply_candidates(starting, candidates, selections)

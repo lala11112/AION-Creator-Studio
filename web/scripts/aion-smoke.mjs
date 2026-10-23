@@ -38,8 +38,10 @@ try {
   if(saved.brief.text!==original.brief.text||JSON.stringify(saved.scenes.map(s=>s.script))!==JSON.stringify(original.scenes.map(s=>s.script)))throw Error('Source text changed');
   check('approval preserves document and authored scripts');
   await page.getByLabel('자막 색',{exact:true}).fill('#ffcf69');
-  await page.getByRole('button',{name:'다음 영상에도 사용',exact:true}).click();
-  await expect(page.getByText('다음 영상에서도 선택할 수 있게 저장했어요.',{exact:true})).toBeVisible();
+  const previousStyles=await (await page.request.get('/api/styles')).json();
+  const reusable=previousStyles.find(s=>s.style.captionColor==='#ffcf69');
+  if(reusable){await page.getByLabel('저장된 스타일',{exact:true}).selectOption(reusable.id);await page.getByRole('button',{name:'저장',exact:true}).click();await expect(page.getByText('저장했어요.',{exact:true})).toBeVisible();}
+  else {await page.getByRole('button',{name:'다음 영상에도 사용',exact:true}).click();await expect(page.getByText('다음 영상에서도 선택할 수 있게 저장했어요.',{exact:true})).toBeVisible();}
   const styles=await (await page.request.get('/api/styles')).json();
   if(!styles.some(s=>s.style.captionColor==='#ffcf69'))throw Error('Reusable style was not saved');
   await page.reload();
@@ -79,7 +81,9 @@ try {
   const downloadPromise=page.waitForEvent('download');
   await page.getByRole('link',{name:'↓ MP4 저장',exact:true}).click();
   const download=await downloadPromise;
-  const output=resolve(root,'exports','AION-real-footage-30s-v01.mp4');
+  let version=1;
+  while(existsSync(resolve(root,'exports',`AION-real-footage-30s-v${String(version).padStart(2,'0')}.mp4`)))version++;
+  const output=resolve(root,'exports',`AION-real-footage-30s-v${String(version).padStart(2,'0')}.mp4`);
   mkdirSync(resolve(root,'exports'),{recursive:true});
   if(existsSync(output))throw Error('Output already exists; refusing overwrite');
   await download.saveAs(output);
