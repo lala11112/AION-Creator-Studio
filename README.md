@@ -1,4 +1,16 @@
-# 하이작 Creator Studio
+# AION Creator Studio · 멘토링 데모
+
+2026-10-23 별도 개발본입니다. 상위 폴더의 `Start-AION.cmd`로 실행합니다. 기본 데이터는 상위 `.runtime/demo-data`이며 기존 HaijakCreatorStudio 데이터와 분리됩니다.
+
+현재 UI: TXT/Markdown/붙여넣기 → 실제 AI 스타일 후보·원문 근거 → 확인 적용·재사용 → 장면 대본·실제 촬영본·트림·자막 → 실제 MP4 렌더·재생·저장. PDF 직접 입력은 아직 제공하지 않습니다.
+
+`prepare_demo.py`는 기존 실제 개발 녹화를 새 데모 프로젝트에 복사하는 최초 1회 준비 스크립트입니다. 이미 준비된 데모를 덮어쓰지 않습니다. `verify_demo_ai.py`는 실제 Codex 요청을 사용하므로 일반 시작 때 자동 실행하지 않습니다.
+
+검증: `.venv/Scripts/python.exe -B -m unittest discover -s tests`, `cd web && npm test && npm run build`. 이번 UI의 실제 브라우저 검증은 `node scripts/aion-smoke.mjs`입니다. 이 검증은 준비된 데모를 수정·복원하고 새 영상 파일을 만듭니다. 기존 `npm run test:e2e`는 보존된 구 UI 시험입니다.
+
+이하 내용은 가져온 엔진의 기존 기능 설명입니다. 현재 AION의 세 화면에 노출되지 않은 YouTube·방송 하이라이트 등은 이번 데모의 검증 범위가 아닙니다.
+
+## 기존 엔진 참고
 
 내 대본·콘티·새 촬영 파일과 방송 하이라이트를 한 작업 공간에서 편집하는 로컬 앱입니다. 모든 원본은 앱 프로젝트에 복사하며, 출력은 새 MP4로 저장합니다.
 

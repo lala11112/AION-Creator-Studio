@@ -13,7 +13,7 @@ from studio.instance import InstanceLock
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Haijak Creator Studio — local video workshop')
+    parser = argparse.ArgumentParser(description='AION Creator Studio — local mentoring demo')
     parser.add_argument('--data-dir', type=Path, help='App-owned projects and settings folder')
     parser.add_argument('--media-config', type=Path, help='Existing local media toolchain JSON')
     parser.add_argument('--port', type=int, default=0, help='Default: an available loopback port')
@@ -24,7 +24,7 @@ def main():
     if sys.version_info < (3, 11):
         parser.error('Python 3.11 or newer is required.')
     app_root = Path(__file__).resolve().parent
-    data_root = args.data_dir or Path(os.environ.get('LOCALAPPDATA', Path.home() / '.local/share')) / 'HaijakCreatorStudio'
+    data_root = args.data_dir or app_root.parent / '.runtime' / 'demo-data'
     try:
         with InstanceLock(data_root):
             return run(args, app_root, data_root)
@@ -50,7 +50,7 @@ def run(args, app_root, data_root):
     url = f'http://127.0.0.1:{server.server_port}/?token={server.launch_token}'
     if args.session_file:
         atomic_json(args.session_file.resolve(), {'pid': os.getpid(), 'url': url, 'port': server.server_port, 'dataDirectory': str(data_root.resolve())})
-    print('Haijak Creator Studio', flush=True)
+    print('AION Creator Studio', flush=True)
     print(url, flush=True)
     print('Keep this window open. Press Ctrl+C to close this instance.', flush=True)
     if not args.no_browser:

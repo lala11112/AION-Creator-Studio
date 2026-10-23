@@ -18,6 +18,7 @@ from .jobs import JobManager
 from .media import MediaEngine
 from .store import Conflict, Invalid, ProjectStore, atomic_json, now, uid
 from .youtube import YouTubeService
+from .brief import document_snapshot, apply_candidates
 
 
 class Studio:
@@ -85,6 +86,26 @@ class Studio:
             raise Invalid('장면을 찾지 못했습니다.')
         return scene
 
+    def import_brief(self, project_id, data):
+        document = document_snapshot(data.get('name', ''), data.get('text', ''))
+        def apply(project):
+            if project.get('brief'):
+                project.setdefault('briefHistory', []).append(project['brief'])
+            document['baseStyle'] = copy.deepcopy(project['style'])
+            project['brief'] = document
+        return self.store.mutate(project_id, apply)
+
+    def approve_style(self, project_id, data):
+        def apply(project):
+            document = project.get('brief') or {}
+            if document.get('id') != data.get('documentId'):
+                raise Conflict('문서가 변경되었습니다. 최신 문서를 확인해 주세요.')
+            result = apply_candidates(document.get('baseStyle', project['style']), document.get('candidates', []), data.get('selections'))
+            project['style'] = result['style']
+            document['approved'] = result['approved']
+            document['appliedAt'] = now()
+        return self.store.mutate(project_id, apply)
+
     @staticmethod
     def check_cancel(cancel):
         if cancel.is_set():
@@ -97,6 +118,19 @@ class Studio:
         job_output = store.project_dir(project_id) / 'work' / uid()
 
         def run(progress, cancel):
+            if kind == 'style-extract':
+                document = snapshot.get('brief')
+                if not document:
+                    raise Invalid('기획 문서를 먼저 불러와 주세요.')
+                candidates = ai.extract_style(document, progress=progress, cancel=cancel)
+                self.check_cancel(cancel)
+                def apply(project):
+                    if (project.get('brief') or {}).get('id') != document['id']:
+                        raise Conflict('분석 중 문서가 바뀌었습니다. 새 문서로 다시 요청해 주세요.')
+                    project['brief']['candidates'] = candidates
+                    project['brief']['analyzedAt'] = now()
+                store.mutate(project_id, apply)
+                return {'candidates': candidates}
             if kind == 'preview':
                 asset_id = data['assetId']
                 source = store.resolve_asset(project_id, asset_id)
@@ -141,7 +175,7 @@ class Studio:
                     current = self.scene(project, scene['id'])
                     current.setdefault('storyboards', []).append(board)
                     # Preserve a selection the user changed while generation was running.
-                    if current.get('imageAssetId') == scene.get('imageAssetId'):
+                    if not data.get('candidateOnly') and current.get('imageAssetId') == scene.get('imageAssetId'):
                         current['imageAssetId'] = asset['id']
                 store.mutate(project_id, apply)
                 return {'assetId': asset['id'], 'storyboard': board, 'actual': result.get('actual', False)}
@@ -309,10 +343,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         asset, _ = store.add_stream(pid, query.get('name', [''])[0], query.get('kind', [''])[0], self.rfile, int(self.headers.get('Content-Length', '0')))
                         return self.json(app.asset_metadata(pid, asset))
                     data = self.data()
+                    if action == 'brief':
+                        return self.json(app.import_brief(pid, data))
+                    if action == 'apply-style':
+                        return self.json(app.approve_style(pid, data))
                     if action == 'import':
                         asset, _ = store.import_asset(pid, Path(data['path']))
                         return self.json(app.asset_metadata(pid, asset))
-                    if action in ('scene-plan', 'storyboard', 'transcribe', 'highlights', 'render', 'upload', 'preview'):
+                    if action in ('style-extract', 'scene-plan', 'storyboard', 'transcribe', 'highlights', 'render', 'upload', 'preview'):
                         return self.json({'job': app.project_job(pid, action, data)}, 202)
                 if parts[3:] == ['upload', 'prepare'] and method == 'POST':
                     data = self.data()

@@ -201,8 +201,11 @@ class ProjectStore:
                 raise Conflict('다른 창이나 작업에서 변경했습니다. 다시 불러온 뒤 변경해 주세요.')
             value = copy.deepcopy(value)
             # Public project edits cannot change file locations, provenance or completed exports.
-            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports'):
-                value[key] = copy.deepcopy(current[key])
+            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory'):
+                if key in current:
+                    value[key] = copy.deepcopy(current[key])
+                else:
+                    value.pop(key, None)
             return self._write(current, value)
 
     def mutate(self, project_id, transform):

@@ -1,5 +1,44 @@
 import type { Caption, Highlight, Scene, Project, Metadata } from "./types";
 export const uid = () => crypto.randomUUID();
+export function withSceneCaption(scene: Scene, text: string): Scene {
+  return {
+    ...scene,
+    captions: text.trim()
+      ? [
+          {
+            id: scene.captions[0]?.id || uid(),
+            start: 0,
+            end: scene.duration,
+            text,
+          },
+        ]
+      : [],
+  };
+}
+export function editClip(
+  scene: Scene,
+  start: number,
+  end: number,
+  sourceDuration: number,
+): Scene {
+  if (
+    ![start, end, sourceDuration].every(Number.isFinite) ||
+    start < 0 ||
+    end <= start ||
+    end > sourceDuration
+  )
+    throw new Error("원본 영상 범위 안에서 시작·끝 시간을 정해 주세요.");
+  const duration = end - start;
+  return {
+    ...scene,
+    videoIn: start,
+    videoOut: end,
+    duration,
+    captions: scene.captions
+      .filter((c) => c.start < duration)
+      .map((c) => ({ ...c, end: Math.min(c.end, duration) })),
+  };
+}
 export function newScene(): Scene {
   return {
     id: uid(),
