@@ -82,6 +82,20 @@ class PlanningTests(unittest.TestCase):
         with self.assertRaises(Invalid):
             app.set_settings({'uiFontFamily':'some unavailable font'})
 
+    def test_edited_proposals_survive_switching_and_archive(self):
+        first = self.chat.begin(self.p['id'], 'codex', 'first', 'packet', None)
+        self.chat.finish(self.p['id'], first['id'], {'reply':'답변','draft':'원래 초안1'}, {})
+        second = self.chat.begin(self.p['id'], 'codex', 'second', 'packet', None)
+        self.chat.finish(self.p['id'], second['id'], {'reply':'답변','draft':'원래 초안2'}, {})
+        self.chat.scratch(self.p['id'], {'text':'','selected':first['id'],'draft':'내가 수정한 첫 초안'})
+        self.chat.scratch(self.p['id'], {'text':'','selected':second['id'],'draft':'내가 수정한 둘째 초안'})
+        messages = self.chat.read(self.p['id'])['messages']
+        self.assertEqual(messages[1].get('editedDraft'), '내가 수정한 첫 초안')
+        archived = self.chat.archive(self.p['id'])['archives'][-1]['messages']
+        self.assertEqual(archived[1].get('editedDraft'), '내가 수정한 첫 초안')
+        self.assertEqual(archived[3].get('editedDraft'), '내가 수정한 둘째 초안')
+        self.assertEqual(archived[1]['draft'], '원래 초안1')
+
 
 class FontTests(unittest.TestCase):
     def test_bundled_font_is_available_and_resolved(self):

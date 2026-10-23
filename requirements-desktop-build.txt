@@ -1,0 +1,3 @@
+# Install only in app/.venv, never the global Python environment.
+Pillow==12.3.0
+pyinstaller==6.22.3

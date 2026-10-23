@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--session-file', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--owner-token', help=argparse.SUPPRESS)
     parser.add_argument('--watch-stdin', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--parent-pid', type=int, help=argparse.SUPPRESS)
     parser.add_argument('--check', action='store_true', help='Check local installation without launching a server')
     args = parser.parse_args()
     if args.watch_stdin:
@@ -52,6 +53,9 @@ def run(args, app_root, data_root):
         studio.jobs.shutdown()
         return 1
     server = make_server(studio, args.port)
+    if args.parent_pid:
+        from studio.lifecycle import watch_owner
+        watch_owner(args.parent_pid, server.shutdown)
     url = f'http://127.0.0.1:{server.server_port}/?token={server.launch_token}'
     if args.session_file:
         atomic_json(args.session_file.resolve(), {'pid': os.getpid(), 'url': url, 'port': server.server_port, 'dataDirectory': str(data_root.resolve()), 'ownerToken':args.owner_token})

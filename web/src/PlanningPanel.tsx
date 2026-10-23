@@ -9,6 +9,7 @@ type Message = {
   provider: Provider;
   status: string;
   draft?: string;
+  editedDraft?: string;
   error?: string;
   jobId?: string;
   baseDocumentId?: string | null;
@@ -17,7 +18,7 @@ type Message = {
 type Conversation = {
   messages: Message[];
   archives: { createdAt: string; messages: Message[] }[];
-  scratch?: {text:string;selected:string;draft:string};
+  scratch?: { text: string; selected: string; draft: string };
 };
 const names = { codex: "Codex", claude: "Claude", gemini: "Antigravity" };
 
@@ -60,7 +61,8 @@ export default function PlanningPanel({
   const proposal = conversation.messages.find((m) => m.id === selected);
   const stale =
     proposal && (proposal.baseDocumentId || null) !== (documentId || null);
-  const [scratchReady,setScratchReady] = useState(false);
+  const [scratchReady, setScratchReady] = useState(false);
+  const [scratchSaving, setScratchSaving] = useState(true);
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const scratchRevision = useRef(0);
   useEffect(() => {
@@ -76,7 +78,9 @@ export default function PlanningPanel({
       .then((c) => {
         if (active) {
           setConversation(c);
-          setText(c.scratch?.text||'');setSelected(c.scratch?.selected||'');setDraft(c.scratch?.draft||'');
+          setText(c.scratch?.text || "");
+          setSelected(c.scratch?.selected || "");
+          setDraft(c.scratch?.draft || "");
           setScratchReady(true);
         }
       })
@@ -88,13 +92,36 @@ export default function PlanningPanel({
     };
   }, [projectId]);
   useEffect(() => {
-    if(!scratchReady)return;
-    const revision=++scratchRevision.current;
+    if (!scratchReady) return;
+    const revision = ++scratchRevision.current;
     onDirty(true);
-    const timer=setTimeout(()=>{
-      saveQueue.current=saveQueue.current.catch(()=>{}).then(()=>api(`/api/projects/${projectId}/planning-scratch`,'POST',{text,selected,draft})).then(()=>{if(revision===scratchRevision.current)onDirty(false);}).catch(e=>setError(e.message));
-    },300);
-    return()=>clearTimeout(timer);
+    setScratchSaving(true);
+    const timer = setTimeout(() => {
+      saveQueue.current = saveQueue.current
+        .catch(() => {})
+        .then(() =>
+          api(`/api/projects/${projectId}/planning-scratch`, "POST", {
+            text,
+            selected,
+            draft,
+          }),
+        )
+        .then(() => {
+          if (selected)
+            setConversation((c) => ({
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === selected ? { ...m, editedDraft: draft } : m,
+              ),
+            }));
+          if (revision === scratchRevision.current) {
+            onDirty(false);
+            setScratchSaving(false);
+          }
+        })
+        .catch((e) => setError(e.message));
+    }, 300);
+    return () => clearTimeout(timer);
   }, [text, selected, draft, scratchReady]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
@@ -146,8 +173,9 @@ export default function PlanningPanel({
     }
   }
   function select(message: Message) {
+    if (message.id === selected || scratchSaving) return;
     setSelected(message.id);
-    setDraft(message.draft || "");
+    setDraft(message.editedDraft ?? message.draft ?? "");
   }
   return (
     <div className="planning-layout">
@@ -170,7 +198,12 @@ export default function PlanningPanel({
         </div>
         <div className="conversation-tools">
           <button
-            disabled={!!pending || busy || !conversation.messages.length}
+            disabled={
+              !!pending ||
+              busy ||
+              scratchSaving ||
+              !conversation.messages.length
+            }
             onClick={async () => {
               setBusy(true);
               try {
@@ -263,14 +296,18 @@ export default function PlanningPanel({
               )}
               {m.error && <p className="chat-error">{m.error}</p>}
               {m.draft && archiveIndex < 0 && (
-                <button className="draft-button" onClick={() => select(m)}>
+                <button
+                  className="draft-button"
+                  disabled={scratchSaving}
+                  onClick={() => select(m)}
+                >
                   기획 초안 검토 →
                 </button>
               )}
               {!!m.draft && archiveIndex >= 0 && (
                 <details>
                   <summary>당시 기획 초안 보기</summary>
-                  <pre>{m.draft}</pre>
+                  <pre>{m.editedDraft ?? m.draft}</pre>
                 </details>
               )}
             </article>
@@ -295,6 +332,7 @@ export default function PlanningPanel({
           </label>
           <textarea
             aria-label="AI에게 기획 메시지"
+            disabled={!scratchReady}
             placeholder="어떤 영상을 만들고 싶은지 이야기해 주세요…"
             value={text}
             maxLength={3000}
@@ -340,7 +378,7 @@ export default function PlanningPanel({
             )}
             <button
               className="primary full"
-              disabled={busy || !!stale || !draft.trim()}
+              disabled={busy || scratchSaving || !!stale || !draft.trim()}
               onClick={async () => {
                 setBusy(true);
                 setError("");

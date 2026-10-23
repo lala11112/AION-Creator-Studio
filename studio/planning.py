@@ -115,6 +115,7 @@ class PlanningStore:
             if data['messages']:
                 data.setdefault('archives', []).append({'createdAt':now(), 'messages':data['messages']})
             data['messages'] = []
+            data['scratch'] = {'text':data.get('scratch',{}).get('text',''), 'selected':'', 'draft':''}
             atomic_json(self._path(project_id), data)
             return data
 
@@ -129,6 +130,11 @@ class PlanningStore:
             saved[key] = value
         with self.lock:
             data = self.read(project_id)
+            if saved['selected']:
+                message = next((m for m in data['messages'] if m['id']==saved['selected'] and m['role']=='assistant' and m['status']=='complete'),None)
+                if not message:
+                    raise Invalid('현재 대화의 완료된 초안을 선택해 주세요.')
+                message['editedDraft'] = saved['draft']
             data['scratch'] = saved
             atomic_json(self._path(project_id), data)
         return saved

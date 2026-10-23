@@ -1,5 +1,15 @@
 # AION Creator Studio · 멘토링 데모
 
+## Windows PC 앱 (현재)
+
+상위 폴더 `AION Creator Studio.lnk` 또는 `Start-AION.cmd`로 실행합니다. `desktop/dist/AION Creator Studio-win32-x64/AION Creator Studio.exe`가 별도 앱 창과 Python 엔진을 관리합니다. 기본 데이터는 계속 상위 `.runtime/demo-data`입니다.
+
+프리텐다드 기본, 화면·영상 자막 글꼴 별도 선택, 기존 Codex/Claude/Antigravity 구독 기획 채팅을 제공합니다. AI 초안은 직접 검토한 뒤 문서 새 버전으로 반영합니다. 연결 브리지는 이 PC의 기존 설치를 사용하며 계정 토큰을 복사하지 않습니다.
+
+다시 빌드하려면 `build-desktop.ps1`: UI → Python 엔진 → Electron 패키지 순서입니다. 개발 의존성은 `requirements-desktop-build.txt`, `web/package-lock.json`, `desktop/package-lock.json`에 고정했습니다. 네이티브 UI 검사는 `web/scripts/desktop-smoke.mjs`(실제 Codex 사용량 소비), 초안 회귀 검사는 `desktop-draft-regressions.mjs`(AI 호출 없음), 강제 종료 검사는 `desktop-lifecycle.mjs`입니다. 모두 별도 QA 데이터 폴더를 사용합니다.
+
+실행 파일/로그인/검증 범위의 상세 내용은 상위 `docs/2026-10-23-DESKTOP-DELIVERY.md`를 봅니다. 아래는 이전 브라우저 개발 실행 및 엔진 설명입니다.
+
 2026-10-23 별도 개발본입니다. 상위 폴더의 `Start-AION.cmd`로 실행합니다. 기본 데이터는 상위 `.runtime/demo-data`이며 기존 HaijakCreatorStudio 데이터와 분리됩니다.
 
 현재 UI: TXT/Markdown/붙여넣기 → 실제 AI 스타일 후보·원문 근거 → 확인 적용·재사용 → 장면 대본·실제 촬영본·트림·자막 → 실제 MP4 렌더·재생·저장. PDF 직접 입력은 아직 제공하지 않습니다.

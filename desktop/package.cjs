@@ -8,7 +8,7 @@ const { packager } = require('@electron/packager');
   if(!fs.existsSync(path.join(backend,'AionBackend.exe'))) throw Error('Build the Python backend first.');
   fs.writeFileSync(path.join(__dirname,'local-config.json'),JSON.stringify({projectRoot:path.resolve(root,'..')},null,2));
   const destinations=await packager({dir:__dirname,name:'AION Creator Studio',platform:'win32',arch:'x64',
-    out:path.join(__dirname,'dist'),overwrite:false,asar:true,prune:true,
+    out:path.join(__dirname,'dist'),overwrite:true,asar:true,prune:true,
     executableName:'AION Creator Studio',appBundleId:'kr.aion.creatorstudio',
     extraResource:[backend],ignore:[/^\/dist($|\/)/,/^\/package\.cjs$/, /^\/node_modules($|\/)/],
     win32metadata:{CompanyName:'AION',FileDescription:'AION Creator Studio',ProductName:'AION Creator Studio'}});

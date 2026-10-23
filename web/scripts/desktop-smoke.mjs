@@ -76,7 +76,7 @@ try{
 }catch(error){result.ok=false;result.failure=error.stack;console.error(error.message);}
 finally{
   if(instance){await instance.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>1;}).catch(()=>{});await instance.close().catch(()=>{});}
-  fs.writeFileSync(path.join(root,'reports','2026-10-23-desktop-native.json'),JSON.stringify(result,null,2));
+  fs.writeFileSync(path.join(root,'reports',process.env.AION_PACKAGED_EXE?'2026-10-23-desktop-native-packaged.json':'2026-10-23-desktop-native.json'),JSON.stringify(result,null,2));
 }
 console.log(JSON.stringify({ok:result.ok,checks:result.checks,errors:result.errors,failure:result.failure?.split('\n')[0]}));
 process.exitCode=result.ok?0:1;

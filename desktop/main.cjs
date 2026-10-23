@@ -30,7 +30,7 @@ async function startBackend() {
     ? path.join(process.resourcesPath, 'backend', 'AionBackend.exe')
     : path.resolve(__dirname, '..', '.venv', 'Scripts', 'python.exe');
   const args = app.isPackaged ? [] : [path.resolve(__dirname, '..', 'launch.py')];
-  args.push('--no-browser', '--data-dir', dataRoot, '--session-file', sessionPath, '--owner-token',ownerToken,'--watch-stdin');
+  args.push('--no-browser', '--data-dir', dataRoot, '--session-file', sessionPath, '--owner-token',ownerToken,'--watch-stdin','--parent-pid',String(process.pid));
   backend = spawn(executable, args, { cwd: path.dirname(executable), windowsHide:true,detached:true, stdio:['pipe','ignore','ignore'] });
   let failed = false;
   backend.on('error', () => { failed = true; });

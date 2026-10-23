@@ -2,6 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import os
+import threading
 
 _job = None
 
@@ -30,3 +31,22 @@ def own_process_tree():
         raise RuntimeError('PC 앱의 작업 프로세스 보호를 시작하지 못했습니다.')
     # Do not close it during normal cleanup; OS closure on process exit kills descendants.
     _job=handle
+
+def watch_owner(parent_pid, on_exit):
+    if os.name != 'nt':
+        return
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD]
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=kernel.OpenProcess(0x100000,False,parent_pid)
+    if not handle:
+        raise RuntimeError('PC 앱의 실행 상태를 확인하지 못했습니다.')
+    def wait():
+        try:
+            kernel.WaitForSingleObject(handle,0xFFFFFFFF)
+            on_exit()
+        finally:
+            kernel.CloseHandle(handle)
+    threading.Thread(target=wait,daemon=True).start()

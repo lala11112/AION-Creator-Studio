@@ -252,6 +252,10 @@ export default function AionApp() {
     setMessage("");
   }
   async function create() {
+    if (chatDirty)
+      throw Error(
+        "작성 중인 기획 메모를 저장하고 있어요. 잠시 후 다시 눌러 주세요.",
+      );
     if (project && (dirty || docDirty)) await save();
     const p = await api<AionProject>("/api/projects", "POST", {
       title: "나의 새 영상",
@@ -511,7 +515,7 @@ export default function AionApp() {
         >
           저장
         </button>
-        <button disabled={working} onClick={() => act(create)}>
+        <button disabled={working || chatDirty} onClick={() => act(create)}>
           ＋ 새 영상
         </button>
         <button onClick={() => setSettingsOpen(true)}>설정</button>
