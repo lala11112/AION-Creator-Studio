@@ -7,3 +7,9 @@ __pycache__/
 test-results/
 web/.test-tmp/
 *.tsbuildinfo
+desktop/node_modules/
+desktop/dist/
+desktop/local-config.json
+build/
+dist/
+*.spec

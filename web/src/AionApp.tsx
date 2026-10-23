@@ -8,6 +8,10 @@ import {
   withSceneCaption,
 } from "./state";
 import type { Bootstrap, Job, Project, Scene } from "./types";
+import { FontSelect, type FontOption } from "./FontSelect";
+import SettingsPanel from "./SettingsPanel";
+import PlanningPanel from "./PlanningPanel";
+import "./desktop.css";
 
 type Candidate = {
   id: string;
@@ -49,8 +53,13 @@ const sample =
 export default function AionApp() {
   const [boot, setBoot] = useState<Bootstrap | null>(null),
     [project, setProject] = useState<AionProject | null>(null);
-  const [tab, setTab] = useState<"style" | "scenes" | "export">("style"),
+  const [tab, setTab] = useState<"planning" | "style" | "scenes" | "export">(
+      "planning",
+    ),
     [sceneId, setSceneId] = useState("");
+  const [fonts, setFonts] = useState<FontOption[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chatDirty, setChatDirty] = useState(false);
   const [docName, setDocName] = useState("채널 기획.md"),
     [docText, setDocText] = useState("");
   const [choices, setChoices] = useState<
@@ -71,6 +80,20 @@ export default function AionApp() {
   const video = useRef<HTMLVideoElement>(null),
     projectRef = useRef<AionProject | null>(null);
   projectRef.current = project;
+  useEffect(() => {
+    api<{ fonts: FontOption[] }>("/api/fonts")
+      .then((r) => setFonts(r.fonts))
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--ui-font",
+      `"${boot?.settings.uiFontFamily || "Pretendard"}"`,
+    );
+  }, [boot?.settings.uiFontFamily]);
+  useEffect(() => {
+    window.aionDesktop?.setDirty(dirty || docDirty || chatDirty);
+  }, [dirty, docDirty, chatDirty]);
   const working = busy || (!!job && ["queued", "running"].includes(job.status));
   const scene =
     project?.scenes.find((s) => s.id === sceneId) || project?.scenes[0];
@@ -331,6 +354,14 @@ export default function AionApp() {
   }
   const styleControls = project && (
     <div className="style-controls">
+      <FontSelect
+        label="영상 자막 글꼴"
+        value={project.style.fontFamily}
+        fonts={fonts}
+        onChange={(family) =>
+          edit((p) => ({ ...p, style: { ...p.style, fontFamily: family } }))
+        }
+      />
       <label>
         자막 색
         <input
@@ -483,11 +514,13 @@ export default function AionApp() {
         <button disabled={working} onClick={() => act(create)}>
           ＋ 새 영상
         </button>
+        <button onClick={() => setSettingsOpen(true)}>설정</button>
       </header>
       <aside className="sidebar">
         <div className="workspace-label">제작 공간</div>
         {(
           [
+            ["planning", "✦", "기획 채팅"],
             ["style", "01", "내 스타일"],
             ["scenes", "02", "장면 콘티"],
             ["export", "03", "편집 · 내보내기"],
@@ -508,7 +541,7 @@ export default function AionApp() {
             <select
               aria-label="프로젝트 선택"
               value={project?.id || ""}
-              disabled={working || dirty || docDirty}
+              disabled={working || dirty || docDirty || chatDirty}
               onChange={(e) =>
                 act(async () =>
                   loadProject(
@@ -536,7 +569,9 @@ export default function AionApp() {
             <br />
             나만의 제작 공간
           </p>
-          <small>멘토링 데모 · 로컬 실행</small>
+          <small>
+            {window.aionDesktop ? "Windows 앱 · 로컬 저장" : "로컬 미리보기"}
+          </small>
         </div>
       </aside>
       <main>
@@ -610,6 +645,47 @@ export default function AionApp() {
           </div>
         ) : (
           <fieldset disabled={working}>
+            <div hidden={tab !== "planning"}>
+              <PlanningPanel
+                key={project.id}
+                projectId={project.id}
+                documentId={project.brief?.id}
+                documentText={docText}
+                provider={boot?.settings.chatProvider || "codex"}
+                onDirty={setChatDirty}
+                onProvider={(p) => {
+                  api<Bootstrap["settings"]>("/api/settings", "PUT", {
+                    chatProvider: p,
+                  })
+                    .then((settings) =>
+                      setBoot((b) => (b ? { ...b, settings } : b)),
+                    )
+                    .catch((e) => setError(e.message));
+                }}
+                onBeforeSend={async () => {
+                  if (dirty || docDirty) return save();
+                  return project;
+                }}
+                onApply={async (id, text) => {
+                  if (dirty || docDirty)
+                    throw Error(
+                      "현재 편집 중인 내용을 먼저 저장한 뒤 초안을 반영해 주세요.",
+                    );
+                  const p = await api<AionProject>(
+                    `/api/projects/${project.id}/planning-apply`,
+                    "POST",
+                    { messageId: id, text, name: "AI와 정리한 기획.md" },
+                  );
+                  loadProject(p);
+                  setDocName(p.brief!.name);
+                  setDocText(p.brief!.text);
+                  setDocDirty(false);
+                  setMessage(
+                    "기획 문서를 새 버전으로 저장했어요. 내 스타일에서 이어갈 수 있습니다.",
+                  );
+                }}
+              />
+            </div>
             {tab === "style" && (
               <>
                 <div className="page-heading">
@@ -763,7 +839,10 @@ export default function AionApp() {
                       {styleControls}
                       <div
                         className="caption-sample"
-                        style={{ color: project.style.captionColor }}
+                        style={{
+                          color: project.style.captionColor,
+                          fontFamily: project.style.fontFamily,
+                        }}
                       >
                         내가 정한 기준으로,
                         <br />내 채널답게.
@@ -1217,6 +1296,16 @@ export default function AionApp() {
           </fieldset>
         )}
       </main>
+      {settingsOpen && boot && (
+        <SettingsPanel
+          settings={boot.settings}
+          fonts={fonts}
+          onSettings={(settings) =>
+            setBoot((b) => (b ? { ...b, settings } : b))
+          }
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

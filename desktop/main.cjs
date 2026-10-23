@@ -1,0 +1,146 @@
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+
+const argument = name => process.argv.find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
+const localConfig = path.join(__dirname, 'local-config.json');
+const config = fs.existsSync(localConfig) ? JSON.parse(fs.readFileSync(localConfig, 'utf8')) : {};
+const projectRoot = config.projectRoot || path.resolve(__dirname, '../..');
+const dataRoot = argument('data-dir') || path.join(projectRoot, '.runtime', 'demo-data');
+const profile = argument('profile-dir') || path.join(projectRoot, '.runtime', 'desktop-profile');
+app.setPath('userData', profile);
+app.setName('AION Creator Studio');
+app.setAppUserModelId('kr.aion.creatorstudio');
+
+let window, backend, launch, closing = false, dirty = false;
+const sessionPath = path.join(profile, `backend-${crypto.randomUUID()}.json`);
+const ownerToken = crypto.randomBytes(32).toString('hex');
+fs.mkdirSync(profile, { recursive: true });
+
+function ownsSender(event) {
+  return !!window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+    new URL(event.senderFrame.url).origin === new URL(launch.url).origin;
+}
+
+async function startBackend() {
+  const executable = app.isPackaged
+    ? path.join(process.resourcesPath, 'backend', 'AionBackend.exe')
+    : path.resolve(__dirname, '..', '.venv', 'Scripts', 'python.exe');
+  const args = app.isPackaged ? [] : [path.resolve(__dirname, '..', 'launch.py')];
+  args.push('--no-browser', '--data-dir', dataRoot, '--session-file', sessionPath, '--owner-token',ownerToken,'--watch-stdin');
+  backend = spawn(executable, args, { cwd: path.dirname(executable), windowsHide:true,detached:true, stdio:['pipe','ignore','ignore'] });
+  let failed = false;
+  backend.on('error', () => { failed = true; });
+  backend.on('exit', () => {
+    failed = true;
+    if (window && !closing) {
+      dialog.showErrorBox('AION 엔진 종료', '편집 엔진이 종료되었습니다. 저장된 프로젝트는 유지됩니다. 앱을 다시 실행해 주세요.');
+      closing = true;
+      app.quit();
+    }
+  });
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(sessionPath)) {
+      launch = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+      const url = new URL(launch.url);
+      if (url.hostname !== '127.0.0.1' || url.protocol !== 'http:' || launch.ownerToken !== ownerToken)
+        throw Error('잘못된 로컬 실행 정보입니다.');
+      return;
+    }
+    if (failed) throw Error('편집 엔진을 시작하지 못했습니다. 이미 열린 AION 창이 있는지 확인해 주세요.');
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  throw Error('편집 엔진 시작 시간이 초과되었습니다.');
+}
+
+async function stopBackend() {
+  if (!backend || backend.exitCode !== null) return;
+  backend.stdin.end();
+  try {
+    const cookies = await window.webContents.session.cookies.get({url:new URL(launch.url).origin});
+    await fetch(new URL('/api/shutdown', launch.url), {method:'POST', headers:{
+      'Content-Type':'application/json', 'Origin':new URL(launch.url).origin,
+      'Cookie':cookies.map(c => `${c.name}=${c.value}`).join('; ')}, body:'{}'});
+  } catch { /* Fall through to bounded cleanup of this child only. */ }
+  for (let i=0; i<60 && backend.exitCode === null; i++) await new Promise(r => setTimeout(r, 200));
+  if (backend.exitCode === null) {
+    await new Promise(resolve => {
+      const killer = spawn('taskkill.exe', ['/PID',String(backend.pid),'/T','/F'], {windowsHide:true,stdio:'ignore'});
+      killer.once('exit',resolve); killer.once('error',resolve);
+    });
+  }
+  try { fs.unlinkSync(sessionPath); } catch { }
+}
+
+async function createWindow() {
+  await startBackend();
+  const origin = new URL(launch.url).origin;
+  window = new BrowserWindow({width:1440,height:960,minWidth:960,minHeight:700,
+    title:'AION Creator Studio',backgroundColor:'#10141b',show:false,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,
+      partition:'persist:aion',spellcheck:false}});
+  Menu.setApplicationMenu(null);
+  window.webContents.session.setPermissionRequestHandler((_, __, callback) => callback(false));
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
+  window.webContents.on('will-navigate', (event, url) => {if (new URL(url).origin !== origin) event.preventDefault();});
+  window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.webContents.on('page-title-updated', event => event.preventDefault());
+  window.webContents.session.on('will-download', async (event, item) => {
+    if (new URL(item.getURL()).origin !== origin) {event.preventDefault(); return;}
+    item.setSaveDialogOptions({title:'영상 저장',defaultPath:path.join(app.getPath('videos'),item.getFilename())});
+  });
+  ipcMain.on('aion:dirty', (event,value) => {if (ownsSender(event)) dirty = !!value;});
+  ipcMain.handle('aion:login', async (event, provider) => {
+    if (!ownsSender(event) || !['codex','claude','gemini'].includes(provider)) throw Error('허용되지 않은 로그인 요청입니다.');
+    const home = os.homedir();
+    if (provider === 'gemini') {
+      // This CLI has no auth subcommand; use the installed official app for login.
+      const candidates = [path.join(home,'AppData','Local','Programs','Antigravity','Antigravity.exe'), path.join(home,'AppData','Local','Antigravity','Antigravity.exe')];
+      const executable = candidates.find(p => fs.existsSync(p));
+      if (executable) {spawn(executable, [], {detached:true,stdio:'ignore'}).unref(); return 'Antigravity 앱에서 계정 로그인을 확인한 뒤 연결 확인을 눌러 주세요.';}
+      return 'Antigravity 앱의 계정 메뉴에서 로그인한 뒤 연결 확인을 눌러 주세요.';
+    }
+    const candidates = provider === 'claude'
+      ? [path.join(home,'AppData','Roaming','npm','node_modules','@anthropic-ai','claude-code','bin','claude.exe')]
+      : [path.join(home,'AppData','Local','Programs','OpenAI','Codex','bin','codex.exe')];
+    const executable = candidates.find(p => fs.existsSync(p));
+    if (!executable) return '공식 CLI를 찾지 못했습니다. 기존 앱에서 로그인한 뒤 연결 확인을 눌러 주세요.';
+    const command = `& '${executable.replaceAll("'", "''")}' ${provider === 'claude' ? 'auth login' : 'login'}; Read-Host 'Enter to close'`;
+    spawn('powershell.exe', ['-NoProfile','-NoExit','-Command',command], {detached:true,windowsHide:false,stdio:'ignore'}).unref();
+    return '공식 로그인 창을 열었습니다. 완료한 뒤 연결 확인을 눌러 주세요.';
+  });
+  window.on('close', event => {
+    if (closing) return;
+    event.preventDefault();
+    const message = dirty ? '저장하지 않은 변경이 있습니다. 종료하면 이 변경을 잃을 수 있습니다.' : '진행 중인 AI·영상 작업이 있다면 취소하고 앱을 종료합니다.';
+    const selected = dialog.showMessageBoxSync(window,{type:'question',buttons:['계속 작업','앱 종료'],defaultId:0,cancelId:0,title:'AION 종료',message});
+    if (selected !== 1) return;
+    closing = true;
+    stopBackend().finally(() => {window.destroy(); app.quit();});
+  });
+  await window.loadURL(launch.url);
+  window.show();
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => {if(window){if(window.isMinimized())window.restore();window.focus();}});
+  app.whenReady().then(createWindow).catch(async error => {
+    closing = true;
+    dialog.showErrorBox('AION 실행', error.message);
+    await stopBackend(); app.quit();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', event => {
+    if (backend && backend.exitCode === null && !closing) {
+      event.preventDefault();
+      if (window) window.close();
+      else {closing=true;stopBackend().finally(()=>app.quit());}
+    }
+  });
+}

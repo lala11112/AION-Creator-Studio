@@ -342,6 +342,8 @@ class MediaEngine:
         partial = work / "video.partial.mp4"
         try:
             _write_ass(work / "captions.ass", selected, style, width, height)
+            from .fonts import prepare_render_font
+            prepare_render_font(style.get('fontFamily', 'Pretendard'), work / 'fonts')
             encoder = self._video_encoder(cancel)
             clips = []
             for index, scene in enumerate(selected):
@@ -393,7 +395,7 @@ class MediaEngine:
                          "[0:a:0][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0[a]")
             else:
                 graph = "[0:a:0]alimiter=limit=0.95:level=0[a]"
-            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", "subtitles=captions.ass",
+            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", "subtitles=captions.ass:fontsdir=fonts",
                         *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-t", str(total), "-movflags", "+faststart", partial]
             if progress:

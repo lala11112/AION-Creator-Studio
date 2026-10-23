@@ -1,0 +1,6 @@
+사용자 요청: 기존 React/Python 로컬 영상편집 웹앱을 Windows PC 앱으로 만들고, Pretendard 기본 및 화면/자막 글꼴 선택, 현재 Codex/Claude/Antigravity 구독 로그인 연결, 기획 문서를 AI와 대화하며 만드는 기능 추가. 기존 프로젝트/촬영본/30초 출력은 보존.
+결정 검토: Electron sandboxed 독립 창 + Python backend sidecar(127.0.0.1, launch cookie). 앱만 소유하는 프로세스 종료, 중복 인스턴스 차단, 다운로드는 네이티브 저장 대화상자. PC 로컬 실행 파일부터 제공하고 배포용 다중사용자 서비스로 주장하지 않음.
+AI: Codex 기존 app-server text-only readonly turn, Claude 기존 consult_claude.ts Opus5.5/max 텍스트 구독 경로, Gemini 기존 guarded Antigravity bridge gemini-4-argon-high/high. token파일 읽기/복사, 유료 API 폴백 없음. 연결 상태는 설치/인증·목록/실응답을 구분. 사용자만 요청을 시작하고 공급자별 실패와 취소 표시.
+프로젝트별 채팅 영구 저장. 선택한 현재 기획과 대화만 <=6000자 텍스트 패킷으로 제공하고 초과는 명시 오류. 답변과 제안 문서는 별도로 저장. 사용자가 초안을 편집하고 기획 문서로 저장할 때만 새 원문 버전 생성, 기준 문서ID 충돌 검사. 실패/취소/재시작은 명시 상태. 사용자가 선택한 공급자는 기획 대화에만 적용하며 이미지 생성은 기존 Codex 기능 유지.
+글꼴: UI Pretendard WOFF2 번들, 자막 Pretendard TTF 번들 및 Windows 설치 font family 목록. UI 선택과 project.style.fontFamily는 독립 저장. libass fontsdir에 선택 폰트 실파일 공급하고 실제 인코딩 검사.
+정확한 질문: 이 구성에서 출시 전 반드시 고칠 데이터 보존·프로세스 수명·계정 경계 위험 3개 이하와 가장 간단한 해결책만 검토해 주세요. 구현이나 저장소 조회는 하지 마세요. 사용자에게 재승인 요구 없이 로컬 구현 진행할 예정입니다.

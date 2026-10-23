@@ -101,6 +101,8 @@ export type Summary = {
   sceneCount?: number;
 };
 export type Settings = {
+  uiFontFamily?: string;
+  chatProvider?: "codex" | "claude" | "gemini";
   provider: "codex" | "api";
   codexPath?: string;
   model?: string;

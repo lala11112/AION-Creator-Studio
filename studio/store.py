@@ -44,7 +44,7 @@ def atomic_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
-DEFAULT_STYLE = {'fontFamily': 'Malgun Gothic', 'fontSize': 48, 'captionColor': '#ffffff',
+DEFAULT_STYLE = {'fontFamily': 'Pretendard', 'fontSize': 48, 'captionColor': '#ffffff',
                  'captionPosition': 'bottom', 'stroke': 3, 'voiceVolume': 1,
                  'originalVolume': 0.3, 'bgmVolume': 0.16}
 EXTENSIONS = {'video': {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'},
@@ -75,7 +75,7 @@ def validate_style(value):
         raise Invalid('자막 색을 확인해 주세요.')
     if style['captionPosition'] not in ('top', 'center', 'bottom'):
         raise Invalid('자막 위치를 확인해 주세요.')
-    if not isinstance(style['fontFamily'], str) or len(style['fontFamily']) > 100:
+    if not isinstance(style['fontFamily'], str) or not style['fontFamily'].strip() or len(style['fontFamily']) > 100 or any(c in style['fontFamily'] for c in ',\r\n'):
         raise Invalid('글꼴 이름을 확인해 주세요.')
     for key in ('cutNotes', 'compositionNotes', 'captionNotes', 'referenceNotes'):
         if key in style and (not isinstance(style[key], str) or len(style[key]) > 10000):

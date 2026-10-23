@@ -5,7 +5,11 @@
   font-display: swap;
 }
 :root {
-  font-family: Pretendard, "Malgun Gothic", sans-serif;
+  --ui-font: "Pretendard";
+  font-family: var(--ui-font), "Malgun Gothic", sans-serif;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.55;
   color: #edf1f7;
   background: #0c141e;
   font-synthesis: none;
@@ -60,7 +64,7 @@ button,
   border-radius: 9px;
   padding: 11px 16px;
   text-align: center;
-  font-weight: 650;
+  font-weight: 600;
   text-decoration: none;
   display: inline-flex;
   align-items: center;

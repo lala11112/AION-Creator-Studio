@@ -33,12 +33,12 @@ def _progress(callback, fraction, message):
 
 
 class _CodexSession:
-    def __init__(self, command, cwd, timeout, cancel=None):
+    def __init__(self, command, cwd, timeout, cancel=None, env=None):
         self.cancel = cancel
         self.deadline = time.monotonic() + timeout
         self.counter = 0
         self.events = queue.Queue()
-        self.process = subprocess.Popen(command + ['app-server'], cwd=str(cwd),
+        self.process = subprocess.Popen(command + ['app-server'], cwd=str(cwd), env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding='utf-8', errors='replace', bufsize=1,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

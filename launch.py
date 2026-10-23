@@ -19,8 +19,13 @@ def main():
     parser.add_argument('--port', type=int, default=0, help='Default: an available loopback port')
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--session-file', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--owner-token', help=argparse.SUPPRESS)
+    parser.add_argument('--watch-stdin', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--check', action='store_true', help='Check local installation without launching a server')
     args = parser.parse_args()
+    if args.watch_stdin:
+        from studio.lifecycle import own_process_tree
+        own_process_tree()
     if sys.version_info < (3, 11):
         parser.error('Python 3.11 or newer is required.')
     app_root = Path(__file__).resolve().parent
@@ -49,7 +54,14 @@ def run(args, app_root, data_root):
     server = make_server(studio, args.port)
     url = f'http://127.0.0.1:{server.server_port}/?token={server.launch_token}'
     if args.session_file:
-        atomic_json(args.session_file.resolve(), {'pid': os.getpid(), 'url': url, 'port': server.server_port, 'dataDirectory': str(data_root.resolve())})
+        atomic_json(args.session_file.resolve(), {'pid': os.getpid(), 'url': url, 'port': server.server_port, 'dataDirectory': str(data_root.resolve()), 'ownerToken':args.owner_token})
+    if args.watch_stdin:
+        def watch_parent():
+            try:
+                sys.stdin.buffer.read()
+            finally:
+                server.shutdown()
+        threading.Thread(target=watch_parent, daemon=True).start()
     print('AION Creator Studio', flush=True)
     print(url, flush=True)
     print('Keep this window open. Press Ctrl+C to close this instance.', flush=True)

@@ -19,6 +19,9 @@ from .media import MediaEngine
 from .store import Conflict, Invalid, ProjectStore, atomic_json, now, uid
 from .youtube import YouTubeService
 from .brief import document_snapshot, reapply_candidates
+from .planning import PlanningStore, build_packet, parse_reply
+from .subscriptions import Subscriptions
+from .fonts import font_catalog, validate_font
 
 
 class Studio:
@@ -32,24 +35,31 @@ class Studio:
         self.media = media or MediaEngine(config_path=media_config)
         self.youtube = youtube or YouTubeService(self.root)
         self.settings_lock = threading.RLock()
+        self.planning = PlanningStore(self.store)
+        self.subscriptions = Subscriptions(self.root, self.ai)
 
     def public_settings(self):
         return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey'))}
 
     def set_settings(self, values):
         with self.settings_lock:
-            allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel'}
+            allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel', 'uiFontFamily', 'chatProvider'}
             updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed}}
             if updated.get('provider') not in ('codex', 'api'):
                 raise Invalid('AI 연결 방식을 확인해 주세요.')
             for key in allowed:
                 if key in updated and (not isinstance(updated[key], str) or len(updated[key]) > 4096):
                     raise Invalid('AI 설정을 확인해 주세요.')
+            if 'uiFontFamily' in updated:
+                validate_font(updated['uiFontFamily'])
+            if updated.get('chatProvider', 'codex') not in ('codex', 'claude', 'gemini'):
+                raise Invalid('기획 AI를 선택해 주세요.')
             service = AIService(updated, self.root / 'ai')
             # API key lives in this process only. Never persist it as plaintext.
             atomic_json(self.settings_path, {k: v for k, v in updated.items() if k != 'apiKey'})
             self.settings = updated
             self.ai = service
+            self.subscriptions.ai = service
             return self.public_settings()
 
     def bootstrap(self):
@@ -89,11 +99,53 @@ class Studio:
     def import_brief(self, project_id, data):
         document = document_snapshot(data.get('name', ''), data.get('text', ''))
         def apply(project):
+            if 'expectedDocumentId' in data and (project.get('brief') or {}).get('id') != data['expectedDocumentId']:
+                raise Conflict('기획 문서가 변경되었습니다. 현재 문서를 확인한 뒤 새 대화로 이어가 주세요.')
             if project.get('brief'):
                 project.setdefault('briefHistory', []).append(project['brief'])
             document['baseStyle'] = copy.deepcopy(project['style'])
             project['brief'] = document
         return self.store.mutate(project_id, apply)
+
+    def planning_chat(self, project_id, data):
+        project = self.store.get(project_id)
+        document = project.get('brief') or {}
+        text = document.get('text', '') if data.get('includeDocument', True) else ''
+        history = self.planning.read(project_id)['messages']
+        packet = build_packet(data.get('message'), text, history)
+        provider = data.get('provider', 'codex')
+        message = self.planning.begin(project_id, provider, data['message'], packet, document.get('id'))
+        def run(progress, cancel):
+            try:
+                response, evidence = self.subscriptions.chat(provider, packet, progress, cancel)
+                self.check_cancel(cancel)
+                result = parse_reply(response)
+                saved = self.planning.finish(project_id, message['id'], result, evidence)
+                return {'messageId': saved['id']}
+            except Exception as exc:
+                self.planning.fail(project_id, message['id'], str(exc), cancel.is_set())
+                raise
+        try:
+            job = self.jobs.submit('planning-chat', run, project_id, 'planning')
+            self.planning.set_job(project_id, message['id'], job['id'])
+            return job
+        except Exception as exc:
+            self.planning.fail(project_id, message['id'], str(exc))
+            raise
+
+    def apply_planning(self, project_id, data):
+        proposal = self.planning.proposal(project_id, data.get('messageId'))
+        return self.import_brief(project_id, {'name':data.get('name', 'AI와 정리한 기획.md'),
+            'text':data.get('text'), 'expectedDocumentId':proposal.get('baseDocumentId')})
+
+    def get_planning(self, project_id):
+        data = self.planning.read(project_id)
+        for message in data['messages']:
+            if message['status'] == 'pending' and message.get('jobId'):
+                job = self.jobs.get(message['jobId'])
+                if job['status'] in ('cancelled', 'failed'):
+                    self.planning.fail(project_id, message['id'], job.get('error', '대화가 중단됐습니다.'), job['status']=='cancelled')
+        return self.planning.read(project_id)
 
     def approve_style(self, project_id, data):
         def apply(project):
@@ -327,11 +379,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             method = self.command
             if method == 'GET' and parts == ['api', 'bootstrap']:
                 return self.json(app.bootstrap())
+            if method == 'POST' and parts == ['api', 'shutdown']:
+                self.data()
+                self.json({'closing': True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            if method == 'GET' and parts == ['api', 'fonts']:
+                return self.json({'fonts':font_catalog()})
+            if method == 'GET' and parts == ['api', 'connections']:
+                return self.json({'connections':app.subscriptions.list()})
+            if len(parts) == 4 and parts[:2] == ['api', 'connections'] and parts[3] == 'check' and method == 'POST':
+                self.data()
+                return self.json(app.subscriptions.check(parts[2]))
             if parts == ['api', 'projects'] and method == 'POST':
                 data = self.data()
                 return self.json(store.create(data.get('title', ''), data.get('mode')))
             if len(parts) >= 3 and parts[:2] == ['api', 'projects']:
                 pid = parts[2]
+                if len(parts) == 4 and parts[3] == 'planning' and method == 'GET':
+                    return self.json(app.get_planning(pid))
                 if len(parts) == 3:
                     if method == 'GET':
                         return self.json(store.get(pid))
@@ -348,6 +414,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json(app.import_brief(pid, data))
                     if action == 'apply-style':
                         return self.json(app.approve_style(pid, data))
+                    if action == 'planning-chat':
+                        return self.json({'job':app.planning_chat(pid, data)}, 202)
+                    if action == 'planning-apply':
+                        return self.json(app.apply_planning(pid, data))
+                    if action == 'planning-new':
+                        return self.json(app.planning.archive(pid))
+                    if action == 'planning-scratch':
+                        return self.json(app.planning.scratch(pid, data))
                     if action == 'import':
                         asset, _ = store.import_asset(pid, Path(data['path']))
                         return self.json(app.asset_metadata(pid, asset))
