@@ -1,0 +1,333 @@
+"""Revisioned local projects. Originals are copied, never edited in place."""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import threading
+import uuid
+from pathlib import Path
+
+
+class Invalid(ValueError):
+    pass
+
+
+class Conflict(Invalid):
+    pass
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def uid():
+    return uuid.uuid4().hex
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.' + uid() + '.tmp')
+    try:
+        with temporary.open('w', encoding='utf-8') as out:
+            json.dump(value, out, ensure_ascii=False, indent=2, allow_nan=False)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+DEFAULT_STYLE = {'fontFamily': 'Malgun Gothic', 'fontSize': 48, 'captionColor': '#ffffff',
+                 'captionPosition': 'bottom', 'stroke': 3, 'voiceVolume': 1,
+                 'originalVolume': 0.3, 'bgmVolume': 0.16}
+EXTENSIONS = {'video': {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'},
+              'audio': {'.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg'},
+              'image': {'.png', '.jpg', '.jpeg', '.webp'}}
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value):
+        raise Invalid('잘못된 항목 ID입니다.')
+    return value
+
+
+def finite(value, low=0, high=864000):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+        raise Invalid('시간과 음량은 허용 범위 안의 숫자여야 합니다.')
+    return value
+
+
+def validate_style(value):
+    if not isinstance(value, dict):
+        raise Invalid('스타일 정보가 올바르지 않습니다.')
+    style = {**DEFAULT_STYLE, **copy.deepcopy(value)}
+    for key, lo, hi in [('fontSize', 12, 200), ('stroke', 0, 12), ('voiceVolume', 0, 4),
+                        ('originalVolume', 0, 4), ('bgmVolume', 0, 4)]:
+        finite(style[key], lo, hi)
+    if not re.fullmatch(r'#[0-9a-fA-F]{6}', style['captionColor']):
+        raise Invalid('자막 색을 확인해 주세요.')
+    if style['captionPosition'] not in ('top', 'center', 'bottom'):
+        raise Invalid('자막 위치를 확인해 주세요.')
+    if not isinstance(style['fontFamily'], str) or len(style['fontFamily']) > 100:
+        raise Invalid('글꼴 이름을 확인해 주세요.')
+    for key in ('cutNotes', 'compositionNotes', 'captionNotes', 'referenceNotes'):
+        if key in style and (not isinstance(style[key], str) or len(style[key]) > 10000):
+            raise Invalid('스타일 설명은 10,000자 이내로 입력해 주세요.')
+    if not isinstance(style.get('referenceImages', []), list) or len(style.get('referenceImages', [])) > 5:
+        raise Invalid('스타일 참고 이미지는 최대 5장까지 선택해 주세요.')
+    return style
+
+
+class ProjectStore:
+    def __init__(self, root: Path):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / 'projects').mkdir(exist_ok=True)
+        self.lock = threading.RLock()
+
+    def project_dir(self, project_id):
+        path = (self.root / 'projects' / identifier(project_id)).resolve()
+        if path.parent != self.root / 'projects':
+            raise Invalid('프로젝트 경로를 확인해 주세요.')
+        return path
+
+    def create(self, title, mode):
+        if mode not in ('script', 'highlight'):
+            raise Invalid('제작 방식을 선택해 주세요.')
+        stamp = now()
+        project = {'id': uid(), 'title': str(title).strip()[:160] or '제목 없는 영상',
+                   'mode': mode, 'revision': 1, 'createdAt': stamp, 'updatedAt': stamp,
+                   'style': copy.deepcopy(DEFAULT_STYLE), 'scenes': [], 'assets': [],
+                   'bgmAssetId': None, 'highlights': [], 'exports': []}
+        with self.lock:
+            atomic_json(self.project_dir(project['id']) / 'project.json', project)
+        return project
+
+    def get(self, project_id):
+        with self.lock:
+            directory = self.project_dir(project_id)
+            path = directory / 'project.json'
+            try:
+                value = json.loads(path.read_text(encoding='utf-8'))
+                if value['id'] != project_id or not isinstance(value['revision'], int):
+                    raise ValueError('invalid project')
+                return value
+            except FileNotFoundError:
+                raise Invalid('프로젝트를 찾을 수 없습니다.')
+            except (ValueError, KeyError, TypeError):
+                history = sorted((directory / 'history').glob('*.json'), reverse=True)
+                for snapshot in history:
+                    try:
+                        value = json.loads(snapshot.read_text(encoding='utf-8'))
+                        if value['id'] != project_id:
+                            continue
+                        # Preserve damaged data for investigation, restore a complete snapshot.
+                        shutil.copy2(path, directory / ('damaged-' + uid() + '.json'))
+                        value['revision'] += 1
+                        value['recoveryNotice'] = '저장 파일이 손상되어 마지막 정상 사본을 복구했습니다.'
+                        atomic_json(path, value)
+                        return value
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                raise Invalid('저장 파일을 읽지 못했습니다. 프로젝트 폴더의 사본을 확인해 주세요.')
+
+    def list(self):
+        result = []
+        for path in (self.root / 'projects').glob('*/project.json'):
+            try:
+                project = self.get(path.parent.name)
+                result.append({k: project[k] for k in ('id', 'title', 'mode', 'revision', 'updatedAt')}
+                              | {'sceneCount': len(project['scenes']), 'exportCount': len(project['exports'])})
+            except Invalid:
+                continue
+        return sorted(result, key=lambda p: p['updatedAt'], reverse=True)
+
+    def _validate(self, project):
+        if not isinstance(project.get('title'), str) or not project['title'].strip() or len(project['title']) > 160:
+            raise Invalid('영상 제목은 1~160자로 입력해 주세요.')
+        project['style'] = validate_style(project.get('style', {}))
+        assets = {a['id'] for a in project['assets']}
+        if project.get('bgmAssetId') and project['bgmAssetId'] not in assets:
+            raise Invalid('배경음악 파일을 다시 연결해 주세요.')
+        scenes = project.get('scenes')
+        if not isinstance(scenes, list) or len(scenes) > 1000:
+            raise Invalid('장면 목록이 올바르지 않습니다.')
+        seen = set()
+        for scene in scenes:
+            sid = identifier(scene.get('id'))
+            if sid in seen:
+                raise Invalid('중복된 장면 ID입니다.')
+            seen.add(sid)
+            for field in ('script', 'description', 'shotPrompt', 'title', 'speaker'):
+                if field in scene and (not isinstance(scene[field], str) or len(scene[field]) > 100000):
+                    raise Invalid('장면의 텍스트를 확인해 주세요.')
+            finite(scene.get('duration', 6), 0.05)
+            finite(scene.get('videoIn', 0))
+            if scene.get('videoOut') is not None:
+                finite(scene['videoOut'], scene.get('videoIn', 0) + 0.01)
+            for field in ('videoAssetId', 'voiceAssetId', 'imageAssetId'):
+                if scene.get(field) and scene[field] not in assets:
+                    raise Invalid('장면에 연결된 미디어를 찾지 못했습니다.')
+            captions = scene.get('captions', [])
+            if not isinstance(captions, list) or len(captions) > 10000:
+                raise Invalid('자막 목록을 확인해 주세요.')
+            for caption in captions:
+                finite(caption.get('start', 0))
+                finite(caption.get('end', 0), caption.get('start', 0) + 0.001)
+                if not isinstance(caption.get('text'), str) or len(caption['text']) > 10000:
+                    raise Invalid('자막 내용을 확인해 주세요.')
+        json.dumps(project, allow_nan=False)
+
+    def _write(self, current, value):
+        self._validate(value)
+        directory = self.project_dir(current['id'])
+        atomic_json(directory / 'history' / f'{current["revision"]:010d}.json', current)
+        value['revision'] = current['revision'] + 1
+        value['updatedAt'] = now()
+        atomic_json(directory / 'project.json', value)
+        return copy.deepcopy(value)
+
+    def save(self, project_id, value, expected_revision):
+        with self.lock:
+            current = self.get(project_id)
+            if current['revision'] != expected_revision:
+                raise Conflict('다른 창이나 작업에서 변경했습니다. 다시 불러온 뒤 변경해 주세요.')
+            value = copy.deepcopy(value)
+            # Public project edits cannot change file locations, provenance or completed exports.
+            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports'):
+                value[key] = copy.deepcopy(current[key])
+            return self._write(current, value)
+
+    def mutate(self, project_id, transform):
+        with self.lock:
+            current = self.get(project_id)
+            value = copy.deepcopy(current)
+            transform(value)
+            return self._write(current, value)
+
+    def add_stream(self, project_id, name, kind, stream, length, metadata=None):
+        if not isinstance(length, int) or length <= 0 or length > 100 * 1024**3:
+            raise Invalid('파일 크기가 올바르지 않습니다. 최대 100GB까지 지원합니다.')
+        suffix = Path(name).suffix.lower()
+        if suffix not in EXTENSIONS.get(kind, set()):
+            raise Invalid('지원하는 영상·음성·이미지 파일을 선택해 주세요.')
+        self.get(project_id)
+        asset_id = uid()
+        directory = self.project_dir(project_id) / 'assets'
+        directory.mkdir(exist_ok=True)
+        path = directory / (asset_id + suffix)
+        remaining = length
+        digest = hashlib.sha256()
+        try:
+            with path.open('xb') as out:
+                while remaining:
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise Invalid('파일 전송이 끝나지 않았습니다. 다시 연결해 주세요.')
+                    out.write(chunk)
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+            asset = {'id': asset_id, 'name': Path(name).name[:240], 'kind': kind,
+                     'relativePath': 'assets/' + path.name, 'size': length,
+                     'sha256': digest.hexdigest(), **(metadata or {})}
+            project = self.mutate(project_id, lambda p: p['assets'].append(asset))
+            return asset, project
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+
+    def import_asset(self, project_id, source, metadata=None):
+        source = Path(source)
+        if str(source).startswith(('\\\\', '//')) or any(p.lower() in ('.secrets', '.aws', '.ssh', '.codex') for p in source.parts):
+            raise Invalid('로컬 미디어 파일을 선택해 주세요.')
+        if not source.is_file():
+            raise Invalid('원본 파일을 찾을 수 없습니다.')
+        kind = next((k for k, extensions in EXTENSIONS.items() if source.suffix.lower() in extensions), None)
+        with source.open('rb') as stream:
+            return self.add_stream(project_id, source.name, kind, stream, source.stat().st_size, metadata)
+
+    def resolve_asset(self, project_id, asset_id):
+        identifier(asset_id)
+        project = self.get(project_id)
+        asset = next((a for a in project['assets'] if a['id'] == asset_id), None)
+        if not asset:
+            raise Invalid('미디어 파일을 찾을 수 없습니다.')
+        return self._resolve(project_id, asset['relativePath'], 'assets')
+
+    def _resolve(self, project_id, relative_path, folder):
+        base = self.project_dir(project_id) / folder
+        path = (self.project_dir(project_id) / relative_path).resolve()
+        if not path.is_relative_to(base.resolve()) or not path.is_file():
+            raise Invalid('미디어 파일이 없거나 경로가 올바르지 않습니다.')
+        return path
+
+    def register_export(self, project_id, output, duration, validation, source_revision):
+        directory = self.project_dir(project_id) / 'exports'
+        directory.mkdir(exist_ok=True)
+        output = Path(output).resolve()
+        if not output.is_relative_to(directory.resolve()) or not output.is_file():
+            raise Invalid('출력 파일 경로가 올바르지 않습니다.')
+        record = {'id': uid(), 'name': output.name, 'relativePath': output.relative_to(self.project_dir(project_id)).as_posix(),
+                  'createdAt': now(), 'duration': duration, 'validation': validation,
+                  'sourceRevision': source_revision, 'size': output.stat().st_size}
+        self.mutate(project_id, lambda p: p['exports'].append(record))
+        return record
+
+    def resolve_export(self, project_id, export_id):
+        identifier(export_id)
+        record = next((e for e in self.get(project_id)['exports'] if e['id'] == export_id), None)
+        if not record:
+            raise Invalid('완성 영상을 찾을 수 없습니다.')
+        return self._resolve(project_id, record['relativePath'], 'exports')
+
+    def styles(self):
+        path = self.root / 'styles.json'
+        if not path.exists():
+            return []
+        return json.loads(path.read_text(encoding='utf-8'))
+
+    def add_style(self, name, style):
+        with self.lock:
+            record = {'id': uid(), 'name': str(name).strip()[:100] or '내 스타일',
+                      'style': validate_style(style), 'createdAt': now()}
+            records = self.styles()
+            records.append(record)
+            atomic_json(self.root / 'styles.json', records)
+            return record
+
+    def add_style_reference(self, name, stream, length):
+        suffix = Path(name).suffix.lower()
+        if suffix not in EXTENSIONS['image'] or not 0 < length <= 20 * 1024**2:
+            raise Invalid('참고 이미지는 20MB 이하의 PNG·JPEG·WebP 파일을 선택해 주세요.')
+        directory = self.root / 'style-references'
+        directory.mkdir(exist_ok=True)
+        reference_id = uid()
+        path = directory / (reference_id + suffix)
+        try:
+            with path.open('xb') as out:
+                remaining = length
+                while remaining:
+                    chunk = stream.read(min(1024**2, remaining))
+                    if not chunk:
+                        raise Invalid('참고 이미지 전송이 완료되지 않았습니다.')
+                    out.write(chunk)
+                    remaining -= len(chunk)
+            return {'id': reference_id, 'name': Path(name).name[:240], 'url': '/style-media/' + reference_id}
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+
+    def resolve_style_reference(self, reference_id):
+        identifier(reference_id)
+        directory = (self.root / 'style-references').resolve()
+        paths = list(directory.glob(reference_id + '.*'))
+        if len(paths) != 1 or paths[0].resolve().parent != directory or not paths[0].is_file():
+            raise Invalid('스타일 참고 이미지를 찾지 못했습니다.')
+        return paths[0]

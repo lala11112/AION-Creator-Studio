@@ -1,0 +1,167 @@
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from studio.server import Studio, make_server
+
+
+class FakeAI:
+    def status(self):
+        return {'provider': 'codex', 'available': True, 'capabilities': {'planning': True, 'image': False, 'highlights': True}, 'message': 'test transport'}
+    def plan_scene(self, scene, style, **kwargs):
+        return {'description': '책상 장면', 'shotPrompt': 'A desk'}
+    def suggest_highlights(self, transcript, style, **kwargs):
+        return [{'start': 1, 'end': 3, 'title': '개발 과정', 'reason': '설명'}]
+
+
+class FakeMedia:
+    ffmpeg = __file__
+    config = {}
+    calls = 0
+    def probe(self, path):
+        return {'duration': 6, 'width': 1280, 'height': 720, 'audioStreams': []}
+    def render(self, project, resolve_asset, output_dir, **kwargs):
+        output = output_dir / 'test.mp4'
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b'test-video')
+        return {'path': str(output), 'duration': 6, 'validation': {'testOnly': True}}
+    def transcribe(self, path, output_dir, **kwargs):
+        self.calls += 1
+        if hasattr(self, 'started'):
+            self.started.set()
+            self.release.wait(3)
+        return {'segments': [{'start': 0, 'end': 5, 'text': '안녕하세요'}], 'engine': 'test-only'}
+
+
+class FakeYouTube:
+    def status(self):
+        return {'connected': False, 'message': 'test transport'}
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        (Path(__file__).resolve().parents[1] / '.runtime').mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / '.runtime')
+        self.studio = Studio(Path(self.temp.name), ai=FakeAI(), media=FakeMedia(), youtube=FakeYouTube())
+        self.server = make_server(self.studio, port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_port
+        self.cookie = ''
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.studio.jobs.shutdown()
+        self.temp.cleanup()
+
+    def request(self, method, path, value=None, raw=None, extra=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        headers = {'Cookie': self.cookie}
+        if value is not None:
+            raw = json.dumps(value).encode()
+            headers['Content-Type'] = 'application/json'
+        headers.update(extra or {})
+        conn.request(method, path, body=raw, headers=headers)
+        response = conn.getresponse()
+        data = response.read()
+        info = response.status, dict(response.getheaders()), data
+        conn.close()
+        return info
+
+    def login(self):
+        status, headers, body = self.request('GET', '/?token=' + self.server.launch_token)
+        self.assertEqual(status, 303)
+        self.cookie = headers['Set-Cookie'].split(';')[0]
+
+    def test_session_host_origin_and_range_are_enforced(self):
+        self.assertEqual(self.request('GET', '/api/bootstrap')[0], 401)
+        self.login()
+        self.assertEqual(self.request('GET', '/api/bootstrap', extra={'Host': 'evil.example'})[0], 403)
+        self.assertEqual(self.request('POST', '/api/projects', {'title': 'x', 'mode': 'script'}, extra={'Origin': 'https://evil.example'})[0], 403)
+        p = json.loads(self.request('POST', '/api/projects', {'title': '한 장면', 'mode': 'script'})[2])
+        saved = json.loads(self.request('POST', '/api/projects/' + p['id'] + '/assets?name=video.mp4&kind=video', raw=b'123456789')[2])
+        status, headers, data = self.request('GET', '/media/' + p['id'] + '/' + saved['asset']['id'], extra={'Range': 'bytes=2-5'})
+        self.assertEqual((status, data), (206, b'3456'))
+        self.assertEqual(headers['Content-Range'], 'bytes 2-5/9')
+
+    def test_script_to_job_to_export_and_revision_conflict(self):
+        self.login()
+        p = json.loads(self.request('POST', '/api/projects', {'title': '테스트', 'mode': 'script'})[2])
+        p['scenes'] = [{'id': 'scene1', 'title': 'scene', 'script': '내 대본', 'duration': 6, 'included': True}]
+        path = '/api/projects/' + p['id']
+        status, _, data = self.request('PUT', path, {'project': p, 'expectedRevision': p['revision']})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('PUT', path, {'project': p, 'expectedRevision': p['revision']})[0], 409)
+        job = json.loads(self.request('POST', path + '/scene-plan', {'sceneId': 'scene1'})[2])['job']
+        self.wait_job(job)
+        p = json.loads(self.request('GET', path)[2])
+        self.assertEqual(p['scenes'][0]['script'], '내 대본')
+        self.assertEqual(p['scenes'][0]['description'], '책상 장면')
+        job = json.loads(self.request('POST', path + '/render', {})[2])['job']
+        self.wait_job(job)
+        p = json.loads(self.request('GET', path)[2])
+        self.assertEqual(len(p['exports']), 1)
+        self.assertEqual(self.request('GET', '/api/exports/' + p['id'] + '/' + p['exports'][0]['id'])[2], b'test-video')
+
+    def wait_job(self, job):
+        for _ in range(100):
+            state = self.studio.jobs.get(job['id'])
+            if state['status'] not in ('queued', 'running'):
+                self.assertEqual(state['status'], 'succeeded', state)
+                return state
+            time.sleep(.02)
+        self.fail('job did not complete')
+
+    def test_highlights_reuse_only_matching_source_track_transcription(self):
+        self.login()
+        p = self.studio.store.create('source', 'highlight')
+        import io
+        asset, _ = self.studio.store.add_stream(p['id'], 'clip.mp4', 'video', io.BytesIO(b'media'), 5)
+        self.wait_job(self.studio.project_job(p['id'], 'transcribe', {'assetId': asset['id']}))
+        self.wait_job(self.studio.project_job(p['id'], 'highlights', {'assetId': asset['id']}))
+        self.assertEqual(self.studio.media.calls, 1)
+        self.wait_job(self.studio.project_job(p['id'], 'highlights', {'assetId': asset['id'], 'audioStream': 1}))
+        self.assertEqual(self.studio.media.calls, 2)
+
+    def test_transcription_does_not_apply_stale_captions_after_duration_edit(self):
+        p = self.studio.store.create('scene', 'script')
+        import io
+        asset, p = self.studio.store.add_stream(p['id'], 'voice.wav', 'audio', io.BytesIO(b'voice'), 5)
+        p['scenes'] = [{'id': 's', 'duration': 6, 'voiceAssetId': asset['id'], 'captions': []}]
+        p = self.studio.store.save(p['id'], p, p['revision'])
+        self.studio.media.started = threading.Event()
+        self.studio.media.release = threading.Event()
+        job = self.studio.project_job(p['id'], 'transcribe', {'sceneId': 's'})
+        self.assertTrue(self.studio.media.started.wait(2))
+        self.studio.store.mutate(p['id'], lambda value: value['scenes'][0].update(duration=2))
+        self.studio.media.release.set()
+        for _ in range(100):
+            state = self.studio.jobs.get(job['id'])
+            if state['status'] not in ('queued', 'running'):
+                break
+            time.sleep(.02)
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(self.studio.store.get(p['id'])['scenes'][0]['captions'], [])
+
+    def test_unsupported_preview_uses_proxy_but_keeps_original_for_edit(self):
+        self.login()
+        def preview(path, output_dir, **kwargs):
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output = output_dir / 'browser.mp4'
+            output.write_bytes(b'proxy-video')
+            return {'path': str(output), 'duration': 6}
+        self.studio.media.preview = preview
+        p = self.studio.store.create('proxy', 'highlight')
+        response = json.loads(self.request('POST', '/api/projects/' + p['id'] + '/assets?name=clip.mkv&kind=video', raw=b'original')[2])
+        self.wait_job(response['job'])
+        asset_id = response['asset']['id']
+        self.assertEqual(self.studio.store.resolve_asset(p['id'], asset_id).read_bytes(), b'original')
+        self.assertEqual(self.request('GET', '/media/' + p['id'] + '/' + asset_id)[2], b'proxy-video')
+
+if __name__ == '__main__':
+    unittest.main()

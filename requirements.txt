@@ -1,0 +1,2 @@
+# Full JPEG/WebP and interlaced PNG validation. Other app services use stdlib.
+Pillow==12.3.0

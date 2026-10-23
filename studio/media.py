@@ -1,0 +1,475 @@
+"""Local, source-preserving media editing using FFmpeg and optional faster-whisper.
+
+All renders have a unique directory and a verified H.264/AAC final file. Narration
+is retained as a separate temporary sidechain so BGM ducks beneath voice only.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from fractions import Fraction
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+def _sha(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _number(value, name, minimum=0, maximum=43200):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid {name}") from None
+    if not math.isfinite(number) or not minimum <= number <= maximum:
+        raise ValueError(f"Invalid {name}: expected {minimum} to {maximum}")
+    return number
+
+
+def _track(value, streams):
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < len(streams):
+        raise ValueError("Selected audio track is unavailable")
+    return value
+
+
+def _cancelled(cancel):
+    if cancel is not None and cancel.is_set():
+        raise RuntimeError("Media job cancelled")
+
+
+def _timecode(value):
+    cents = round(value * 100)
+    return f"{cents // 360000}:{cents // 6000 % 60:02d}:{cents // 100 % 60:02d}.{cents % 100:02d}"
+
+
+def _caption_text(text):
+    # User text is literal, never libass override code. Avoid caption injection.
+    return str(text).replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\r", "").replace("\n", r"\N")
+
+
+def _write_ass(path, scenes, style, width, height):
+    color = style.get("captionColor", "#ffffff")
+    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise ValueError("Invalid caption color")
+    primary = "&H00" + color[5:7] + color[3:5] + color[1:3]
+    font = str(style.get("fontFamily", "Malgun Gothic"))
+    if any(c in font for c in ",\r\n") or len(font) > 128:
+        raise ValueError("Invalid caption font")
+    font_size = _number(style.get("fontSize", 48), "font size", 8, 240)
+    stroke = _number(style.get("stroke", 3), "caption stroke", 0, 20)
+    alignment = {"bottom": 2, "center": 5, "middle": 5, "top": 8}.get(style.get("captionPosition", "bottom"))
+    if alignment is None:
+        raise ValueError("Invalid caption position")
+    margin = max(10, round(height * .063))
+    text = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n"
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            f"Style: caption,{font},{font_size},{primary},{primary},&H00110C08,&H98110C08,0,0,0,0,100,100,0,0,1,{stroke},0,{alignment},{margin},{margin},{margin},1\n"
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    cursor = 0
+    for scene in scenes:
+        for caption in scene.get("captions", []):
+            start = _number(caption.get("start"), "caption start", 0, scene["seconds"])
+            end = _number(caption.get("end"), "caption end", 0, scene["seconds"])
+            if end <= start:
+                raise ValueError("Invalid caption range")
+            text += f"Dialogue: 0,{_timecode(cursor + start)},{_timecode(cursor + end)},caption,,0,0,0,,{_caption_text(caption.get('text', ''))}\n"
+        cursor += scene["seconds"]
+    with path.open("x", encoding="utf-8-sig", newline="\n") as handle:
+        handle.write(text)
+
+
+class MediaEngine:
+    def __init__(self, ffmpeg=None, ffprobe=None, config_path=None):
+        self.config = {}
+        config_path = config_path or os.environ.get("CREATOR_STUDIO_MEDIA_CONFIG")
+        if not config_path and os.environ.get("LOCALAPPDATA"):
+            candidate = Path(os.environ["LOCALAPPDATA"]) / "Haijak/MediaTools/toolchain.json"
+            if candidate.is_file():
+                config_path = candidate
+        if config_path:
+            self.config = json.loads(Path(config_path).read_text(encoding="utf-8-sig"))
+        self.ffmpeg = str(ffmpeg or self.config.get("ffmpeg") or shutil.which("ffmpeg") or r"C:\ffmpeg\bin\ffmpeg.exe")
+        self.ffprobe = str(ffprobe or self.config.get("ffprobe") or shutil.which("ffprobe") or r"C:\ffmpeg\bin\ffprobe.exe")
+        self._encoder = None
+
+    def _run(self, args, *, cwd=None, cancel=None, progress=None, duration=None, progress_range=(0, 1), report_path=None):
+        _cancelled(cancel)
+        command = [str(a) for a in args]
+        progress_path = Path(report_path) if report_path else None
+        if not progress_path and duration and cwd and command[0] == self.ffmpeg:
+            progress_path = Path(cwd) / ("progress-" + uuid.uuid4().hex + ".txt")
+            command[1:1] = ["-progress", str(progress_path), "-nostats"]
+        try:
+            process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       encoding="utf-8", errors="replace",
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except FileNotFoundError:
+            raise RuntimeError("Local FFmpeg/ffprobe or transcription Python is missing; configure the installed media toolchain") from None
+        last = -1
+        try:
+            while True:
+                try:
+                    stdout, stderr = process.communicate(timeout=.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    _cancelled(cancel)
+                    if progress and progress_path and progress_path.exists():
+                        try:
+                            report = progress_path.read_text(encoding="utf-8", errors="replace")
+                            matches = re.findall(r"out_time_us=(\d+)", report)
+                            fraction = min(.99, int(matches[-1]) / 1_000_000 / duration) if matches else 0
+                            if fraction > last:
+                                low, high = progress_range
+                                progress(low + fraction * (high - low), "Processing local media")
+                                last = fraction
+                        except OSError:
+                            pass
+            _cancelled(cancel)
+            if process.returncode:
+                raise RuntimeError("Local media operation failed: " + stderr[-3500:].strip())
+            return stdout
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+            if progress_path:
+                progress_path.unlink(missing_ok=True)
+
+    def probe(self, path: Path) -> dict:
+        path = Path(path)
+        if not path.is_file():
+            raise ValueError("Media source file does not exist")
+        raw = json.loads(self._run([self.ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", path]))
+        streams = raw.get("streams", [])
+        videos = [s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")]
+        video = videos[0] if videos else {}
+        audio = []
+        for stream in streams:
+            if stream.get("codec_type") == "audio":
+                tags = stream.get("tags", {})
+                audio.append({"index": stream["index"], "ordinal": len(audio), "codec": stream.get("codec_name"),
+                              "channels": stream.get("channels"), "sampleRate": int(stream.get("sample_rate", 0)),
+                              "language": tags.get("language"), "title": tags.get("title")})
+        duration = raw.get("format", {}).get("duration")
+        if duration is None:
+            durations = [float(s["duration"]) for s in streams if s.get("duration") not in (None, "N/A")]
+            duration = max(durations, default=0)
+        frame_rate = 0
+        for value in [video.get("avg_frame_rate"), video.get("r_frame_rate")]:
+            try:
+                candidate = float(Fraction(value))
+                if math.isfinite(candidate) and candidate > 0:
+                    frame_rate = candidate
+                    break
+            except (TypeError, ValueError, ZeroDivisionError):
+                pass
+        return {"duration": _number(duration or 0, "media duration", 0, 864000),
+                "width": video.get("width"), "height": video.get("height"), "videoCodec": video.get("codec_name"),
+                "audioStreams": audio, "frameRate": frame_rate, "size": path.stat().st_size}
+
+    def _video_encoder(self, cancel=None):
+        if self._encoder is None:
+            # Listing encoders alone does not establish that a working GPU exists.
+            try:
+                self._run([self.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=0.1",
+                           "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"], cancel=cancel)
+                self._encoder = "h264_nvenc"
+            except RuntimeError:
+                _cancelled(cancel)
+                self._encoder = "libx264"
+        return (["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if self._encoder == "h264_nvenc"
+                else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
+
+    def preview(self, path: Path, output_dir: Path, progress=None, cancel=None) -> dict:
+        """Create a browser proxy from the actual source picture, never from a scene.
+
+        The first audio stream is retained when available. Proxies have no captions,
+        narration substitution, timeline edits, or relationship to render readiness.
+        """
+        _cancelled(cancel)
+        source = Path(path).resolve()
+        if progress:
+            progress(0, "Checking preview source")
+        info = self.probe(source)
+        if not info["width"] or not info["height"] or info["duration"] <= 0:
+            raise ValueError("Preview requires a video source with a duration")
+        duration = _number(info["duration"], "preview duration", .01, 43200)
+        source_hash = _sha(source)
+        fps = min(30, info["frameRate"] or 30)
+        _cancelled(cancel)
+        output_dir = Path(output_dir).resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        work = output_dir / ("preview-" + uuid.uuid4().hex)
+        work.mkdir()
+        partial, final = work / "preview.partial.mp4", work / "preview.mp4"
+        try:
+            encoder = self._video_encoder(cancel)
+            # Dynamic iw/ih refer to the source after FFmpeg's automatic rotation.
+            # This fits inside 1280x720 without enlarging smaller sources.
+            filters = ("scale=w='min(1280,iw)':h='min(720,ih)':"
+                       f"force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps={fps}")
+            command = [self.ffmpeg, "-v", "error", "-n", "-i", source, "-map", "0:v:0",
+                       "-vf", filters, *encoder, "-pix_fmt", "yuv420p"]
+            if info["audioStreams"]:
+                command += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
+            else:
+                command += ["-an"]
+            command += ["-t", str(duration), "-movflags", "+faststart", partial]
+            if progress:
+                progress(.03, "Creating browser preview from source frames")
+            self._run(command, cwd=work, cancel=cancel, progress=progress, duration=duration,
+                      progress_range=(.03, .86))
+            if progress:
+                progress(.87, "Validating complete preview decode")
+            self._run([self.ffmpeg, "-v", "error", "-xerror", "-i", partial,
+                       "-map", "0:v:0", "-map", "0:a:0?", "-f", "null", "-"], cwd=work,
+                      cancel=cancel, progress=progress, duration=duration, progress_range=(.87, .98))
+            encoded = self.probe(partial)
+            if (encoded["videoCodec"] != "h264" or not encoded["width"] or not encoded["height"]
+                    or encoded["width"] > 1280 or encoded["height"] > 720 or encoded["frameRate"] > 30.01
+                    or abs(encoded["duration"] - duration) > max(.15, 1/fps)
+                    or len(encoded["audioStreams"]) != int(bool(info["audioStreams"]))
+                    or any(s["codec"] != "aac" for s in encoded["audioStreams"])):
+                raise RuntimeError("Browser preview validation failed")
+            _cancelled(cancel)
+            if _sha(source) != source_hash:
+                raise RuntimeError("Source changed while creating preview")
+            partial.rename(final)
+            result = {"path": str(final), "duration": encoded["duration"],
+                      "validation": {"fullDecode": "passed", "inputHashesPreserved": True},
+                      "sourceSha256": source_hash, "sha256": _sha(final), "encoder": self._encoder,
+                      "width": encoded["width"], "height": encoded["height"], "frameRate": encoded["frameRate"],
+                      "metadataPath": str(work / "preview.json")}
+            with (work / "preview.json").open("x", encoding="utf-8") as handle:
+                json.dump({**result, "createdAt": datetime.now(timezone.utc).isoformat(),
+                           "sourceName": source.name, "proxy": True}, handle, ensure_ascii=False, indent=2)
+            if progress:
+                progress(1, "Browser preview validated")
+            return result
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            final.unlink(missing_ok=True)
+            raise
+
+    def render(self, project: dict, resolve_asset, output_dir: Path, progress=None, cancel=None) -> dict:
+        _cancelled(cancel)
+        if progress:
+            progress(0, "Checking local media")
+        selected = [dict(s) for s in project.get("scenes", []) if s.get("included", True)]
+        if not selected:
+            raise ValueError("No included scenes to render")
+        if len(selected) > 1000:
+            raise ValueError("Too many scenes to render")
+        style = dict(project.get("style") or {})
+        width = int(_number(style.get("outputWidth", 1920), "output width", 64, 3840)) // 2 * 2
+        height = int(_number(style.get("outputHeight", 1080), "output height", 64, 2160)) // 2 * 2
+        volumes = {name: _number(style.get(name, default), name, 0, 3) for name, default in
+                   [("voiceVolume", 1), ("originalVolume", .3), ("bgmVolume", .16)]}
+        sources = {}
+        def asset(identifier):
+            _cancelled(cancel)
+            if identifier not in sources:
+                path = Path(resolve_asset(identifier)).resolve()
+                sources[identifier] = {"assetId": identifier, "path": path, "probe": self.probe(path), "sha256": _sha(path)}
+            return sources[identifier]
+        total = 0
+        for scene in selected:
+            seconds = _number(scene.get("duration", 6), "scene duration", .1, 3600)
+            video_id, image_id = scene.get("videoAssetId"), scene.get("imageAssetId")
+            if not video_id and not image_id:
+                raise ValueError("Each included scene needs a video or image asset")
+            visual = asset(video_id or image_id)
+            if not visual["probe"]["width"]:
+                raise ValueError("Scene visual asset has no video or image")
+            start = _number(scene.get("videoIn", 0), "video range start") if video_id else 0
+            if video_id:
+                available = visual["probe"]["duration"]
+                if scene.get("videoOut") is not None:
+                    end = _number(scene["videoOut"], "video range end")
+                    seconds = _number(end - start, "scene duration", .1, 3600)
+                if start + seconds > available + .05:
+                    raise ValueError("Scene video range exceeds source duration")
+                if visual["probe"]["audioStreams"]:
+                    scene["track"] = _track(scene.get("audioStream", 0), visual["probe"]["audioStreams"])
+                elif scene.get("audioStream") not in (None, 0):
+                    raise ValueError("Selected audio track is unavailable")
+            scene.update(seconds=seconds, start=start, visual=visual, isVideo=bool(video_id))
+            if scene.get("voiceAssetId"):
+                voice = asset(scene["voiceAssetId"])
+                voice_track = _track(scene.get("voiceAudioStream", 0), voice["probe"]["audioStreams"])
+                sample_rate = voice["probe"]["audioStreams"][voice_track]["sampleRate"] or 48000
+                # Permit one sample plus ffprobe rounding, capped at one millisecond.
+                # A frame-sized allowance can silently remove spoken syllables.
+                tolerance = min(.001, 1 / sample_rate + .000001)
+                if voice["probe"]["duration"] > seconds + tolerance:
+                    raise ValueError("Voice duration exceeds scene duration; extend the scene to preserve narration")
+                scene["voice"] = voice
+            # Validate captions before invoking the renderer.
+            for caption in scene.get("captions", []):
+                a = _number(caption.get("start"), "caption start", 0, seconds)
+                b = _number(caption.get("end"), "caption end", 0, seconds)
+                if b <= a:
+                    raise ValueError("Invalid caption range")
+            total += seconds
+        _number(total, "project duration", .1, 43200)
+        bgm = asset(project["bgmAssetId"]) if project.get("bgmAssetId") else None
+        if bgm:
+            _track(project.get("bgmAudioStream", 0), bgm["probe"]["audioStreams"])
+            if bgm["probe"]["duration"] <= 0:
+                raise ValueError("BGM duration is empty")
+        _cancelled(cancel)
+        output_dir = Path(output_dir).resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        work = output_dir / ("render-" + uuid.uuid4().hex)
+        work.mkdir()
+        final = work / "video.mp4"
+        partial = work / "video.partial.mp4"
+        try:
+            _write_ass(work / "captions.ass", selected, style, width, height)
+            encoder = self._video_encoder(cancel)
+            clips = []
+            for index, scene in enumerate(selected):
+                _cancelled(cancel)
+                seconds = scene["seconds"]
+                low = .05 + .55 * index / len(selected)
+                high = .05 + .55 * (index + 1) / len(selected)
+                if progress:
+                    progress(low, f"Rendering scene {index + 1} of {len(selected)}")
+                command = [self.ffmpeg, "-v", "error", "-n"]
+                if scene["isVideo"]:
+                    command += ["-ss", str(scene["start"]), "-i", scene["visual"]["path"]]
+                else:
+                    command += ["-loop", "1", "-framerate", "30", "-i", scene["visual"]["path"]]
+                if scene.get("voice"):
+                    command += ["-i", scene["voice"]["path"]]
+                filters = [f"[0:v:0]setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                           f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,trim=duration={seconds}[v]"]
+                audio_format = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+                if scene["isVideo"] and "track" in scene:
+                    filters += [f"[0:a:{scene['track']}]asetpts=PTS-STARTPTS,{audio_format},"
+                                f"volume={volumes['originalVolume']},apad,atrim=duration={seconds}[orig]"]
+                else:
+                    filters += [f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds}[orig]"]
+                if scene.get("voice"):
+                    filters += [f"[1:a:{scene.get('voiceAudioStream', 0)}]asetpts=PTS-STARTPTS,{audio_format},"
+                                f"volume={volumes['voiceVolume']},apad,atrim=duration={seconds},asplit=2[voice][duck]"]
+                else:
+                    filters += [f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds},asplit=2[voice][duck]"]
+                filters += ["[orig][voice]amix=inputs=2:normalize=0:duration=longest[mix]"]
+                clip = work / f"scene-{index:04d}.mp4"
+                command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[mix]", "-map", "[duck]",
+                            *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                            "-t", str(seconds), clip]
+                self._run(command, cwd=work, cancel=cancel, progress=progress, duration=seconds, progress_range=(low, high))
+                clips.append(clip)
+            with (work / "concat.txt").open("x", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n".join(f"file '{p.name}'" for p in clips) + "\n")
+            picture = work / "timeline.mp4"
+            self._run([self.ffmpeg, "-v", "error", "-n", "-f", "concat", "-safe", "1", "-i", "concat.txt",
+                       "-map", "0", "-c", "copy", picture], cwd=work, cancel=cancel)
+            command = [self.ffmpeg, "-v", "error", "-n", "-i", picture]
+            if bgm:
+                command += ["-stream_loop", "-1", "-i", bgm["path"]]
+                fade = min(1, total / 2)
+                graph = (f"[1:a:{project.get('bgmAudioStream', 0)}]{audio_format},volume={volumes['bgmVolume']},"
+                         f"atrim=duration={total},afade=t=in:d={fade},afade=t=out:st={total-fade}:d={fade}[bg];"
+                         "[bg][0:a:1]sidechaincompress=threshold=0.015:ratio=6:attack=15:release=300[ducked];"
+                         "[0:a:0][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0[a]")
+            else:
+                graph = "[0:a:0]alimiter=limit=0.95:level=0[a]"
+            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", "subtitles=captions.ass",
+                        *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                        "-t", str(total), "-movflags", "+faststart", partial]
+            if progress:
+                progress(.6, "Mixing voice and background music; burning captions")
+            self._run(command, cwd=work, cancel=cancel, progress=progress, duration=total, progress_range=(.6, .9))
+            if progress:
+                progress(.9, "Validating complete video and audio decode")
+            self._run([self.ffmpeg, "-v", "error", "-xerror", "-i", partial, "-map", "0:v:0", "-map", "0:a:0",
+                       "-f", "null", "-"], cwd=work, cancel=cancel, progress=progress,
+                      duration=total, progress_range=(.9, .98))
+            info = self.probe(partial)
+            if (info["videoCodec"] != "h264" or len(info["audioStreams"]) != 1
+                    or info["audioStreams"][0]["codec"] != "aac"
+                    or abs(info["duration"] - total) > max(.12, len(selected) / 30)):
+                raise RuntimeError("Rendered media validation failed (codec or duration mismatch)")
+            _cancelled(cancel)
+            for source in sources.values():
+                if _sha(source["path"]) != source["sha256"]:
+                    raise RuntimeError("Source changed during rendering; export is not verified")
+            partial.rename(final)
+            result = {"path": str(final), "duration": info["duration"], "sha256": _sha(final),
+                      "validation": {"fullDecode": "passed", "inputHashesPreserved": True},
+                      "encoder": self._encoder, "metadataPath": str(work / "render.json")}
+            metadata = {**result, "createdAt": datetime.now(timezone.utc).isoformat(), "projectId": project.get("id"),
+                        "width": width, "height": height, "fps": 30, "sceneCount": len(selected),
+                        "sources": [{"assetId": s["assetId"], "sha256": s["sha256"], "size": s["probe"]["size"]}
+                                    for s in sources.values()]}
+            with (work / "render.json").open("x", encoding="utf-8") as handle:
+                json.dump(metadata, handle, ensure_ascii=False, indent=2)
+            # Keep edit manifest/captions and the immutable final; discard internal encoded scratch.
+            for path in [*clips, picture, work / "concat.txt"]:
+                path.unlink(missing_ok=True)
+            if progress:
+                progress(1, "Export validated")
+            return result
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            final.unlink(missing_ok=True)
+            raise
+
+    def transcribe(self, path: Path, output_dir: Path, progress=None, cancel=None, audio_stream=0) -> dict:
+        _cancelled(cancel)
+        path = Path(path).resolve()
+        info = self.probe(path)
+        _track(audio_stream, info["audioStreams"])
+        model = Path(self.config.get("asrModel", ""))
+        if not (model / "model.bin").is_file():
+            raise RuntimeError("A configured local faster-whisper model is required; set CREATOR_STUDIO_MEDIA_CONFIG to the installed toolchain.json")
+        output_dir = Path(output_dir).resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="transcribe-", dir=output_dir))
+        if progress:
+            progress(0, "Extracting selected local audio track")
+        try:
+            wav = work / "audio.wav"
+            source_hash = _sha(path)
+            self._run([self.ffmpeg, "-v", "error", "-n", "-i", path, "-map", f"0:a:{audio_stream}",
+                       "-vn", "-ac", "1", "-ar", "16000", wav], cwd=work, cancel=cancel,
+                      progress=progress, duration=info["duration"], progress_range=(0, .15))
+            result_path = work / "transcript.json"
+            if progress:
+                progress(.15, "Transcribing locally with faster-whisper; model loading may take a moment")
+            worker = Path(__file__).with_name("media_transcribe_worker.py")
+            report_path = work / "asr-progress.txt"
+            self._run([self.config.get("python", sys.executable), "-B", worker, wav, model, result_path,
+                       self.config.get("asrDevice", "auto"), report_path], cwd=work, cancel=cancel,
+                      progress=progress, duration=info["duration"], progress_range=(.15, .99), report_path=report_path)
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+            _cancelled(cancel)
+            if _sha(path) != source_hash:
+                raise RuntimeError("Source changed during transcription")
+            result.update(path=str(result_path), audioStream=audio_stream, sourceSha256=source_hash)
+            with result_path.open("w", encoding="utf-8") as handle:
+                json.dump(result, handle, ensure_ascii=False, indent=2)
+            if progress:
+                progress(1, "Local draft transcription complete")
+            return result
+        finally:
+            (work / "audio.wav").unlink(missing_ok=True)

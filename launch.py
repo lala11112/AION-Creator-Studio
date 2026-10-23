@@ -1,0 +1,71 @@
+"""Start one local Creator Studio instance on an available loopback port."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import webbrowser
+
+from studio.server import Studio, make_server
+from studio.store import atomic_json
+from studio.instance import InstanceLock
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Haijak Creator Studio — local video workshop')
+    parser.add_argument('--data-dir', type=Path, help='App-owned projects and settings folder')
+    parser.add_argument('--media-config', type=Path, help='Existing local media toolchain JSON')
+    parser.add_argument('--port', type=int, default=0, help='Default: an available loopback port')
+    parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--session-file', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--check', action='store_true', help='Check local installation without launching a server')
+    args = parser.parse_args()
+    if sys.version_info < (3, 11):
+        parser.error('Python 3.11 or newer is required.')
+    app_root = Path(__file__).resolve().parent
+    data_root = args.data_dir or Path(os.environ.get('LOCALAPPDATA', Path.home() / '.local/share')) / 'HaijakCreatorStudio'
+    try:
+        with InstanceLock(data_root):
+            return run(args, app_root, data_root)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def run(args, app_root, data_root):
+    studio = Studio(data_root, media_config=args.media_config)
+    if args.check:
+        # Read-only service readiness (Codex uses its normal account protocol).
+        report = studio.bootstrap()
+        report['installation'] = {'webBuilt': (app_root / 'web/dist/index.html').is_file(), 'python': sys.version.split()[0], 'dataDirectory': str(data_root)}
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        studio.jobs.shutdown()
+        return 0 if report['installation']['webBuilt'] and report['capabilities']['media']['available'] else 1
+    if not (app_root / 'web/dist/index.html').is_file():
+        print('Build the interface first: run setup.cmd in this folder.', file=sys.stderr)
+        studio.jobs.shutdown()
+        return 1
+    server = make_server(studio, args.port)
+    url = f'http://127.0.0.1:{server.server_port}/?token={server.launch_token}'
+    if args.session_file:
+        atomic_json(args.session_file.resolve(), {'pid': os.getpid(), 'url': url, 'port': server.server_port, 'dataDirectory': str(data_root.resolve())})
+    print('Haijak Creator Studio', flush=True)
+    print(url, flush=True)
+    print('Keep this window open. Press Ctrl+C to close this instance.', flush=True)
+    if not args.no_browser:
+        threading.Timer(.35, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever(poll_interval=.3)
+    except KeyboardInterrupt:
+        print('\nClosing this Creator Studio instance...', flush=True)
+    finally:
+        server.server_close()
+        studio.jobs.shutdown()
+        if args.session_file:
+            args.session_file.unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
