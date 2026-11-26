@@ -7,10 +7,15 @@ const crypto = require('node:crypto');
 
 const argument = name => process.argv.find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
 const localConfig = path.join(__dirname, 'local-config.json');
-const config = fs.existsSync(localConfig) ? JSON.parse(fs.readFileSync(localConfig, 'utf8')) : {};
-const projectRoot = config.projectRoot || path.resolve(__dirname, '../..');
-const dataRoot = argument('data-dir') || path.join(projectRoot, '.runtime', 'demo-data');
-const profile = argument('profile-dir') || path.join(projectRoot, '.runtime', 'desktop-profile');
+let config = {};
+try { config = fs.existsSync(localConfig) ? JSON.parse(fs.readFileSync(localConfig, 'utf8')) : {}; } catch { config = {}; }
+// The build bakes in the build PC's project folder (desktop/package.cjs). On another PC or Windows user that folder
+// does not exist, so the data goes to this user's own app-data folder instead of C:\Users\<build user>\...
+const builtRoot = config.projectRoot && fs.existsSync(config.projectRoot) ? config.projectRoot : null;
+const runtime = builtRoot ? path.join(builtRoot, '.runtime')
+  : app.isPackaged ? path.join(app.getPath('appData'), 'AION Creator Studio') : path.resolve(__dirname, '../..', '.runtime');
+const dataRoot = argument('data-dir') || path.join(runtime, builtRoot || !app.isPackaged ? 'demo-data' : 'data');
+const profile = argument('profile-dir') || path.join(runtime, builtRoot || !app.isPackaged ? 'desktop-profile' : 'profile');
 app.setPath('userData', profile);
 app.setName('AION Creator Studio');
 app.setAppUserModelId('kr.aion.creatorstudio');

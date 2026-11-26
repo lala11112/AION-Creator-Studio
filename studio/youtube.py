@@ -99,6 +99,8 @@ class YouTubeService:
             raise YouTubeError("YouTube state must be an app-owned directory.")
         self.transport = self.config.get("transport", _transport)
         self._lock = threading.RLock()
+        # Connect waits up to 5 minutes for the browser: it has its own lock so analytics and search keep working.
+        self._connect_lock = threading.Lock()
         self.expected = self.config.get("expectedChannelId")
         self._prune_cache()
 
@@ -245,7 +247,7 @@ class YouTubeService:
 
     def connect(self, client_path: Path, progress=None, cancel=None):
         """Explicit UI action only. Loopback callback with state and S256 PKCE."""
-        with self._lock:
+        with self._connect_lock:
             self._cancel(cancel)
             try:
                 client = json.loads(Path(client_path).read_text(encoding="utf-8-sig"))["installed"]
@@ -259,6 +261,9 @@ class YouTubeService:
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             result = {}
             class Callback(http.server.BaseHTTPRequestHandler):
+                # A browser's idle preconnect socket would otherwise block handle_request() (and cancel) forever.
+                timeout = 5
+
                 def do_GET(handler):
                     parsed = urlparse(handler.path)
                     query = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
@@ -310,7 +315,8 @@ class YouTubeService:
             channel = self._channel(token)
             token["channel"] = {"id": channel["id"], "title": channel["snippet"]["title"]}
             self._cancel(cancel)
-            self._save_credentials(token)
+            with self._lock:
+                self._save_credentials(token)
             if progress:
                 progress(1.0, "YouTube channel connected.")
             return self.status()
@@ -510,8 +516,10 @@ class YouTubeService:
 
     @contextmanager
     def _exclusive(self):
-        with self._lock:
-            with (self.root / "operation.lock").open("a+b") as handle:
+        # The file lock alone keeps uploads and disconnects one at a time (a second handle is refused, even in this
+        # process). self._lock is held only while taking it: held for a whole upload it froze analytics and search.
+        with (self.root / "operation.lock").open("a+b") as handle:
+            with self._lock:
                 handle.seek(0, 2)
                 if handle.tell() == 0:
                     handle.write(b"0")
@@ -526,14 +534,14 @@ class YouTubeService:
                         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
                     raise YouTubeError("Another YouTube operation is running. Wait before retrying.") from None
-                try:
-                    yield
-                finally:
-                    handle.seek(0)
-                    if sys.platform == "win32":
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if sys.platform == "win32":
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def upload(self, video_path: Path, metadata: dict, confirmation_token: str, progress=None, cancel=None):
         with self._exclusive():
@@ -572,6 +580,15 @@ class YouTubeService:
                     code, headers, data = self._send("POST", UPLOAD_API + "?" + urlencode({"uploadType": "resumable", "part": "snippet,status"}),
                         {"Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime,
                          "X-Upload-Content-Length": str(fingerprint["size"])}, _json_bytes(body), credential)
+                except Exception:
+                    raise YouTubeError("Upload initiation is uncertain; automatic repeat is blocked. Check the channel inventory.") from None
+                if 400 <= code < 500:
+                    # Google answered and refused (quota, permission, bad request): no session exists, so there is
+                    # nothing to duplicate. Lift the fence, or this file could never be uploaded again.
+                    (self.root / checkpoint_name).unlink(missing_ok=True)
+                    raise YouTubeError(f"YouTube가 업로드를 거절했어요 (HTTP {code}). 아무것도 올라가지 않았어요. "
+                                       "할당량·권한을 확인한 뒤 다시 올려 주세요.")
+                try:
                     self._decode(code, data)
                     session = headers.get("location")
                     if not session:

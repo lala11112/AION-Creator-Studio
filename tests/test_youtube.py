@@ -191,6 +191,46 @@ class YouTubeTests(unittest.TestCase):
             restarted.upload(self.video, META, prepared["confirmationToken"])
         self.assertEqual(sum(c[0] == "POST" for c in self.transport.calls), 1)
 
+    def test_a_refused_initiation_does_not_fence_the_file_for_good(self):
+        # Adversarial review: a 403 quotaExceeded left the 'initiating' fence, so this MP4 could never be uploaded.
+        prepared = self.prepare()
+        original = self.transport.__call__
+        answers = [(403, {}, b'{"error":{"errors":[{"reason":"quotaExceeded"}]}}')]
+        def transport(method, url, headers, data):
+            if method == "POST" and answers:
+                self.transport.calls.append((method, url, headers, data))
+                return answers.pop(0)
+            return original(method, url, headers, data)
+        self.service.transport = transport
+        with self.assertRaisesRegex(YouTubeError, "아무것도 올라가지 않았어요"):
+            self.service.upload(self.video, META, prepared["confirmationToken"])
+        result = self.service.upload(self.video, META, prepared["confirmationToken"])
+        self.assertEqual(result["videoId"], "newvideo")
+        self.assertEqual(sum(c[0] == "POST" for c in self.transport.calls), 2)
+
+    def test_an_upload_in_progress_does_not_freeze_the_other_youtube_panels(self):
+        # Performance review: upload() held the service lock for the whole transfer; analytics and search hung.
+        prepared = self.prepare()
+        sending, release = threading.Event(), threading.Event()
+        original = self.transport.__call__
+        def transport(method, url, headers, data):
+            if method == "PUT" and not headers.get("Content-Range", "").startswith("bytes */"):
+                sending.set()
+                release.wait(5)
+            return original(method, url, headers, data)
+        self.service.transport = transport
+        upload = threading.Thread(target=lambda: self.service.upload(self.video, META, prepared["confirmationToken"]))
+        upload.start()
+        try:
+            self.assertTrue(sending.wait(5))
+            reader = threading.Thread(target=self.service.inventory)
+            reader.start()
+            reader.join(3)
+            self.assertFalse(reader.is_alive())
+        finally:
+            release.set()  # the upload must end (and close the video) before tearDown removes the folder
+            upload.join(5)
+
     def test_disconnect_deletes_owned_data_only(self):
         self.prepare()
         self.service.inventory()
