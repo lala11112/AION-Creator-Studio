@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import http.client
 import io
 import json
 import math
@@ -199,7 +200,7 @@ def _download(url, destination, limit=MAX_DOWNLOAD_BYTES, timeout=300):
                     if total > limit:
                         raise FalError('결과 영상이 허용 크기를 넘어 내려받지 않았어요.', code='fal_download')
                     out.write(chunk)
-    except (urllib.error.URLError, OSError, TimeoutError):
+    except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException):
         raise FalError('결과 영상을 내려받지 못했어요. 결과 가져오기로 다시 시도할 수 있어요.', code='fal_download', uncertain=True) from None
 
 
@@ -227,7 +228,8 @@ class FalClient:
             headers['Content-Type'] = 'application/json'
         try:
             code, raw = self.transport(method, url, headers, data)
-        except (urllib.error.URLError, OSError, TimeoutError):
+        # http.client errors (IncompleteRead, BadStatusLine...) are not OSError: a garbled answer is just as uncertain.
+        except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException):
             raise FalError('fal.ai에 연결하지 못했어요. 요청이 접수됐는지 확인할 수 없어 자동으로 다시 보내지 않았어요.', code='fal_network', uncertain=True) from None
         return code, raw
 

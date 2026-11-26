@@ -240,6 +240,16 @@ class FalTests(unittest.TestCase):
             self.service.resume(self.store, self.media, self.pid, record['id'], lambda f, m: None, threading.Event())
         self.assertEqual(self.fake.methods().count('POST'), 1)
 
+    def test_a_garbled_submit_answer_is_uncertain_not_a_crash(self):
+        # http.client errors such as IncompleteRead are not OSError: they escaped and left the paid request 'preparing'.
+        import http.client
+        record = self.prepare()
+        self.fake.submits = [http.client.IncompleteRead(b'{"request_id"')]
+        with self.assertRaises(FalError) as caught:
+            self.service.run_generation(self.store, self.media, self.pid, record['id'], lambda f, m: None, threading.Event())
+        self.assertTrue(caught.exception.uncertain)
+        self.assertEqual(self.store.get(self.pid)['aiVideoGenerations'][0]['state'], 'uncertain')
+
     def test_http_rejection_is_definite_failure_with_korean_code(self):
         record = self.prepare()
         self.fake.submits = [(401, {'detail': 'bad key'})]
