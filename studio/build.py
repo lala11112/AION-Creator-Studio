@@ -186,7 +186,7 @@ class BuildService:
                     stopped = recorder.stop(started)
                     recording = {'path': stopped['path'], 'startedAt': started['startedAt'], 'stoppedAt': stopped['stoppedAt'],
                                  **({'error': stopped['error']} if stopped.get('error') else {})}
-                except Invalid as exc:
+                except Exception as exc:  # an OBS websocket drop must not leave the scene 'running'
                     recording = {'path': None, 'startedAt': started['startedAt'], 'error': str(exc)}
                 self._put(project_id, scene_id, recording=recording)
         commit = None
@@ -196,7 +196,11 @@ class BuildService:
             except Invalid as exc:  # no git identity, a rejecting hook...
                 error = 'git 커밋에 실패했어요. ' + str(exc)
         if error:
-            stash = stash_attempt(game, f'AION 실패한 시도: {label} {scene.get("title", "")}')
+            try:
+                stash = stash_attempt(game, f'AION 실패한 시도: {label} {scene.get("title", "")}')
+            except Invalid as exc:  # e.g. another git process holds index.lock: the scene still ends in needs_check
+                stash = None
+                error += f' 실패한 시도를 git stash에 보관하지 못했어요({exc}). 게임 폴더를 정리한 뒤 다시 시도해 주세요.'
             self._put(project_id, scene_id, status='needs_check', error=error, stash=stash, finishedAt=now(),
                       summary=(result or {}).get('summary'))
             return 'needs_check'

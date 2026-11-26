@@ -189,6 +189,40 @@ class BuildFlowTest(unittest.TestCase):
         self.assertIn('AION 실패한 시도', git(self.repo, 'stash', 'list'))
         self.assertEqual(record['stash'], 'stash@{0}')
 
+    def test_an_os_error_mid_attempt_still_stashes_and_needs_check(self):
+        def broken():
+            (self.repo / 'half.txt').write_text('반쯤', encoding='utf-8')
+            raise OSError('events log is locked')
+        self.game.plans = [broken]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual(record['status'], 'needs_check')
+        self.assertIn('events log is locked', record['error'])
+        self.assertTrue(is_clean(self.repo))
+
+    def test_a_failed_stash_still_ends_the_scene_in_needs_check(self):
+        from unittest.mock import patch
+        def limit():
+            (self.repo / 'half.txt').write_text('반쯤', encoding='utf-8')
+            raise AIError('Claude 작업이 실패했어요: usage limit')
+        self.game.plans = [limit]
+        with patch('studio.build.stash_attempt', side_effect=Invalid('git 작업에 실패했어요: index.lock exists')):
+            self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual(record['status'], 'needs_check')
+        self.assertIsNone(record['stash'])
+        self.assertIn('git stash에 보관하지 못했어요', record['error'])
+
+    def test_an_obs_error_when_stopping_still_finishes_the_scene(self):
+        from unittest.mock import patch
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        with patch.object(ObsRecorder, 'stop', side_effect=ConnectionResetError('obs websocket closed')):
+            self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual(record['status'], 'preview')
+        self.assertIn('obs websocket closed', record['recording']['error'])
+
     def test_agent_error_keeps_the_game_clean(self):
         def limit():
             (self.repo / 'half.txt').write_text('반쯤', encoding='utf-8')

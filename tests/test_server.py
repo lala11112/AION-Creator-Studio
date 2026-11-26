@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from studio.server import Studio, make_server
 from studio.store import Invalid
 
@@ -89,6 +90,19 @@ class ServerTests(unittest.TestCase):
         status, headers, data = self.request('GET', '/media/' + p['id'] + '/' + saved['asset']['id'], extra={'Range': 'bytes=2-5'})
         self.assertEqual((status, data), (206, b'3456'))
         self.assertEqual(headers['Content-Range'], 'bytes 2-5/9')
+
+    def test_app_scripts_keep_their_type_when_the_registry_says_text_plain(self):
+        # Windows can map .js to text/plain in the registry; with nosniff the app window would stay blank.
+        web = Path(self.temp.name) / 'web'
+        web.mkdir()
+        (web / 'app.js').write_text('export {};', encoding='utf-8')
+        (web / 'index.html').write_text('<!doctype html>', encoding='utf-8')
+        self.server.web_root = web.resolve()
+        self.login()
+        with patch('studio.server.mimetypes.guess_type', return_value=('text/plain', None)):
+            status, headers, _ = self.request('GET', '/app.js')
+        self.assertEqual(status, 200)
+        self.assertTrue(headers['Content-Type'].startswith('text/javascript'), headers['Content-Type'])
 
     def test_rejected_request_with_a_body_still_receives_its_403(self):
         # Regression for C-15: the 403 was sent before the body was read, so Windows reset the socket.

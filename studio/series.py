@@ -31,7 +31,8 @@ def series_context(game_path, style_path, limit=6000):
         if not game['status']:
             warnings.append('게임 프로젝트에서 Docs/PROJECT_STATUS.md를 찾지 못했어요.')
         log = _git(game_path, 'log', '--oneline', '-n', '15')
-        status = _git(game_path, 'status', '--porcelain')
+        # Read-only: never take index.lock while a production run may be committing or stashing.
+        status = _git(game_path, '--no-optional-locks', 'status', '--porcelain')
         if log is None or status is None:
             warnings.append('게임 프로젝트가 git 저장소가 아니라 체크포인트를 남길 수 없어요.')
         else:

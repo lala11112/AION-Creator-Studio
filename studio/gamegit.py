@@ -26,7 +26,8 @@ def head(repo):
 
 def is_clean(repo):
     """No tracked changes and no untracked files (ignored files such as AionCapture/ do not count)."""
-    return not _git(repo, 'status', '--porcelain').stdout.strip()
+    # --no-optional-locks: a read-only check must not take index.lock and make a commit or stash fail.
+    return not _git(repo, '--no-optional-locks', 'status', '--porcelain').stdout.strip()
 
 
 def commit_all(repo, message):

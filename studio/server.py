@@ -33,6 +33,15 @@ from .assemble import EpisodeAssembler
 from .footage import FootageService
 from .voice import VoiceService
 
+# Python's mimetypes reads the Windows registry, where some installers map .js to text/plain; with nosniff
+# the window then stays blank. Known types come from this fixed table first.
+CONTENT_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+                 '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
+                 '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon',
+                 '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf',
+                 '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+                 '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.txt': 'text/plain; charset=utf-8'}
+
 
 class Studio:
     def __init__(self, root, ai=None, media=None, youtube=None, media_config=None):
@@ -854,7 +863,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             status = 206
         self.send_response(status)
         self.common_headers()
-        self.send_header('Content-Type', mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+        self.send_header('Content-Type', CONTENT_TYPES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0]
+                         or 'application/octet-stream')
         self.send_header('Accept-Ranges', 'bytes')
         self.send_header('Content-Length', str(end - start + 1))
         if status == 206:
