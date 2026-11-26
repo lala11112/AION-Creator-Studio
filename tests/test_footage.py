@@ -110,8 +110,8 @@ class FootageTest(unittest.TestCase):
         job = self.service.capture(self.pid, {})
         with self.assertRaises(Invalid):
             self.service.capture(self.pid, {})
-        with self.assertRaises(Invalid):
-            self.studio.build.start(self.pid, {})  # one job on the game at a time
+        with self.assertRaisesRegex(Invalid, '진행 중'):
+            self.studio.build.start(self.pid, {})  # one job on the game at a time (not some other refusal)
         self.gate.set()
         self.run_job(job)
 

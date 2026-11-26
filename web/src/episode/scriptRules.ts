@@ -1,3 +1,5 @@
+import type { EpisodeProject } from "./episodeTypes";
+
 const SPEAKER = /^\[([^\]\n]{1,20})\]\s*$/;
 
 /** Spoken lines in order; a line belongs to the last [speaker] above it (same rule as studio/production.py). */
@@ -14,3 +16,31 @@ export function speakerLines(script: string): { speaker: string; text: string }[
 }
 
 export const countLines = (script: string, speaker: string) => speakerLines(script).filter((l) => l.speaker === speaker).length;
+
+type StoredVoice = { source?: string; assetId?: string };
+
+/** What a new draft leaves behind: every scene and cut gets a new id, so takes, paid TTS, built scenes and
+ *  captures keyed by the old ids stop applying (the files themselves stay in the project). */
+export function redraftLoss(project: EpisodeProject) {
+  const voice = Object.values(((project.voice as { lines?: Record<string, StoredVoice> } | undefined)?.lines) ?? {});
+  const current = new Set(project.scenes.map((s) => s.id));
+  const built = Object.entries(project.production?.scenes ?? {})
+    .filter(([id, record]) => current.has(id) && ["done", "preview", "needs_check"].includes(record.status));
+  return {
+    takes: voice.filter((v) => v.source === "record" && v.assetId).length,
+    tts: voice.filter((v) => v.source === "tts" && v.assetId).length,
+    built: built.length,
+    captures: Object.keys(((project.footage as { cuts?: Record<string, unknown> } | undefined)?.cuts) ?? {}).length,
+  };
+}
+
+export function redraftQuestion(loss: ReturnType<typeof redraftLoss>, confirmed: boolean) {
+  const parts = [
+    loss.takes ? `녹음 ${loss.takes}줄` : "", loss.tts ? `유료 TTS ${loss.tts}줄` : "",
+    loss.built ? `제작 결과 ${loss.built}장면` : "", loss.captures ? `촬영 ${loss.captures}컷` : "",
+  ].filter(Boolean);
+  const lines = ["지금 장면을 새 초안으로 바꿀까요? 고친 대사도 바뀌어요."];
+  if (parts.length) lines.push(`이미 만든 것(${parts.join(" · ")})은 새 장면에 이어지지 않아요. 파일은 프로젝트에 남아요.`);
+  if (confirmed) lines.push("대본 확정도 풀려서 제작·목소리·완성 단계가 잠겨요.");
+  return lines.join("\n");
+}

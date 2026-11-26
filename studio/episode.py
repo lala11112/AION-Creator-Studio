@@ -67,6 +67,15 @@ class EpisodeService:
                 raise Invalid('먼저 이야기 레시피를 정해 주세요.')
             if snapshot['scenes'] and data.get('replace') is not True:
                 raise Invalid('이미 장면이 있어요. 새 초안으로 바꾸려면 바꾸기를 확인해 주세요.')
+            if snapshot['scenes']:
+                # A new draft gives every scene a new id: work in flight would land on scenes that no longer exist.
+                if any(j['kind'] != 'episode-draft' for j in self.studio.jobs.active_in_project(project_id)):
+                    raise Invalid('제작·목소리·렌더 같은 다른 작업이 끝난 뒤에 초안을 다시 받아 주세요.')
+                records = ((snapshot.get('production') or {}).get('scenes')) or {}
+                if any(r.get('status') == 'preview' or (r.get('status') == 'running' and r.get('commit'))
+                       for sid, r in records.items() if any(s['id'] == sid for s in snapshot['scenes'])):
+                    raise Invalid('제작 보드에서 미리보기를 먼저 정해 주세요([이대로 찍기]·[다시 만들기]·[되돌리기]). '
+                                  '새 초안으로 바꾸면 그 게임 변경을 정할 곳이 없어져요.')
         ai, library, context = self.studio.ai, self.library(), self.context()
 
         def run(progress, cancel):

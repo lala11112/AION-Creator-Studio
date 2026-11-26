@@ -17,6 +17,8 @@ export type EpisodeContext = {
   go: (step: Step, latest?: EpisodeProject | null) => void;
   /** Open advanced settings; `then` runs when the dialog closes (e.g. to re-read a quote after a key was saved). */
   openSettings: (then?: () => void) => void;
+  /** A step with unsaved edits asks before the user leaves it; the guard resolves true to go on. */
+  setLeaveGuard: (guard: (() => Promise<boolean>) | null) => void;
 };
 
 export default function EpisodeApp() {
@@ -42,6 +44,7 @@ export default function EpisodeApp() {
       .catch((e) => setError((e as Error).message));
   }, [open]);
 
+  const leaveGuard = useRef<(() => Promise<boolean>) | null>(null);
   const afterSettings = useRef<(() => void) | null>(null);
   const closeSettings = () => {
     setSettingsOpen(false);
@@ -71,11 +74,26 @@ export default function EpisodeApp() {
   const settings = boot.settings as EpisodeSettings;
   const context: EpisodeContext = {
     project, settings, setProject, reload, createProject,
-    go: (s, latest) => canEnter(s, latest === undefined ? project : latest) && setStep(s),
+    go: (s, latest) => {
+      if (!canEnter(s, latest === undefined ? project : latest)) return;
+      const guard = leaveGuard.current;
+      if (!guard || s === step) return setStep(s);
+      void guard().then((ok) => ok && setStep(s));
+    },
     openSettings: (then) => {
       afterSettings.current = then ?? null;
       setSettingsOpen(true);
     },
+    setLeaveGuard: (guard) => {
+      leaveGuard.current = guard;
+    },
+  };
+  // The old screens are a full page load: unsaved edits get the same question first.
+  const openLegacy = () => {
+    closeSettings();
+    void (leaveGuard.current ? leaveGuard.current() : Promise.resolve(true)).then((ok) => {
+      if (ok) window.location.href = "?legacy=1";
+    });
   };
   const topic = episodeOf(project).topic;
   return (
@@ -103,7 +121,7 @@ export default function EpisodeApp() {
       {error && <div className="ep-error" role="alert">{error}</div>}
       <StepView step={step} context={context} />
       {settingsOpen && (
-        <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings}
+        <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
           onSaved={(s) => { setBoot({ ...boot, settings: s }); closeSettings(); }} />
       )}
     </div>

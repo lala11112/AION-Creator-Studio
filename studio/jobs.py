@@ -101,6 +101,12 @@ class JobManager:
             return next((copy.deepcopy(j) for j in self.jobs.values()
                          if j.get('projectId') == project_id and j.get('resourceId') == resource_id and j['status'] in ('queued', 'running')), None)
 
+    def active_in_project(self, project_id):
+        """Every queued or running job of one project, whatever its kind or resource."""
+        with self.lock:
+            return [copy.deepcopy(j) for j in self.jobs.values()
+                    if j.get('projectId') == project_id and j['status'] in ('queued', 'running')]
+
     def cancel(self, job_id):
         with self.lock:
             job = self.get(job_id)

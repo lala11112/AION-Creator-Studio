@@ -21,8 +21,9 @@ const FIELDS: { key: keyof Paths; label: string; hint: string; example: string }
 type FalKey = { connected: boolean; last4?: string };
 
 /** Advanced settings: connection paths and the way back to the previous screens. Hidden from the main flow. */
-export default function AdvancedSettings({ settings, projectId, onClose, onSaved }: {
+export default function AdvancedSettings({ settings, projectId, onClose, onSaved, onOpenLegacy }: {
   settings: EpisodeSettings; projectId?: string | null; onClose: () => void; onSaved: (s: EpisodeSettings) => void;
+  onOpenLegacy?: () => void;
 }) {
   const [paths, setPaths] = useState<Paths>({
     gameProjectPath: settings.gameProjectPath ?? "",
@@ -120,7 +121,11 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
         </div>
         {error && <div className="ep-error" role="alert">{error}</div>}
         <div className="ep-row">
-          <a href="?legacy=1" className="ep-muted">이전 화면 열기(AI 연결·기획 문서·세부 수치)</a>
+          <a href="?legacy=1" className="ep-muted" onClick={(e) => {
+            if (!onOpenLegacy) return;
+            e.preventDefault();
+            onOpenLegacy();
+          }}>이전 화면 열기(AI 연결·기획 문서·세부 수치)</a>
           <span className="ep-spacer" />
           <button className="ep-btn ghost" onClick={onClose}>닫기</button>
           <button className="ep-btn" onClick={save}>저장</button>

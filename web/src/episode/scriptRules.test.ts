@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { countLines, speakerLines } from "./scriptRules";
+import type { EpisodeProject } from "./episodeTypes";
+import { countLines, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+
+describe("redraft warning", () => {
+  const project = {
+    id: "p", title: "편", revision: 3,
+    scenes: [{ id: "s1" }, { id: "s2" }],
+    voice: { lines: { a: { source: "record", assetId: "x" }, b: { source: "tts", assetId: "y" }, c: { source: "tts_pending" } } },
+    production: { scenes: { s1: { status: "done" }, s2: { status: "waiting" }, gone: { status: "done" } } },
+    footage: { cuts: { c1: {}, c2: {} } },
+  } as unknown as EpisodeProject;
+  it("counts the work that stops applying to the new scenes", () => {
+    expect(redraftLoss(project)).toEqual({ takes: 1, tts: 1, built: 1, captures: 2 });
+  });
+  it("names it, and the lost confirmation, in the question", () => {
+    const text = redraftQuestion(redraftLoss(project), true);
+    expect(text).toContain("녹음 1줄 · 유료 TTS 1줄 · 제작 결과 1장면 · 촬영 2컷");
+    expect(text).toContain("대본 확정도 풀려서");
+    expect(redraftQuestion({ takes: 0, tts: 0, built: 0, captures: 0 }, false)).not.toContain("이미 만든 것");
+  });
+});
 
 describe("speakerLines", () => {
   it("assigns lines to the last [speaker] above them", () => {

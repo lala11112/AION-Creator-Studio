@@ -82,8 +82,10 @@ class EpisodePromptTest(unittest.TestCase):
         first, second = value['scenes']
         self.assertTrue(first['id'])
         self.assertTrue(all(cut['id'] for cut in first['cuts']))
-        self.assertEqual(second['id'], 's2')
-        self.assertEqual(second['cuts'][0]['id'], 'c9')
+        # The AI's own ids are never kept: a reused 's2'/'c9' would inherit old production and footage records.
+        self.assertNotEqual(second['id'], 's2')
+        self.assertNotEqual(second['cuts'][0]['id'], 'c9')
+        self.assertEqual(len({s['id'] for s in value['scenes']}), 2)
         self.assertEqual(first['cuts'][1]['camera'], 'game')
 
     def test_validated_draft_rejects(self):
@@ -128,8 +130,8 @@ class EpisodePromptTest(unittest.TestCase):
         cut_ids = [c['id'] for s in value['scenes'] for c in s['cuts']]
         self.assertEqual(len(set(scene_ids)), 2)
         self.assertEqual(len(set(cut_ids)), 3)
-        self.assertEqual(value['scenes'][0]['id'], 's2')
-        self.assertEqual(value['scenes'][0]['cuts'][0]['id'], 'c9')
+        self.assertNotIn('s2', scene_ids)  # never the AI's own ids (see test_validated_draft_ok)
+        self.assertNotIn('c9', cut_ids)
 
 if __name__ == '__main__':
     unittest.main()

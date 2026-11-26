@@ -116,7 +116,8 @@ def _cut(cut, seen):
         raise Invalid('AI 초안의 화면 출처가 맞지 않아요. 다시 받아 주세요.')
     if cut.get('camera') is not None and cut.get('camera') not in CAMERAS:
         raise Invalid('AI 초안의 카메라 값이 맞지 않아요. 다시 받아 주세요.')
-    return {'id': _id(cut.get('id'), seen), 'source': cut['source'],
+    # Always a new id: an AI that reuses 'c1' would inherit the old cut's capture and put the wrong clip in the video.
+    return {'id': _id(None, seen), 'source': cut['source'],
             'content': _clip(cut.get('content'), 300, 'AI 초안의 화면 내용이 비었어요. 다시 받아 주세요.'),
             'camera': cut.get('camera'), 'effects': _labels(cut.get('effects', []), 'AI 초안의 화면 효과 형식이 맞지 않아요.')}
 
@@ -138,7 +139,8 @@ def validated_draft(result):
         cuts = scene.get('cuts')
         if not isinstance(cuts, list) or not 1 <= len(cuts) <= 8:
             raise Invalid('AI 초안의 장면마다 컷이 1~8개 있어야 해요. 다시 받아 주세요.')
-        out.append({'id': _id(scene.get('id'), seen),
+        # Always a new id: a reused 's1' would inherit the old scene's production record ('done': never built).
+        out.append({'id': _id(None, seen),
                     'title': _clip(scene.get('title'), 80, 'AI 초안의 장면 제목이 비었어요.'),
                     'mainFun': scene['mainFun'],
                     'techniques': _labels(scene.get('techniques', []), 'AI 초안의 기법 표시 형식이 맞지 않아요.'),

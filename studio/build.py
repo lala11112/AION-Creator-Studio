@@ -98,7 +98,9 @@ class BuildService:
         if self._busy():
             raise Invalid('제작이 이미 진행 중이에요. 다른 편의 제작이라도 끝난 뒤에 시작해 주세요.')
         game = self._game()
-        records = production_of(project)['scenes']
+        # Only scenes that still exist: a record left by a scene a redraft removed has no decision card to clear it.
+        current = {s['id'] for s in project['scenes']}
+        records = {sid: r for sid, r in production_of(project)['scenes'].items() if sid in current}
         for scene_id, record in records.items():
             # Committed before the app closed: the undo stays possible, so it comes back as a preview to decide on.
             if record.get('status') == 'running' and record.get('commit'):

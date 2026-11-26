@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
@@ -7,7 +7,7 @@ import JobProgress from "./JobProgress";
 import Mascot from "./Mascot";
 import { FunBar } from "./RecipeStep";
 import { actualMix, mixGap } from "./recipeRules";
-import { speakerLines } from "./scriptRules";
+import { redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 export const SOURCES: { id: CutSource; icon: string; label: string }[] = [
@@ -28,7 +28,14 @@ const newId = () => Math.random().toString(16).slice(2) + Date.now().toString(16
 export default function ScriptStep({ context }: { context: EpisodeContext }) {
   const job = useEpisodeJob(context);
   const [edit, setEdit] = useState<EpisodeProject | null>(context.project);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirtyState] = useState(false);
+  // The leave guard reads the ref: right after a save, React state has not caught up yet.
+  const dirtyRef = useRef(false);
+  const setDirty = (value: boolean) => {
+    dirtyRef.current = value;
+    setDirtyState(value);
+  };
+  const [leaving, setLeaving] = useState<((ok: boolean) => void) | null>(null);
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState(0);
   const [library, setLibrary] = useState<RecipeLibrary | null>(null);
@@ -44,6 +51,11 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
     window.aionDesktop?.setDirty(dirty);
     return () => window.aionDesktop?.setDirty(false);
   }, [dirty]);
+  // Leaving with unsaved edits (another step, the old screens) asks first instead of dropping them.
+  useEffect(() => {
+    context.setLeaveGuard(() => (dirtyRef.current ? new Promise<boolean>((resolve) => setLeaving(() => resolve)) : Promise.resolve(true)));
+    return () => context.setLeaveGuard(null);
+  }, []);
   if (!edit) return null;
   const episode = episodeOf(edit);
   const scenes = edit.scenes;
@@ -80,8 +92,12 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
     const updated = await job.act("episode-confirm");
     if (updated) context.go("board", updated);
   }
+  function finishLeaving(ok: boolean) {
+    leaving?.(ok);
+    setLeaving(null);
+  }
   async function redraft() {
-    if (scenes.length && !window.confirm("지금 장면을 새 초안으로 바꿀까요? 고친 대사도 바뀌어요.")) return;
+    if (scenes.length && !window.confirm(redraftQuestion(redraftLoss(context.project ?? edit!), !!episode.confirmedAt))) return;
     // Only a new draft replaces the edits; if the job fails they stay unsaved, so confirm still saves them.
     if (await job.start("episode-draft", { replace: scenes.length > 0 })) setDirty(false);
   }
@@ -186,6 +202,24 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
           <button className="ep-btn ghost" onClick={() => change({ ...scene, cuts: [...(scene.cuts ?? []), { id: newId(), source: "demo", content: "", camera: "game", effects: [] }] })}>+ 컷 추가</button>
         </div>
       </fieldset>
+      {leaving && (
+        <div className="ep-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ep-leave-title">
+          <div className="ep-card">
+            <h2 id="ep-leave-title" style={{ margin: 0 }}>저장하지 않은 대본이 있어요</h2>
+            <p className="ep-muted" style={{ margin: 0 }}>그냥 옮기면 고친 대사와 컷이 사라져요.</p>
+            <div className="ep-row">
+              <span className="ep-spacer" />
+              <button className="ep-btn ghost" onClick={() => finishLeaving(false)}>취소</button>
+              <button className="ep-btn ghost" onClick={() => {
+                setDirty(false);
+                setEdit(context.project);
+                finishLeaving(true);
+              }}>버리고 이동</button>
+              <button className="ep-btn" autoFocus disabled={saving} onClick={async () => finishLeaving(!!(await save()))}>저장하고 이동</button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

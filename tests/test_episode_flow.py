@@ -132,6 +132,24 @@ class EpisodeFlowTest(unittest.TestCase):
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True}))
         self.assertNotEqual(self.project()['scenes'][0]['id'], scene['id'])
 
+    def test_redraft_waits_for_other_work_on_the_episode(self):
+        # Review: a redraft during a production or voice job orphaned that job's results on scenes that no longer exist.
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.studio.jobs.submit('voice-tts', lambda progress, cancel: gate.wait(5), self.pid, 'voice')
+        with self.assertRaisesRegex(Invalid, '다른 작업이 끝난 뒤'):
+            self.studio.episode.start(self.pid, 'episode-draft', {'replace': True})
+
+    def test_redraft_waits_for_an_undecided_preview(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        sid = self.project()['scenes'][0]['id']
+        self.studio.store.mutate(self.pid, lambda p: p.update(production={'scenes': {sid: {'status': 'preview', 'commit': 'abc'}}}))
+        with self.assertRaisesRegex(Invalid, '미리보기를 먼저 정해'):
+            self.studio.episode.start(self.pid, 'episode-draft', {'replace': True})
+
     def test_draft_conflict_when_topic_changed(self):
         self.ready_to_draft()
         self.ai.gate = threading.Event()

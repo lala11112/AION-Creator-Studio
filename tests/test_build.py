@@ -379,6 +379,14 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(head(self.repo), self.start)
         self.assertEqual(record['stash'], 'stash@{0}')
 
+    def test_a_preview_left_by_a_removed_scene_does_not_block_production(self):
+        # API review: the board only shows current scenes, so an orphaned preview blocked [제작 시작] for good.
+        self.studio.store.mutate(self.pid, lambda p: p.update(production={'scenes': {'gone': {'status': 'preview', 'commit': 'abc'}}}))
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(self.scene('s1')['status'], 'preview')
+
     def test_one_production_run_per_game(self):
         # Review finding: another episode could undo or start on the same game while a run was going.
         import threading
@@ -391,9 +399,10 @@ class BuildFlowTest(unittest.TestCase):
         self.game.plans = [slow]
         self.game.test_results = [PASS]
         job = self.service.start(self.pid, {})
-        with self.assertRaises(Invalid):
+        # The messages pin the busy guard: without it, start would still refuse (the seeded preview) for another reason.
+        with self.assertRaisesRegex(Invalid, '제작이 이미 진행 중'):
             self.service.start(other, {})
-        with self.assertRaises(Invalid):
+        with self.assertRaisesRegex(Invalid, '제작이 진행 중'):
             self.service.decide(other, {'sceneId': 's1', 'decision': 'revert'})
         gate.set()
         self.run_job(job)
