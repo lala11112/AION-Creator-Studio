@@ -23,9 +23,10 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 def clean_env():
     # Local credentials stay inside the official CLIs. Do not inherit paid-provider overrides.
+    # CODEX_HOME stays: text_only_command reads the connector list from that config, so the child must load the same one.
     allowed = {'SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','PATH','OS','USERPROFILE','HOMEDRIVE','HOMEPATH',
         'APPDATA','LOCALAPPDATA','TEMP','TMP','PROGRAMDATA','PROGRAMFILES','PROGRAMFILES(X86)',
-        'COMMONPROGRAMFILES','COMMONPROGRAMFILES(X86)','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS'}
+        'COMMONPROGRAMFILES','COMMONPROGRAMFILES(X86)','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','CODEX_HOME'}
     return {k:v for k,v in os.environ.items() if k.upper() in allowed}
 
 def _stop_tree(process):
