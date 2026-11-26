@@ -1,2 +1,5 @@
 # Full JPEG/WebP and interlaced PNG validation. Other app services use stdlib.
 Pillow==12.3.0
+# OBS recording of the Unity window during AI game work (obs-websocket v5).
+obsws-python==1.8.0
+certifi==2026.10.23

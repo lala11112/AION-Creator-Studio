@@ -7,6 +7,19 @@ from pathlib import Path
 from .store import Invalid, atomic_json, identifier, now, uid
 
 
+class CancelSignal(threading.Event):
+    """Cancellation token passed to job functions.
+
+    `closing` is True only when the whole app is shutting down. Remote, billable work
+    (fal.ai generations) must then stop polling without cancelling the remote request.
+    A user's cancel leaves `closing` False.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.closing = False
+
+
 class JobManager:
     def __init__(self, root, workers=2):
         self.directory = Path(root) / 'jobs'
@@ -38,7 +51,7 @@ class JobManager:
             job = {'id': uid(), 'kind': kind, 'projectId': project_id, 'resourceId': resource_id, 'status': 'queued',
                    'progress': 0, 'message': '기다리는 중', 'createdAt': now()}
             self.jobs[job['id']] = job
-            event = self.events[job['id']] = threading.Event()
+            event = self.events[job['id']] = CancelSignal()
             self._save(job)
             self.executor.submit(self._run, job, function, event)
             return copy.deepcopy(job)
@@ -65,7 +78,8 @@ class JobManager:
         except Exception as exc:
             with self.lock:
                 job.update(status='cancelled' if cancel.is_set() else 'failed',
-                           message='취소됨' if cancel.is_set() else '작업 실패', error=str(exc))
+                           message='취소됨' if cancel.is_set() else '작업 실패', error=str(exc),
+                           errorCode=getattr(exc, 'code', None))
                 self._save(job)
         finally:
             with self.lock:
@@ -77,6 +91,12 @@ class JobManager:
             if not job:
                 raise Invalid('작업을 찾을 수 없습니다.')
             return copy.deepcopy(job)
+
+    def active_for(self, project_id, resource_id):
+        """The queued or running job for one resource, whatever its kind (one owner per resource)."""
+        with self.lock:
+            return next((copy.deepcopy(j) for j in self.jobs.values()
+                         if j.get('projectId') == project_id and j.get('resourceId') == resource_id and j['status'] in ('queued', 'running')), None)
 
     def cancel(self, job_id):
         with self.lock:
@@ -91,5 +111,6 @@ class JobManager:
     def shutdown(self):
         with self.lock:
             for event in self.events.values():
+                event.closing = True
                 event.set()
         self.executor.shutdown(wait=True, cancel_futures=False)

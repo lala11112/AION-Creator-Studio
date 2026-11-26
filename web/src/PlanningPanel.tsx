@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { Job } from "./types";
+import type { Job, YouTube } from "./types";
 import type { Provider } from "./SettingsPanel";
+import { isModelRejection, type ReferenceCard } from "./connectionRules";
+import YouTubeReferencePanel from "./YouTubeReferencePanel";
 type Message = {
   id: string;
   role: string;
@@ -11,6 +13,7 @@ type Message = {
   draft?: string;
   editedDraft?: string;
   error?: string;
+  errorCode?: string;
   jobId?: string;
   baseDocumentId?: string | null;
   createdAt: string;
@@ -27,6 +30,15 @@ export default function PlanningPanel({
   documentId,
   documentText,
   provider,
+  channelName,
+  youtube,
+  references,
+  onRemoveReference,
+  onReferencesSent,
+  onAttachReference,
+  onConnectYouTube,
+  onOpenModelSettings,
+  onNotice,
   onProvider,
   onBeforeSend,
   onApply,
@@ -36,6 +48,15 @@ export default function PlanningPanel({
   documentId?: string;
   documentText: string;
   provider: Provider;
+  channelName?: string | null;
+  youtube: YouTube;
+  references: ReferenceCard[];
+  onRemoveReference: (url: string) => void;
+  onReferencesSent: () => void;
+  onAttachReference: (card: ReferenceCard) => void;
+  onConnectYouTube: () => void;
+  onOpenModelSettings: () => void;
+  onNotice: (message: string) => void;
   onProvider: (p: Provider) => void;
   onBeforeSend: () => Promise<unknown>;
   onApply: (id: string, text: string) => Promise<void>;
@@ -47,6 +68,7 @@ export default function PlanningPanel({
   });
   const [text, setText] = useState("");
   const [include, setInclude] = useState(true);
+  const [includeProfile, setIncludeProfile] = useState(true);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false),
@@ -161,10 +183,17 @@ export default function PlanningPanel({
       await api<{ job: Job }>(
         `/api/projects/${projectId}/planning-chat`,
         "POST",
-        { provider, message: text, includeDocument: include },
+        {
+          provider,
+          message: text,
+          includeDocument: include,
+          includeProfile: !!channelName && includeProfile,
+          references: references.map((r) => ({ title: r.title, text: r.text })),
+        },
       );
       setText("");
       setArchiveIndex(-1);
+      if (references.length) onReferencesSent();
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -295,6 +324,11 @@ export default function PlanningPanel({
                 </div>
               )}
               {m.error && <p className="chat-error">{m.error}</p>}
+              {isModelRejection(m.errorCode) && (
+                <button className="model-fix" onClick={onOpenModelSettings}>
+                  AI 연결에서 모델 바꾸기
+                </button>
+              )}
               {m.draft && archiveIndex < 0 && (
                 <button
                   className="draft-button"
@@ -330,6 +364,29 @@ export default function PlanningPanel({
             현재 기획 문서 포함{" "}
             <small>{documentText.length.toLocaleString()}자</small>
           </label>
+          {channelName && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                aria-label="채널 프로필 포함"
+                checked={includeProfile}
+                onChange={(e) => setIncludeProfile(e.target.checked)}
+              />
+              채널 프로필 포함 <small>{channelName} · 요약 1,200자 이내</small>
+            </label>
+          )}
+          {!!references.length && (
+            <div className="reference-chips" aria-label="첨부한 유튜브 참고">
+              {references.map((r) => (
+                <span className="reference-chip" key={r.url}>
+                  <span>유튜브 · {r.title.slice(0, 40)}</span>
+                  <button aria-label={`참고 빼기: ${r.title.slice(0, 40)}`} onClick={() => onRemoveReference(r.url)}>
+                    ✕
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             aria-label="AI에게 기획 메시지"
             disabled={!scratchReady}
@@ -410,6 +467,13 @@ export default function PlanningPanel({
           </>
         )}
       </section>
+      <YouTubeReferencePanel
+        youtube={youtube}
+        attachedUrls={references.map((r) => r.url)}
+        onAttach={onAttachReference}
+        onConnect={onConnectYouTube}
+        onNotice={onNotice}
+      />
     </div>
   );
 }

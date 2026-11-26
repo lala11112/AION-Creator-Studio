@@ -1,0 +1,135 @@
+import unittest
+
+from studio.episode_prompts import (draft_prompt, recipe_prompt, topic_prompt, validated_draft,
+                                    validated_recipe_suggestion, validated_topics)
+from studio.recipe import load_library
+from studio.store import Invalid
+
+CONTEXT = {'game': {'path': 'C:/game', 'status': '# 현재 상태\n첫 결투 구현 완료', 'recentCommits': ['abc first duel'],
+                    'dirty': False, 'isGit': True},
+           'style': '반전을 자막으로 먼저 알리지 않는다.', 'warnings': []}
+TOPIC = {'id': 't1', 'title': '거의 이겼는데, 공격력 999', 'logline': '한 대 남기고 죽어서 수치를 바꾼다', 'workload': 'small'}
+RECIPE = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
+          'principles': {'value_turn': 'strong'}, 'techniques': ['cold_open'], 'reason': '웃음 중심', 'presetId': None}
+
+
+def topics(n=4, **changes):
+    items = [{'title': f'주제 {i}', 'logline': f'줄거리 {i}', 'workload': 'medium'} for i in range(n)]
+    items[0].update(changes)
+    return {'topics': items}
+
+
+def draft(**changes):
+    value = {'flow': ['시작', '전개', '반전', '마무리'],
+             'scenes': [{'title': '기둥 너머의 공격', 'mainFun': 'laugh', 'techniques': ['silence_cut'],
+                         'script': '[하이작]\n이거 너무 쉬울까 봐 걱정이에요\n[Codex]\n기둥을 세웠어요',
+                         'cuts': [{'source': 'dev', 'content': '기둥 배치', 'camera': None, 'effects': []},
+                                  {'source': 'demo', 'content': '기둥 너머 공격에 맞음', 'camera': 'game', 'effects': ['zoom']}]},
+                        {'id': 's2', 'title': '999', 'mainFun': 'tension', 'techniques': [],
+                         'script': '[하이작]\n자~ 개쉽죠',
+                         'cuts': [{'id': 'c9', 'source': 'manual', 'content': '공격력 바꾸기', 'camera': 'closeup', 'effects': []}]}]}
+    value.update(changes)
+    return value
+
+
+class EpisodePromptTest(unittest.TestCase):
+    def setUp(self):
+        self.lib = load_library()
+
+    def test_topic_prompt_contains_context(self):
+        prompt = topic_prompt(CONTEXT)
+        self.assertIn('첫 결투 구현 완료', prompt)
+        self.assertIn('abc first duel', prompt)
+        self.assertIn('반전을 자막으로', prompt)
+        self.assertIn('JSON', prompt)
+
+    def test_validated_topics(self):
+        items = validated_topics(topics())
+        self.assertEqual(len(items), 4)
+        self.assertTrue(all(item['id'] for item in items))
+        self.assertEqual(items[0]['workload'], 'medium')
+
+    def test_validated_topics_rejects_bad(self):
+        for result in (topics(2), topics(title=''), topics(workload='huge'), {'topics': 'x'}, [], topics(6)):
+            with self.assertRaises(Invalid, msg=result):
+                validated_topics(result)
+
+    def test_recipe_prompt_lists_library(self):
+        prompt = recipe_prompt(TOPIC, self.lib, CONTEXT)
+        for key in ('try_fail', 'value_turn', 'laugh', 'cold_open', '거의 이겼는데'):
+            self.assertIn(key, prompt)
+
+    def test_recipe_suggestion_needs_reason(self):
+        with self.assertRaises(Invalid):
+            validated_recipe_suggestion({**RECIPE, 'reason': ''}, self.lib)
+        value = validated_recipe_suggestion(RECIPE, self.lib)
+        self.assertEqual(sum(value['fun'].values()), 100)
+        self.assertEqual(value['reason'], '웃음 중심')
+
+    def test_draft_prompt_carries_recipe_and_rules(self):
+        prompt = draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT)
+        self.assertIn('시도-실패 반복', prompt)
+        self.assertIn('"laugh": 45', prompt)
+        self.assertIn('dev', prompt)
+        self.assertIn('[하이작]', prompt)
+        # The game is built by Claude Code (user decision 2026-11-01), so the AI character is Claude.
+        self.assertIn('[Claude]', prompt)
+        self.assertNotIn('[Codex]', prompt)
+
+    def test_validated_draft_ok(self):
+        value = validated_draft(draft())
+        self.assertEqual(value['flow'], ['시작', '전개', '반전', '마무리'])
+        first, second = value['scenes']
+        self.assertTrue(first['id'])
+        self.assertTrue(all(cut['id'] for cut in first['cuts']))
+        self.assertEqual(second['id'], 's2')
+        self.assertEqual(second['cuts'][0]['id'], 'c9')
+        self.assertEqual(first['cuts'][1]['camera'], 'game')
+
+    def test_validated_draft_rejects(self):
+        cases = [draft(scenes=[]),
+                 draft(scenes=[{**draft()['scenes'][0], 'cuts': []}]),
+                 draft(scenes=[{**draft()['scenes'][0], 'cuts': [{'source': 'video', 'content': 'x', 'camera': None, 'effects': []}]}]),
+                 draft(scenes=[{**draft()['scenes'][0], 'script': '그냥 대사'}]),
+                 draft(scenes=[{**draft()['scenes'][0], 'mainFun': 'scary'}]),
+                 draft(scenes=[{**draft()['scenes'][0], 'cuts': [{'source': 'demo', 'content': 'x', 'camera': 'drone', 'effects': []}]}]),
+                 draft(flow=[])]
+        for result in cases:
+            with self.assertRaises(Invalid, msg=result):
+                validated_draft(result)
+
+    def test_validated_draft_trims_long_short_fields(self):
+        # Real Codex draft (2026-11-01) was thrown away after 5 minutes for two 128/136-char flow sentences.
+        scene = {**draft()['scenes'][0], 'title': '제' * 100, 'techniques': ['기' * 50] + ['t'] * 8,
+                 'cuts': [{'source': 'demo', 'content': '화' * 400, 'camera': 'game', 'effects': ['효' * 50, '']}]}
+        value = validated_draft(draft(flow=['흐' * 136, '전개', ' '], scenes=[scene]))
+        self.assertEqual(len(value['flow']), 2)
+        self.assertLessEqual(len(value['flow'][0]), 120)
+        self.assertTrue(value['flow'][0].endswith('…'))
+        first = value['scenes'][0]
+        self.assertLessEqual(len(first['title']), 80)
+        self.assertEqual(len(first['techniques']), 6)
+        self.assertLessEqual(len(first['techniques'][0]), 40)
+        self.assertLessEqual(len(first['cuts'][0]['content']), 300)
+        self.assertEqual(len(first['cuts'][0]['effects']), 1)
+
+    def test_draft_prompt_states_length_limits(self):
+        prompt = draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT)
+        for limit in ('flow', '100 characters', '1-6'):
+            self.assertIn(limit, prompt)
+
+
+    def test_validated_draft_makes_duplicate_ids_unique(self):
+        # Review finding: two cuts sharing an AI id were both replaced by one edit, and board task ids collided.
+        scene = {**draft()['scenes'][1], 'id': 's2'}
+        cuts = [{**scene['cuts'][0]}, {**scene['cuts'][0], 'content': '둘째'}]
+        value = validated_draft(draft(scenes=[{**scene, 'cuts': cuts}, {**scene, 'cuts': [dict(cuts[0])]}]))
+        scene_ids = [s['id'] for s in value['scenes']]
+        cut_ids = [c['id'] for s in value['scenes'] for c in s['cuts']]
+        self.assertEqual(len(set(scene_ids)), 2)
+        self.assertEqual(len(set(cut_ids)), 3)
+        self.assertEqual(value['scenes'][0]['id'], 's2')
+        self.assertEqual(value['scenes'][0]['cuts'][0]['id'], 'c9')
+
+if __name__ == '__main__':
+    unittest.main()

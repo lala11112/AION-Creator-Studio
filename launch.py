@@ -60,12 +60,8 @@ def run(args, app_root, data_root):
     if args.session_file:
         atomic_json(args.session_file.resolve(), {'pid': os.getpid(), 'url': url, 'port': server.server_port, 'dataDirectory': str(data_root.resolve()), 'ownerToken':args.owner_token})
     if args.watch_stdin:
-        def watch_parent():
-            try:
-                sys.stdin.buffer.read()
-            finally:
-                server.shutdown()
-        threading.Thread(target=watch_parent, daemon=True).start()
+        from studio.lifecycle import watch_stdin
+        watch_stdin(server.shutdown)
     print('AION Creator Studio', flush=True)
     print(url, flush=True)
     print('Keep this window open. Press Ctrl+C to close this instance.', flush=True)

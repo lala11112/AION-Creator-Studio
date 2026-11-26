@@ -6,11 +6,29 @@ from .store import Invalid, Conflict, atomic_json, now, uid
 
 PROVIDERS = ('codex', 'claude', 'gemini')
 
-def build_packet(message, document, history):
+def clean_references(values):
+    """YouTube reference cards attached by the user: at most 3, each 1,500 characters."""
+    if values in (None, []):
+        return []
+    if not isinstance(values, list) or len(values) > 3:
+        raise Invalid('유튜브 참고 항목은 최대 3개까지 첨부할 수 있어요.')
+    cleaned = []
+    for item in values:
+        if not isinstance(item, dict) or not isinstance(item.get('text'), str) or not item['text'].strip():
+            raise Invalid('유튜브 참고 내용을 확인해 주세요.')
+        if len(item['text']) > 1500:
+            raise Invalid('유튜브 참고 한 항목은 1,500자 이하여야 합니다.')
+        cleaned.append({'title': str(item.get('title', ''))[:200], 'text': item['text']})
+    return cleaned
+
+def build_packet(message, document, history, profile=None, references=None):
     if not isinstance(message, str) or not message.strip() or len(message) > 3000:
         raise Invalid('메시지는 1~3,000자로 입력해 주세요.')
     if not isinstance(document, str):
         raise Invalid('기획 문서를 확인해 주세요.')
+    if profile is not None and (not isinstance(profile, str) or len(profile) > 1200):
+        raise Invalid('채널 프로필 요약은 1,200자 이내여야 합니다.')
+    references = clean_references(references)
     recent = [{'role': m['role'], 'text': m['text']} for m in history
               if m.get('status') in ('sent', 'complete')][-6:]
     instruction = ('한국어 영상 기획 파트너입니다. 제공된 대화와 기획만 사용하세요. 파일/도구/검색/코드 실행 없이 텍스트로 답하세요. '
@@ -18,9 +36,14 @@ def build_packet(message, document, history):
         '질문에는 답하고 중요한 미정 사항은 한 번에 하나만 질문하세요. 사용자가 초안/정리/수정을 요청하면 draft에 완결된 기획 문서를 제안하세요. '
         '반드시 JSON 객체만 반환하세요: {"reply":"사용자에게 보일 답변", "draft":"제안 문서 전문 또는 빈 문자열"}. '
         'reply는 2500자, draft는 10000자 이내. 적용과 저장은 사용자가 결정합니다.\n')
-    packet = instruction + json.dumps({'document': document, 'recentConversation': recent, 'message': message}, ensure_ascii=False)
+    payload = {'document': document, 'recentConversation': recent, 'message': message}
+    if profile:
+        payload['channelProfile'] = profile
+    if references:
+        payload['youtubeReferences'] = references
+    packet = instruction + json.dumps(payload, ensure_ascii=False)
     if len(packet) > 6000:
-        raise Invalid('선택한 기획·최근 대화·메시지가 AI 연결의 6,000자 한도를 넘습니다. 기획 포함을 끄거나 새 대화를 시작해 주세요. 원문을 임의로 잘라 보내지 않았습니다.')
+        raise Invalid('선택한 기획·채널 프로필·유튜브 참고·최근 대화·메시지가 AI 연결의 6,000자 한도를 넘습니다. 참고 항목을 빼거나 기획 포함·채널 프로필 포함을 끄거나 새 대화를 시작해 주세요. 원문을 임의로 잘라 보내지 않았습니다.')
     return packet
 
 def parse_reply(text):
@@ -95,8 +118,8 @@ class PlanningStore:
     def finish(self, project_id, message_id, result, evidence):
         return self._update(project_id, message_id, {'text':result['reply'], 'draft':result['draft'], 'status':'complete', 'evidence':evidence})
 
-    def fail(self, project_id, message_id, error, cancelled=False):
-        return self._update(project_id, message_id, {'status':'cancelled' if cancelled else 'failed', 'error':str(error)})
+    def fail(self, project_id, message_id, error, cancelled=False, code=None):
+        return self._update(project_id, message_id, {'status':'cancelled' if cancelled else 'failed', 'error':str(error), 'errorCode':code})
 
     def set_job(self, project_id, message_id, job_id):
         return self._update(project_id, message_id, {'jobId': job_id})

@@ -15,6 +15,7 @@ app.setPath('userData', profile);
 app.setName('AION Creator Studio');
 app.setAppUserModelId('kr.aion.creatorstudio');
 
+const EXTERNAL_HOSTS = new Set(['fal.ai', 'console.cloud.google.com', 'developers.google.com', 'studio.youtube.com', 'www.youtube.com']);
 let window, backend, launch, closing = false, dirty = false;
 const sessionPath = path.join(profile, `backend-${crypto.randomUUID()}.json`);
 const ownerToken = crypto.randomBytes(32).toString('hex');
@@ -84,8 +85,13 @@ async function createWindow() {
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,
       partition:'persist:aion',spellcheck:false}});
   Menu.setApplicationMenu(null);
-  window.webContents.session.setPermissionRequestHandler((_, __, callback) => callback(false));
-  window.webContents.session.setPermissionCheckHandler(() => false);
+  // Only the app's own page may use the microphone (line recording); camera, screen and everything else stay denied.
+  const micOnly = (permission, details, requestingOrigin) => permission === 'media' && requestingOrigin === origin
+    && (!details || !details.mediaTypes || details.mediaTypes.every(type => type === 'audio'));
+  window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(micOnly(permission, details, new URL(details.requestingUrl || contents.getURL()).origin)));
+  window.webContents.session.setPermissionCheckHandler((_, permission, requestingOrigin, details) =>
+    permission === 'media' && requestingOrigin === origin && (!details || details.mediaType !== 'video'));
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   window.webContents.on('will-navigate', (event, url) => {if (new URL(url).origin !== origin) event.preventDefault();});
   window.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -95,6 +101,35 @@ async function createWindow() {
     item.setSaveDialogOptions({title:'영상 저장',defaultPath:path.join(app.getPath('videos'),item.getFilename())});
   });
   ipcMain.on('aion:dirty', (event,value) => {if (ownsSender(event)) dirty = !!value;});
+  ipcMain.handle('aion:choose-folder', async (event) => {
+    // Read-only selection: the app scans the chosen folder and never writes into it.
+    if (!ownsSender(event)) throw Error('허용되지 않은 폴더 선택 요청입니다.');
+    const result = await dialog.showOpenDialog(window, {title:'기획 폴더 선택', properties:['openDirectory']});
+    return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+  });
+  ipcMain.handle('aion:choose-video', async (event) => {
+    // Read-only selection for a cut's footage: the backend uses the file in place and never changes it.
+    if (!ownsSender(event)) throw Error('허용되지 않은 파일 선택 요청입니다.');
+    const result = await dialog.showOpenDialog(window, {title:'컷에 쓸 영상 선택', properties:['openFile'],
+      filters:[{name:'영상', extensions:['mp4','mov','mkv','webm','avi','m4v']}]});
+    return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+  });
+  ipcMain.handle('aion:choose-oauth-client', async (event) => {
+    // Only the Google desktop OAuth client JSON; the backend validates the file again.
+    if (!ownsSender(event)) throw Error('허용되지 않은 파일 선택 요청입니다.');
+    const result = await dialog.showOpenDialog(window, {title:'Google OAuth 클라이언트 JSON 선택', properties:['openFile'], filters:[{name:'JSON', extensions:['json']}]});
+    return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+  });
+  ipcMain.handle('aion:open-external', async (event, value) => {
+    // Links open only in the system browser, only over https, and only on the fixed host list.
+    if (!ownsSender(event)) throw Error('허용되지 않은 링크 요청입니다.');
+    let url;
+    try { url = new URL(String(value)); } catch { throw Error('이 링크는 앱에서 열 수 없어요.'); }
+    if (url.protocol !== 'https:' || url.username || url.password || !EXTERNAL_HOSTS.has(url.hostname))
+      throw Error('이 링크는 앱에서 열 수 없어요.');
+    await shell.openExternal(url.href);
+    return true;
+  });
   ipcMain.handle('aion:login', async (event, provider) => {
     if (!ownsSender(event) || !['codex','claude','gemini'].includes(provider)) throw Error('허용되지 않은 로그인 요청입니다.');
     const home = os.homedir();
@@ -117,7 +152,8 @@ async function createWindow() {
   window.on('close', event => {
     if (closing) return;
     event.preventDefault();
-    const message = dirty ? '저장하지 않은 변경이 있습니다. 종료하면 이 변경을 잃을 수 있습니다.' : '진행 중인 AI·영상 작업이 있다면 취소하고 앱을 종료합니다.';
+    // Closing never cancels a fal.ai generation: it stays on fal and can be collected with 결과 가져오기 in the next run (C-01).
+    const message = dirty ? '저장하지 않은 변경이 있습니다. 종료하면 이 변경을 잃을 수 있습니다.' : '진행 중인 AI 영상은 취소되지 않아요. 다음 실행 때 결과 가져오기로 받을 수 있어요. 다른 진행 중 작업은 종료와 함께 중단됩니다.';
     const selected = dialog.showMessageBoxSync(window,{type:'question',buttons:['계속 작업','앱 종료'],defaultId:0,cancelId:0,title:'AION 종료',message});
     if (selected !== 1) return;
     closing = true;

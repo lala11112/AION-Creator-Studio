@@ -1,0 +1,444 @@
+/* AI 연결 · 영상 생성 · 유튜브 참고 · 업로드 화면 */
+
+.ai-status-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #7d8aa0;
+  flex: none;
+}
+.status-dot.ready {
+  background: #5fd39a;
+  box-shadow: 0 0 0 3px #5fd39a22;
+}
+.status-dot.partial {
+  background: #f5a35c;
+  box-shadow: 0 0 0 3px #f5a35c22;
+}
+.status-dot.error {
+  background: #ff6b6b;
+  box-shadow: 0 0 0 3px #ff6b6b22;
+}
+.status-dot.checking {
+  background: #7d8aa0;
+  box-shadow: none;
+}
+/* Sidebar dot follows the same judgement as the header (review U3). */
+.dot.partial {
+  background: #f5a35c;
+}
+.dot.error {
+  background: #ff6b6b;
+}
+.dot.checking {
+  background: #7d8aa0;
+}
+.confirm-lines {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dismiss-check {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tag.error {
+  color: #ffc1bb;
+  background: #4a1f22;
+}
+
+/* Welcome checklist */
+.welcome-checklist {
+  margin-top: 28px;
+  max-width: 640px;
+  display: grid;
+  gap: 10px;
+}
+.welcome-checklist h2 {
+  font-size: 15px;
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+.checklist-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #142131;
+}
+.checklist-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Settings tabs */
+.settings-tabs {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 10px 14px;
+}
+.settings-tabs button.selected {
+  color: #edf1f7;
+  border-bottom-color: var(--accent);
+}
+.settings-tab-body {
+  margin-top: 22px;
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+}
+
+/* Connection cards */
+.connection-grid {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+.connection-card {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #152130;
+  scroll-margin-top: 20px;
+  transition: box-shadow 0.4s, border-color 0.4s;
+}
+.connection-card p {
+  margin: 0;
+  font-size: 13px;
+  color: #c4cfdd;
+}
+.connection-card.card-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #ff776833;
+}
+.connection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.connection-tag {
+  white-space: nowrap;
+}
+.connection-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.connection-steps {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: #c4cfdd;
+  display: grid;
+  gap: 4px;
+}
+.connection-subrow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.connection-subrow small {
+  display: block;
+  color: var(--muted);
+}
+.connection-card .button-row button {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.connection-card .hint {
+  font-size: 12px;
+}
+
+/* Video clip panel (scene editor) */
+.video-panel {
+  display: grid;
+  gap: 10px;
+}
+.video-panel h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.video-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.video-panel textarea {
+  min-height: 84px;
+}
+.video-records {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.video-record {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #101b28;
+}
+.video-record-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.video-result {
+  display: grid;
+  gap: 8px;
+}
+.video-result video {
+  width: 100%;
+  border-radius: 10px;
+  background: #000;
+}
+.ai-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-style: normal;
+  color: #ffd9a8;
+  background: #4a3217;
+  border: 1px solid #8a5d26;
+}
+.ai-badge.small {
+  font-size: 11px;
+  padding: 1px 7px;
+  margin-top: 4px;
+}
+.media-tag.ai {
+  background: #4a3217;
+  color: #ffd9a8;
+}
+.model-fix {
+  margin-top: 6px;
+}
+.ai-note {
+  margin-top: 10px;
+}
+
+/* Planning: chat + draft + YouTube reference column */
+.planning-layout {
+  grid-template-columns: minmax(360px, 1.25fr) minmax(260px, 0.9fr) minmax(280px, 0.95fr);
+  height: calc(100vh - 132px);
+}
+.youtube-reference {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+.youtube-reference h2 {
+  margin: 0;
+}
+.reference-tabs {
+  flex-wrap: wrap;
+}
+.reference-tabs button {
+  font-size: 13px;
+}
+.reference-tabs button.selected {
+  border-color: var(--accent);
+}
+.reference-body {
+  display: grid;
+  gap: 10px;
+}
+.reference-search {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.reference-totals {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.reference-totals div {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #101b28;
+}
+.reference-totals dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.reference-totals dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+.reference-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.reference-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #101b28;
+}
+.reference-row img {
+  width: 96px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.reference-row strong {
+  display: block;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.reference-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.reference-row .button-row button {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.reference-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reference-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  background: #1a2a3c;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.reference-chip button {
+  padding: 0 6px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+/* YouTube upload (export tab) */
+.youtube-upload {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+  max-width: 760px;
+}
+.youtube-upload h2 {
+  margin: 0;
+}
+.upload-confirm {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #8a5d26;
+  border-radius: 12px;
+  background: #1d1a14;
+}
+.upload-confirm dl {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.upload-confirm dl > div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+}
+.upload-confirm dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.upload-confirm dd {
+  margin: 0;
+  font-size: 14px;
+}
+
+@media (max-width: 1280px) {
+  .planning-layout {
+    grid-template-columns: minmax(340px, 1fr) minmax(260px, 0.9fr);
+    height: auto;
+    min-height: 0;
+  }
+  .youtube-reference {
+    grid-column: 1 / -1;
+    max-height: none;
+  }
+}
+@media (max-width: 760px) {
+  .planning-layout {
+    grid-template-columns: 1fr;
+  }
+  .reference-row {
+    grid-template-columns: 1fr;
+  }
+  .reference-row img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+}
+
+/* New notices: keep action buttons on one line inside narrow panels */
+.video-panel .notice,
+.youtube-reference .notice,
+.youtube-upload .notice,
+.connection-card .notice {
+  flex-wrap: wrap;
+}
+.video-panel .notice,
+.youtube-reference .notice,
+.youtube-upload .notice {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.video-panel .notice button,
+.youtube-reference .notice button,
+.youtube-upload .notice button {
+  white-space: nowrap;
+}

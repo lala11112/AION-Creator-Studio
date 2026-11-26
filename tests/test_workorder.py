@@ -1,0 +1,43 @@
+import unittest
+
+from studio.workorder import work_order
+
+SCENE = {'id': 's1', 'title': '기둥 너머의 공격', 'script': '[하이작]\n기둥 뒤에 숨으면 안전하겠죠?\n[Claude]\n기둥을 세웠어요',
+         'mainFun': 'laugh', 'techniques': [],
+         'cuts': [{'id': 'c1', 'source': 'dev', 'content': '기둥 두 개를 배치하는 과정', 'camera': None, 'effects': []},
+                  {'id': 'c2', 'source': 'demo', 'content': '기둥 너머로 파수꾼 공격이 들어옴', 'camera': 'game', 'effects': ['줌']}]}
+PROJECT = {'id': 'p1', 'title': '편', 'episode': {'topic': {'title': '거의 이겼는데, 공격력 999'}}, 'scenes': [SCENE]}
+CONTEXT = {'game': {'path': 'C:/game', 'status': '# 현재 상태\n첫 결투 구현 완료' + '가' * 5000,
+                    'recentCommits': ['abc first duel'], 'dirty': False, 'isGit': True}, 'style': '', 'warnings': []}
+
+
+class WorkOrderTest(unittest.TestCase):
+    def test_contains_scene_cuts_and_status(self):
+        text = work_order(PROJECT, SCENE, CONTEXT)
+        for part in ('기둥 너머의 공격', '기둥 뒤에 숨으면 안전하겠죠?', '기둥 두 개를 배치하는 과정',
+                     '기둥 너머로 파수꾼 공격이 들어옴', '개발 과정', '자동 시연', '첫 결투 구현 완료', 'abc first duel',
+                     '거의 이겼는데, 공격력 999'):
+            self.assertIn(part, text)
+        self.assertLess(text.count('가'), 3100)
+
+    def test_rules_and_result_contract(self):
+        text = work_order(PROJECT, SCENE, CONTEXT)
+        for rule in ('unityMCP', 'git commit', 'OBS', 'EditMode', 'PlayMode', '하이작/', '"demoMenu"', '"changed"',
+                     '"summary"', '바꾸지 않'):
+            self.assertIn(rule, text)
+        # The summary is shown on the Korean preview card (the confirmation run answered in English).
+        self.assertIn('"summary": "무엇을 바꿨는지 한국어로', text)
+
+    def test_note_and_failure_only_when_given(self):
+        plain = work_order(PROJECT, SCENE, CONTEXT)
+        self.assertNotIn('다시 만들기 요청', plain)
+        self.assertNotIn('지난 시도의 테스트 실패', plain)
+        again = work_order(PROJECT, SCENE, CONTEXT, note='기둥을 더 굵게', failure='ArenaIntegrationTests.PillarBlocks: expected 1 hit')
+        self.assertIn('다시 만들기 요청', again)
+        self.assertIn('기둥을 더 굵게', again)
+        self.assertIn('지난 시도의 테스트 실패', again)
+        self.assertIn('PillarBlocks', again)
+
+
+if __name__ == '__main__':
+    unittest.main()

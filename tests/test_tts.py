@@ -1,0 +1,189 @@
+import copy
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from studio.fal import FalError
+from studio.media import MediaEngine
+from studio.server import Studio
+from studio.store import DEFAULT_SCENE, Invalid
+from studio.tts import TtsService, estimate, payload
+from studio.voice import voice_lines
+
+FFMPEG = Path(r'C:\ffmpeg\bin\ffmpeg.exe')
+MINIMAX = 'fal-ai/minimax/speech-2.8-hd'
+ELEVEN = 'elevenlabs/tts/eleven-v4'
+
+
+class FakeAI:
+    provider = 'codex'
+
+    def status(self):
+        return {'available': True}
+
+
+class FakeYouTube:
+    def status(self):
+        return {'connected': False}
+
+
+class FakeFal:
+    """fal queue stand-in: submit → status → result → download (writes a real short audio file)."""
+
+    def __init__(self, root, fail_status=0):
+        self.root, self.fail_status = root, fail_status
+        self.submitted, self.downloads = [], 0
+
+    def submit(self, endpoint, body):
+        self.submitted.append((endpoint, body))
+        n = len(self.submitted)
+        return {'requestId': f'req-{n}', 'statusUrl': f'https://queue.fal.run/x/requests/req-{n}/status',
+                'responseUrl': f'https://queue.fal.run/x/requests/req-{n}', 'cancelUrl': f'https://queue.fal.run/x/requests/req-{n}/cancel',
+                'queuePosition': 0}
+
+    def status(self, url):
+        if self.fail_status:
+            self.fail_status -= 1
+            raise FalError('fal.ai에 연결하지 못했어요.', code='fal_network', uncertain=True)
+        return {'status': 'COMPLETED'}
+
+    def result(self, url):
+        return {'audio': {'url': 'https://v3.fal.media/files/tts.mp3'}, 'duration_ms': 1100}
+
+    def download(self, url, destination):
+        self.downloads += 1
+        subprocess.run([str(FFMPEG), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=44100:duration=1.1',
+                        str(destination)], check=True, capture_output=True)
+
+
+@unittest.skipUnless(FFMPEG.is_file(), 'real FFmpeg is required')
+class TtsTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.studio = Studio(root / 'data', ai=FakeAI(), media=MediaEngine(ffmpeg=FFMPEG), youtube=FakeYouTube())
+        self.addCleanup(self.studio.jobs.shutdown)
+        self.studio.settings.update(ttsModel=MINIMAX, ttsVoices={'Claude': 'Casual_Guy'})
+        self.pid = self.studio.new_project('편', 'script')['id']
+        script = '[하이작]\n기둥 뒤는 안전하겠죠\n[Claude]\n기둥을 세웠어요\n그런데 기둥이 투명해요'
+        self.studio.store.mutate(self.pid, lambda p: p.update(scenes=[{**copy.deepcopy(DEFAULT_SCENE), 'id': 's1', 'script': script, 'cuts': []}]))
+        self.fal = FakeFal(root)
+        self.service = TtsService(self.studio, client=lambda: self.fal, poll=.01)
+
+    def run_job(self, job):
+        for _ in range(500):
+            state = self.studio.jobs.get(job['id'])
+            if state['status'] not in ('queued', 'running'):
+                return state
+            time.sleep(.02)
+        self.fail('job did not finish')
+
+    def test_estimate_rounds_up_per_model_rate(self):
+        self.assertEqual(estimate(['가' * 1000], MINIMAX), .1)
+        self.assertEqual(estimate(['가' * 1000], ELEVEN), .08)
+        self.assertEqual(estimate(['기둥을 세웠어요'], MINIMAX), .001)
+        self.assertEqual(payload(MINIMAX, '안녕', 'Casual_Guy')['language_boost'], 'Korean')
+        self.assertEqual(payload(ELEVEN, '안녕', 'Brian')['language_code'], 'ko')
+
+    def test_settings_hold_model_and_character_voices(self):
+        saved = self.studio.set_settings({'provider': 'codex', 'ttsModel': ELEVEN, 'ttsVoices': {'Claude': 'Brian'}})
+        self.assertEqual((saved['ttsModel'], saved['ttsVoices']), (ELEVEN, {'Claude': 'Brian'}))
+        for bad in ({'ttsModel': 'fal-ai/unknown'}, {'ttsVoices': 'Brian'}, {'ttsVoices': {'Claude': ''}}):
+            with self.assertRaises(Invalid, msg=bad):
+                self.studio.set_settings({'provider': 'codex', **bad})
+        self.assertTrue(hasattr(self.studio, 'tts'))
+
+    def test_quote_lists_only_character_lines(self):
+        quote = self.service.quote(self.pid)
+        self.assertEqual(len(quote['keys']), 2)
+        self.assertEqual(quote['usd'], estimate(['기둥을 세웠어요', '그런데 기둥이 투명해요'], MINIMAX))
+        self.assertEqual(quote['missingVoices'], [])
+
+    def test_confirmed_amount_must_match_and_voices_must_exist(self):
+        with self.assertRaises(Invalid):
+            self.service.start(self.pid, {'confirmUsd': 999})
+        self.studio.settings['ttsVoices'] = {}
+        with self.assertRaises(Invalid) as caught:
+            self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']})
+        self.assertIn('Claude', str(caught.exception))
+        self.assertEqual(self.fal.submitted, [])
+
+    def test_generates_each_line_once(self):
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']}))
+        self.assertEqual(state['status'], 'succeeded', state)
+        self.assertEqual(len(self.fal.submitted), 2)
+        endpoint, body = self.fal.submitted[0]
+        self.assertEqual((endpoint, body['prompt'], body['voice_setting']['voice_id']), (MINIMAX, '기둥을 세웠어요', 'Casual_Guy'))
+        lines = [l for l in voice_lines(self.studio.store.get(self.pid)) if not l['mine']]
+        self.assertTrue(all(l['voice']['source'] == 'tts' and l['voice']['assetId'] for l in lines))
+        self.assertEqual(lines[0]['voice']['requestId'], 'req-1')
+        self.assertEqual(self.service.quote(self.pid)['keys'], [])
+
+    def test_a_second_start_while_one_runs_is_refused(self):
+        # Review finding 1 (ruling): the job manager allows one voice-tts job per project at a time.
+        import threading
+        gate = threading.Event()
+        original = self.fal.submit
+        def slow(endpoint, body):
+            gate.wait(5)
+            return original(endpoint, body)
+        self.fal.submit = slow
+        usd = self.service.quote(self.pid)['usd']
+        job = self.service.start(self.pid, {'confirmUsd': usd})
+        with self.assertRaises(Invalid):
+            self.service.start(self.pid, {'confirmUsd': usd})
+        gate.set()
+        self.assertEqual(self.run_job(job)['status'], 'succeeded')
+        self.assertEqual(len(self.fal.submitted), 2)
+
+    def test_uncertain_submit_is_never_offered_for_payment_again(self):
+        # Review finding: fal accepted the request but its answer was lost; the line was quoted again.
+        def lost(endpoint, body):
+            self.fal.submitted.append((endpoint, body))
+            raise FalError('fal.ai에 연결하지 못했어요.', code='fal_network', uncertain=True)
+        self.fal.submit = lost
+        usd = self.service.quote(self.pid)['usd']
+        self.assertEqual(self.run_job(self.service.start(self.pid, {'confirmUsd': usd}))['status'], 'failed')
+        quote = self.service.quote(self.pid)
+        self.assertEqual((len(quote['keys']), quote['uncertain']), (1, 1))  # the second line was never tried
+        with self.assertRaises(Invalid) as caught:
+            self.service.start(self.pid, {'confirmUsd': quote['usd']})
+        self.assertIn('확인', str(caught.exception))
+        key = next(l['key'] for l in voice_lines(self.studio.store.get(self.pid)) if l['voice'] and l['voice']['source'] == 'tts_submitting')
+        self.service.release(self.pid, {'key': key})  # the user checked fal and chose to make it again
+        self.assertEqual(self.service.quote(self.pid)['uncertain'], 0)
+
+    def test_paid_result_is_kept_when_the_line_was_rewritten(self):
+        # Review finding: editing a pending line made its paid result unreachable.
+        self.fal.fail_status = 1
+        self.run_job(self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']}))
+        old_key = next(l['key'] for l in voice_lines(self.studio.store.get(self.pid)) if l['voice'])
+        self.studio.store.mutate(self.pid, lambda p: p['scenes'][0].update(script=p['scenes'][0]['script'].replace('기둥을 세웠어요', '기둥을 두 개 세웠어요')))
+        self.assertEqual(self.service.quote(self.pid)['pending'], 1)
+        self.assertEqual(self.run_job(self.service.fetch(self.pid, {}))['status'], 'succeeded')
+        kept = self.studio.store.get(self.pid)['voice']['lines'][old_key]
+        self.assertEqual((kept['source'], kept['requestId']), ('tts', 'req-1'))
+        self.assertTrue(kept['assetId'])
+        self.assertEqual(len(self.fal.submitted), 1)
+
+    def test_lost_connection_is_recovered_without_resubmitting(self):
+        self.fal.fail_status = 1
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']}))
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(len(self.fal.submitted), 1)
+        pending = [l for l in voice_lines(self.studio.store.get(self.pid)) if not l['mine']][0]['voice']
+        self.assertEqual((pending['source'], pending['request']['requestId']), ('tts_pending', 'req-1'))
+        with self.assertRaises(Invalid):
+            self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']})  # fetch first
+        state = self.run_job(self.service.fetch(self.pid, {}))
+        self.assertEqual(state['status'], 'succeeded', state)
+        self.assertEqual(len(self.fal.submitted), 1)  # never paid twice
+        line = [l for l in voice_lines(self.studio.store.get(self.pid)) if not l['mine']][0]['voice']
+        self.assertEqual((line['source'], line['requestId']), ('tts', 'req-1'))
+
+
+if __name__ == '__main__':
+    unittest.main()

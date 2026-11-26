@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from studio.server import Studio, make_server
+from studio.store import Invalid
 
 
 class FakeAI:
@@ -88,6 +89,22 @@ class ServerTests(unittest.TestCase):
         status, headers, data = self.request('GET', '/media/' + p['id'] + '/' + saved['asset']['id'], extra={'Range': 'bytes=2-5'})
         self.assertEqual((status, data), (206, b'3456'))
         self.assertEqual(headers['Content-Range'], 'bytes 2-5/9')
+
+    def test_rejected_request_with_a_body_still_receives_its_403(self):
+        # Regression for C-15: the 403 was sent before the body was read, so Windows reset the socket.
+        self.login()
+        body = json.dumps({'title': 'x' * (512 * 1024), 'mode': 'script'}).encode()
+        status, headers, data = self.request('POST', '/api/projects', raw=body,
+                                             extra={'Origin': 'https://evil.example', 'Content-Type': 'application/json'})
+        self.assertEqual(status, 403)
+        self.assertIn('다른 사이트', json.loads(data)['error'])
+
+    def test_already_uploaded_export_needs_an_explicit_duplicate_flag(self):
+        p = self.studio.store.create('dup', 'script')
+        self.studio.store.mutate(p['id'], lambda v: v.update(exports=[
+            {'id': 'exp1', 'name': 'out.mp4', 'youtube': {'url': 'https://youtu.be/x', 'status': 'private'}}]))
+        with self.assertRaisesRegex(Invalid, '이미 올렸어요'):
+            self.studio.project_job(p['id'], 'upload', {'exportId': 'exp1', 'metadata': {}, 'confirmationToken': 't'})
 
     def test_script_to_job_to_export_and_revision_conflict(self):
         self.login()

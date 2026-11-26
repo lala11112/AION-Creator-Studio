@@ -13,15 +13,25 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from .ai import AIService
+from .ai import AIService, AIError, MODEL_ID
+from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
 from .media import MediaEngine
-from .store import Conflict, Invalid, ProjectStore, atomic_json, now, uid
-from .youtube import YouTubeService
+from .store import Conflict, Invalid, ProjectStore, DEFAULT_SCENE, atomic_json, identifier, now, uid
+from .youtube import YouTubeService, YouTubeError
 from .brief import document_snapshot, reapply_candidates
-from .planning import PlanningStore, build_packet, parse_reply
+from .planning import PlanningStore, build_packet, parse_reply, clean_references
 from .subscriptions import Subscriptions
 from .fonts import font_catalog, validate_font
+from .channel_setup import (ChannelProfiles, MAX_DOCUMENTS, channel_key, display_name, load_document, normalize_review, plan_documents,
+                            planning_brief, resolve_folder, review_style, run_analysis, scan_folder, structure_steps)
+from .scene_split import apply_draft, make_draft, split_prompt, validated_scenes
+from .build import ACTIONS as BUILD_ACTIONS, JOBS as BUILD_JOBS, BuildService
+from .episode import ACTIONS as EPISODE_ACTIONS, JOBS as EPISODE_JOBS, EpisodeService
+from .tts import MODELS as TTS_MODELS, TtsService
+from .assemble import EpisodeAssembler
+from .footage import FootageService
+from .voice import VoiceService
 
 
 class Studio:
@@ -37,19 +47,50 @@ class Studio:
         self.settings_lock = threading.RLock()
         self.planning = PlanningStore(self.store)
         self.subscriptions = Subscriptions(self.root, self.ai)
+        self.profiles = ChannelProfiles(self.root)
+        self.fal = FalVideoService(self.root)
+        self.episode = EpisodeService(self)
+        self.build = BuildService(self)
+        self.voice = VoiceService(self)
+        self.tts = TtsService(self)
+        self.footage = FootageService(self)
+        self.assembly = EpisodeAssembler(self)
 
     def public_settings(self):
         return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey'))}
 
     def set_settings(self, values):
         with self.settings_lock:
-            allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel', 'uiFontFamily', 'chatProvider'}
-            updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed}}
+            allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel', 'uiFontFamily', 'chatProvider',
+                       'activeChannelProfileId', 'lastProjectId', 'gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene', 'ttsModel'}
+            flags = {'channelTemplateEnabled', 'previewCheck'}
+            maps = {'ttsVoices'}
+            updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed | flags | maps}}
             if updated.get('provider') not in ('codex', 'api'):
                 raise Invalid('AI 연결 방식을 확인해 주세요.')
             for key in allowed:
                 if key in updated and (not isinstance(updated[key], str) or len(updated[key]) > 4096):
                     raise Invalid('AI 설정을 확인해 주세요.')
+            if 'channelTemplateEnabled' in updated and not isinstance(updated['channelTemplateEnabled'], bool):
+                raise Invalid('채널 템플릿 설정을 확인해 주세요.')
+            if 'previewCheck' in updated and not isinstance(updated['previewCheck'], bool):
+                raise Invalid('미리보기 확인 설정을 확인해 주세요.')
+            if updated.get('ttsModel') and updated['ttsModel'] not in TTS_MODELS:
+                raise Invalid('TTS 모델을 다시 골라 주세요.')
+            voices = updated.get('ttsVoices', {})
+            if not isinstance(voices, dict) or len(voices) > 20 or any(
+                    not isinstance(k, str) or not isinstance(v, str) or not 0 < len(k) <= 20 or not 0 < len(v) <= 60
+                    for k, v in voices.items()):
+                raise Invalid('캐릭터 목소리 설정을 확인해 주세요.')
+            for key in ('activeChannelProfileId', 'lastProjectId'):
+                if updated.get(key):
+                    identifier(updated[key])
+            # Empty means "account default", resolved at call time. Any other value must be a plain model id.
+            if updated.get('model') and not MODEL_ID.fullmatch(updated['model']):
+                raise Invalid('Codex 모델 이름을 확인해 주세요.')
+            if updated.get('activeChannelProfileId') and updated['activeChannelProfileId'] != self.settings.get('activeChannelProfileId'):
+                if not self.profiles.get_or_none(updated['activeChannelProfileId']):
+                    raise Invalid('채널 기획을 찾을 수 없습니다. 다시 분석해 주세요.')
             if 'uiFontFamily' in updated:
                 validate_font(updated['uiFontFamily'])
             if updated.get('chatProvider', 'codex') not in ('codex', 'claude', 'gemini'):
@@ -67,9 +108,97 @@ class Studio:
         media = {'available': Path(self.media.ffmpeg).is_file(),
                  'transcription': bool(self.media.config.get('fasterWhisperPython') or self.media.config.get('python')),
                  'message': '설치된 로컬 영상 도구를 사용합니다.'}
+        fal = self.fal_status()
         return {'projects': self.store.list(), 'styles': self.store.styles(), 'settings': self.public_settings(),
-                'capabilities': {**ai.get('capabilities', {}), 'ai': ai, 'media': media},
-                'youtube': self.youtube.status()}
+                'capabilities': {**ai.get('capabilities', {}), 'ai': ai, 'media': media,
+                                 'video': {'available': fal['connected'], 'message': 'fal.ai 키가 연결되어 있어요.' if fal['connected'] else 'fal.ai 키를 연결하면 콘티 이미지로 영상을 만들 수 있어요.'}},
+                'youtube': self.youtube.status(), 'fal': fal, 'channel': self.active_channel()}
+
+    def fal_status(self):
+        """Key state plus the app's own estimate: requests that reached fal, or uncertain ones, count (dismissed ones too)."""
+        spent = 0.0
+        for summary in self.store.list():
+            try:
+                project = self.store.get(summary['id'])
+            except Invalid:
+                continue
+            spent += spent_usd(project)
+        return {**self.fal.status(), 'spentEstimateUsd': round(spent, 2)}
+
+    def active_profile(self):
+        profile = self.profiles.get_or_none(self.settings.get('activeChannelProfileId'))
+        return profile if profile and profile.get('review') else None
+
+    def active_channel(self):
+        profile = self.active_profile()
+        if not profile:
+            return None
+        return {'id': profile['id'], 'name': profile['review']['name'], 'version': profile['version'],
+                'structureCount': len(profile['review']['structure']), 'styleId': profile.get('appliedStyleId')}
+
+    def new_project(self, title, mode):
+        project = self.store.create(title, mode)
+        profile = self.active_profile()
+        if mode != 'script' or not self.settings.get('channelTemplateEnabled', True) or not profile:
+            return project
+        review = profile['review']
+        scenes = [{**copy.deepcopy(DEFAULT_SCENE), 'id': uid(), 'title': step['title'], 'description': step['purpose']}
+                  for step in structure_steps(profile)]
+        def apply(value):
+            value['style'] = copy.deepcopy(review['style'])
+            value['scenes'] = scenes
+        return self.store.mutate(project['id'], apply)
+
+    def channel_analyze(self, data):
+        root = resolve_folder(data.get('path'))
+        raw = data.get('files')
+        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_DOCUMENTS:
+            raise Invalid('분석할 기획 파일을 하나 이상 선택해 주세요.')
+        notices, documents, seen = [], [], set()
+        for entry in raw:
+            if isinstance(entry, str):
+                rel, expected = entry, None
+            elif isinstance(entry, dict):
+                rel, expected = entry.get('relPath'), entry.get('sha256')
+            else:
+                raise Invalid('분석할 파일 정보를 확인해 주세요.')
+            document = load_document(root, rel)
+            if document['relPath'] in seen:
+                raise Invalid('같은 파일이 여러 번 선택됐습니다.')
+            seen.add(document['relPath'])
+            if expected and expected != document['sha256']:
+                notices.append(f"{document['relPath']}: 스캔 후 파일이 바뀌어 최신 내용으로 분석했습니다.")
+            documents.append(document)
+        plan = plan_documents(documents)
+        ai, key, name = self.ai, channel_key(root), display_name(data.get('path'))
+        def run(progress, cancel):
+            analysis = run_analysis(ai, documents, progress, cancel)
+            analysis['warnings'] = notices + analysis.pop('warnings')
+            record = {'id': uid(), 'channelKey': key, 'version': self.profiles.next_version(key), 'name': name,
+                      'sourceFolder': str(root), 'analyzedAt': now(), 'provider': getattr(ai, 'provider', 'codex'),
+                      'files': [{'relPath': d['relPath'], 'sha256': d['sha256'], 'chars': d['chars']} for d in documents],
+                      'plan': plan, 'analysis': analysis, 'review': None, 'appliedStyleId': None}
+            self.profiles.save(record)
+            return {'profileId': record['id'], 'version': record['version'], 'ruleCount': len(analysis['rules'])}
+        return self.jobs.submit('channel-setup', run, None, None)
+
+    def channel_apply(self, profile_id, data):
+        profile = self.profiles.get(profile_id)
+        review = normalize_review(profile, data.get('review'))
+        review['style'] = review_style(review)
+        with self.settings_lock:
+            label = f"{review['name']} 채널 스타일"
+            if profile.get('appliedStyleId') and self.store.has_style(profile['appliedStyleId']):
+                record = self.store.replace_style(profile['appliedStyleId'], label, review['style'])
+            else:
+                record = self.store.add_style(label, review['style'])
+            review['styleId'] = record['id']
+            review['appliedAt'] = now()
+            profile['review'] = review
+            profile['appliedStyleId'] = record['id']
+            self.profiles.save(profile)
+            settings = self.set_settings({'activeChannelProfileId': profile['id']})
+        return {'profiles': self.profiles.summaries(), 'style': record, 'settings': settings, 'channel': self.active_channel()}
 
     def asset_metadata(self, project_id, asset):
         try:
@@ -112,7 +241,9 @@ class Studio:
         document = project.get('brief') or {}
         text = document.get('text', '') if data.get('includeDocument', True) else ''
         history = self.planning.read(project_id)['messages']
-        packet = build_packet(data.get('message'), text, history)
+        profile = self.active_profile() if data.get('includeProfile', True) is not False else None
+        references = clean_references(data.get('references'))
+        packet = build_packet(data.get('message'), text, history, planning_brief(profile) if profile else None, references)
         provider = data.get('provider', 'codex')
         message = self.planning.begin(project_id, provider, data['message'], packet, document.get('id'))
         def run(progress, cancel):
@@ -123,7 +254,7 @@ class Studio:
                 saved = self.planning.finish(project_id, message['id'], result, evidence)
                 return {'messageId': saved['id']}
             except Exception as exc:
-                self.planning.fail(project_id, message['id'], str(exc), cancel.is_set())
+                self.planning.fail(project_id, message['id'], str(exc), cancel.is_set(), code=getattr(exc, 'code', None))
                 raise
         try:
             job = self.jobs.submit('planning-chat', run, project_id, 'planning')
@@ -164,6 +295,79 @@ class Studio:
         if cancel.is_set():
             raise RuntimeError('작업을 취소했습니다.')
 
+    def apply_scene_split(self, project_id, data):
+        draft_id, item_ids = data.get('draftId'), data.get('itemIds')
+        def apply(project):
+            apply_draft(project, draft_id, item_ids, (project.get('brief') or {}).get('id'))
+        return self.store.mutate(project_id, apply)
+
+    @staticmethod
+    def ai_video_ids(project):
+        ids = []
+        for scene in project['scenes']:
+            if not scene.get('included', True) or not scene.get('videoAssetId'):
+                continue
+            asset = next((a for a in project['assets'] if a['id'] == scene['videoAssetId']), None)
+            if asset and asset.get('source') == 'ai-video' and asset['id'] not in ids:
+                ids.append(asset['id'])
+        return ids
+
+    @staticmethod
+    def annotate_render(result, project, ai_ids):
+        if not ai_ids or not result.get('metadataPath'):
+            return
+        path = Path(result['metadataPath'])
+        if not path.is_file():
+            return
+        provenance = []
+        for asset_id in ai_ids:
+            asset = next(a for a in project['assets'] if a['id'] == asset_id)
+            provenance.append({'assetId': asset_id, 'provider': asset.get('provider'), 'endpoint': asset.get('endpoint'),
+                               'requestId': asset.get('requestId'), 'generatedAt': asset.get('generatedAt')})
+        value = json.loads(path.read_text(encoding='utf-8'))
+        value['aiVideo'] = provenance
+        atomic_json(path, value)
+
+    def video_prepare(self, project_id, data):
+        """Returns (record, created). A repeated request key replays the record and never starts a second request."""
+        return self.fal.prepare_request(self.store, project_id, data)
+
+    def video_start(self, project_id, record_id, action):
+        """Start a background job for one generation record. Resource id is the record, not the scene.
+
+        One owner per record: a generate and a resume for the same record never run together (C-08).
+        """
+        store, media, fal = self.store, self.media, self.fal
+        if action == 'generate':
+            def run(progress, cancel):
+                return fal.run_generation(store, media, project_id, record_id, progress, cancel)
+        else:
+            def run(progress, cancel):
+                return fal.resume(store, media, project_id, record_id, progress, cancel)
+        with self.jobs.lock:
+            if self.jobs.active_for(project_id, record_id):
+                raise Invalid('이 영상 요청은 이미 처리 중이에요. 끝난 뒤 다시 눌러 주세요.')
+            job = self.jobs.submit('video-generate' if action == 'generate' else 'video-resume', run, project_id, record_id)
+        fal.attach_job(store, project_id, record_id, job['id'])
+        return job
+
+    def video_dismiss(self, project_id, record_id, confirmed):
+        with self.jobs.lock:
+            if self.jobs.active_for(project_id, record_id):
+                raise Invalid('이 영상 요청은 아직 처리 중이라 지울 수 없어요. 끝난 뒤 다시 눌러 주세요.')
+            self.fal.dismiss(self.store, project_id, record_id, confirmed=confirmed)
+
+    def video_cancel(self, project_id, record_id):
+        record = self.fal.record(self.store, project_id, record_id)
+        if record.get('jobId'):
+            try:
+                job = self.jobs.get(record['jobId'])
+                if job['status'] in ('queued', 'running'):
+                    return {'job': self.jobs.cancel(record['jobId'])}
+            except Invalid:
+                pass
+        return {'record': self.fal.cancel_record(self.store, project_id, record_id)}
+
     def project_job(self, project_id, kind, data):
         snapshot = self.store.get(project_id)
         scene = copy.deepcopy(self.scene(snapshot, data['sceneId'])) if data.get('sceneId') else None
@@ -196,10 +400,25 @@ class Studio:
                 relative = output.relative_to(store.project_dir(project_id)).as_posix()
                 store.mutate(project_id, lambda p: next(a for a in p['assets'] if a['id'] == asset_id).update(previewRelativePath=relative, previewReady=True))
                 return {'assetId': asset_id, 'previewReady': True}
+            if kind == 'scene-split':
+                document = snapshot.get('brief')
+                if not document or not document.get('text'):
+                    raise Invalid('기획 문서를 먼저 불러와 주세요.')
+                profile = self.active_profile()
+                steps = structure_steps(profile) if profile else []
+                items = validated_scenes(ai.structured(split_prompt(document, steps), progress, cancel))
+                self.check_cancel(cancel)
+                draft = make_draft(document, items, profile['id'] if steps else None)
+                def apply(project):
+                    if (project.get('brief') or {}).get('id') != document['id']:
+                        raise Conflict('분석 중 기획 문서가 바뀌었습니다. 새 문서로 다시 요청해 주세요.')
+                    project['sceneDraft'] = draft
+                store.mutate(project_id, apply)
+                return {'draftId': draft['id'], 'count': len(items)}
             if kind == 'scene-plan':
                 if not scene:
                     raise Invalid('장면을 선택해 주세요.')
-                result = ai.plan_scene(scene, snapshot['style'], progress=progress, cancel=cancel)
+                result = ai.plan_scene(scene, snapshot['style'], progress=progress, cancel=cancel, request=data.get('request', ''))
                 self.check_cancel(cancel)
                 def apply(project):
                     current = self.scene(project, scene['id'])
@@ -280,7 +499,9 @@ class Studio:
                 output = store.project_dir(project_id) / 'exports'
                 result = media.render(snapshot, lambda aid: store.resolve_asset(project_id, aid), output, progress=progress, cancel=cancel)
                 self.check_cancel(cancel)
-                record = store.register_export(project_id, result['path'], result['duration'], result.get('validation', {}), snapshot['revision'])
+                ai_ids = self.ai_video_ids(snapshot)
+                self.annotate_render(result, snapshot, ai_ids)
+                record = store.register_export(project_id, result['path'], result['duration'], result.get('validation', {}), snapshot['revision'], ai_ids)
                 return {'export': record}
             if kind == 'upload':
                 path = store.resolve_export(project_id, data['exportId'])
@@ -289,6 +510,11 @@ class Studio:
                 store.mutate(project_id, lambda p: next(e for e in p['exports'] if e['id'] == data['exportId']).update(youtube=result))
                 return result
             raise Invalid('지원하지 않는 작업입니다.')
+        if kind == 'upload':
+            export = next((e for e in snapshot.get('exports', []) if e.get('id') == data.get('exportId')), None)
+            if export and (export.get('youtube') or {}).get('url') and data.get('allowDuplicate') is not True:
+                # Same MP4 again is a second public video on the channel: only an explicit confirmation may do it (C-10).
+                raise Invalid('이 MP4는 이미 올렸어요. 같은 파일을 한 번 더 올리면 채널에 영상이 하나 더 생겨요. 확인 후 다시 올려 주세요.')
         return self.jobs.submit(kind, run, project_id, data.get('sceneId') or data.get('assetId'))
 
 
@@ -324,6 +550,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def discard_body(self):
+        """Read and drop a request body before an error reply (C-15).
+
+        Replying and closing while the body is still unread makes Windows reset the socket,
+        so the client can lose the 401/403 it was sent.
+        """
+        try:
+            length = int(self.headers.get('Content-Length', '0') or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= 10 * 1024 * 1024:
+            self.rfile.read(length)
+
     def data(self):
         if self.headers.get('Content-Type', '').split(';')[0].strip() != 'application/json':
             raise Invalid('JSON 요청 형식이 필요합니다.')
@@ -339,15 +578,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         port = self.server.server_port
         hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
         if self.headers.get('Host') not in hosts:
+            self.discard_body()
             self.json({'error': '로컬 앱 주소로 접속해 주세요.'}, 403)
             return False
         origin = self.headers.get('Origin')
         if origin is not None and origin not in {'http://' + h for h in hosts}:
             self.close_connection = True
+            self.discard_body()
             self.json({'error': '다른 사이트에서 요청할 수 없습니다.'}, 403)
             return False
         if self.headers.get('Sec-Fetch-Site') == 'cross-site':
             self.close_connection = True
+            self.discard_body()
             self.json({'error': '다른 사이트에서 요청할 수 없습니다.'}, 403)
             return False
         token = parse_qs(parsed.query).get('token', [''])[0]
@@ -362,6 +604,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cookies = dict(part.strip().split('=', 1) for part in self.headers.get('Cookie', '').split(';') if '=' in part)
         if not hmac.compare_digest(cookies.get('creator_session', ''), self.server.session_token):
             self.close_connection = True
+            self.discard_body()
             self.json({'error': '실행 창의 링크로 앱을 다시 열어 주세요.'}, 401)
             return False
         return True
@@ -384,20 +627,87 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.json({'closing': True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
+            if method == 'GET' and parts == ['api', 'episode', 'library']:
+                return self.json(app.episode.library())
+            if method == 'GET' and parts == ['api', 'series']:
+                return self.json(app.episode.context())
             if method == 'GET' and parts == ['api', 'fonts']:
                 return self.json({'fonts':font_catalog()})
             if method == 'GET' and parts == ['api', 'connections']:
                 return self.json({'connections':app.subscriptions.list()})
+            if method == 'GET' and parts == ['api', 'codex', 'models']:
+                if app.ai.provider != 'codex':
+                    raise Invalid('Codex 구독 모드를 선택해 주세요. API 모드에서는 모델 목록을 보지 않습니다.')
+                return self.json(app.ai.list_models())
+            if method == 'GET' and parts == ['api', 'fal']:
+                return self.json(app.fal_status())
+            if method == 'PUT' and parts == ['api', 'fal', 'key']:
+                app.fal.keys.save(self.data().get('key'))
+                return self.json(app.fal_status())
+            if method == 'POST' and parts == ['api', 'fal', 'check']:
+                self.data()
+                return self.json(app.fal.check_key())
+            if method == 'POST' and parts == ['api', 'fal', 'disconnect']:
+                self.data()
+                app.fal.keys.delete()
+                return self.json(app.fal_status())
+            if method == 'GET' and parts == ['api', 'youtube', 'analytics']:
+                return self.json(app.youtube.analytics_summary())
+            if method == 'GET' and parts == ['api', 'youtube', 'popular']:
+                return self.json(app.youtube.popular_videos())
+            if method == 'POST' and parts == ['api', 'youtube', 'search']:
+                return self.json(app.youtube.search_videos(self.data().get('query')))
             if len(parts) == 4 and parts[:2] == ['api', 'connections'] and parts[3] == 'check' and method == 'POST':
                 self.data()
                 return self.json(app.subscriptions.check(parts[2]))
+            if method == 'POST' and parts[:2] == ['api', 'channel-setup']:
+                if parts == ['api', 'channel-setup', 'scan']:
+                    return self.json(scan_folder(self.data().get('path')))
+                if parts == ['api', 'channel-setup', 'analyze']:
+                    return self.json({'job': app.channel_analyze(self.data())}, 202)
+                if len(parts) == 5 and parts[2] == 'profiles' and parts[4] == 'apply':
+                    return self.json(app.channel_apply(parts[3], self.data()))
+            if method == 'GET' and parts[:2] == ['api', 'channel-setup']:
+                if parts == ['api', 'channel-setup', 'profiles']:
+                    return self.json({'profiles': app.profiles.summaries(), 'activeId': app.settings.get('activeChannelProfileId', '')})
+                if len(parts) == 4 and parts[2] == 'profiles':
+                    return self.json(app.profiles.get(parts[3]))
             if parts == ['api', 'projects'] and method == 'POST':
                 data = self.data()
-                return self.json(store.create(data.get('title', ''), data.get('mode')))
+                return self.json(app.new_project(data.get('title', ''), data.get('mode')))
             if len(parts) >= 3 and parts[:2] == ['api', 'projects']:
                 pid = parts[2]
                 if len(parts) == 4 and parts[3] == 'planning' and method == 'GET':
                     return self.json(app.get_planning(pid))
+                if len(parts) == 4 and parts[3] == 'production' and method == 'GET':
+                    return self.json(app.episode.production(pid))
+                if len(parts) == 4 and parts[3] == 'voice' and method == 'GET':
+                    return self.json(app.voice.lines(pid))
+                if len(parts) == 4 and parts[3] == 'voice-tts-quote' and method == 'GET':
+                    return self.json(app.tts.quote(pid))
+                if len(parts) == 4 and parts[3] == 'footage' and method == 'GET':
+                    return self.json(app.footage.plan(pid))
+                if len(parts) >= 4 and parts[3] == 'video-generations' and method == 'POST':
+                    if len(parts) == 4:
+                        record, created = app.video_prepare(pid, self.data())
+                        if not created:
+                            # Same request key again (a retry after a dropped response): report the existing record, start nothing.
+                            try:
+                                job = app.jobs.get(record['jobId']) if record.get('jobId') else None
+                            except Invalid:
+                                job = None
+                            return self.json({'record': record, 'job': job, 'replayed': True}, 200)
+                        return self.json({'record': record, 'job': app.video_start(pid, record['id'], 'generate')}, 202)
+                    if len(parts) == 6 and parts[5] == 'resume':
+                        self.data()
+                        return self.json({'job': app.video_start(pid, parts[4], 'resume')}, 202)
+                    if len(parts) == 6 and parts[5] == 'cancel':
+                        self.data()
+                        return self.json(app.video_cancel(pid, parts[4]))
+                    if len(parts) == 6 and parts[5] == 'dismiss':
+                        data = self.data()
+                        app.video_dismiss(pid, parts[4], data.get('confirmedDashboard') is True)
+                        return self.json(store.get(pid))
                 if len(parts) == 3:
                     if method == 'GET':
                         return self.json(store.get(pid))
@@ -409,6 +719,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if action == 'assets':
                         asset, _ = store.add_stream(pid, query.get('name', [''])[0], query.get('kind', [''])[0], self.rfile, int(self.headers.get('Content-Length', '0')))
                         return self.json(app.asset_metadata(pid, asset))
+                    if action == 'voice-record':
+                        return self.json(app.voice.record(pid, query.get('key', [''])[0], self.rfile, int(self.headers.get('Content-Length', '0'))))
                     data = self.data()
                     if action == 'brief':
                         return self.json(app.import_brief(pid, data))
@@ -425,7 +737,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if action == 'import':
                         asset, _ = store.import_asset(pid, Path(data['path']))
                         return self.json(app.asset_metadata(pid, asset))
-                    if action in ('style-extract', 'scene-plan', 'storyboard', 'transcribe', 'highlights', 'render', 'upload', 'preview'):
+                    if action == 'scene-split-apply':
+                        return self.json(app.apply_scene_split(pid, data))
+                    if action in EPISODE_JOBS:
+                        return self.json({'job': app.episode.start(pid, action, data)}, 202)
+                    if action in EPISODE_ACTIONS:
+                        return self.json(app.episode.apply(pid, action, data))
+                    if action in BUILD_JOBS:
+                        return self.json({'job': app.build.start(pid, data)}, 202)
+                    if action in BUILD_ACTIONS:
+                        return self.json(app.build.decide(pid, data))
+                    if action == 'voice-tts':
+                        return self.json({'job': app.tts.start(pid, data)}, 202)
+                    if action == 'voice-tts-fetch':
+                        return self.json({'job': app.tts.fetch(pid, data)}, 202)
+                    if action == 'voice-tts-release':
+                        return self.json(app.tts.release(pid, data))
+                    if action == 'footage-capture':
+                        return self.json({'job': app.footage.capture(pid, data)}, 202)
+                    if action == 'footage-attach':
+                        return self.json(app.footage.attach(pid, data))
+                    if action == 'episode-render':
+                        return self.json({'job': app.assembly.start(pid, data)}, 202)
+                    if action in ('style-extract', 'scene-plan', 'scene-split', 'storyboard', 'transcribe', 'highlights', 'render', 'upload', 'preview'):
                         return self.json({'job': app.project_job(pid, action, data)}, 202)
                 if parts[3:] == ['upload', 'prepare'] and method == 'POST':
                     data = self.data()
@@ -485,7 +819,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.json({'error': str(exc), 'code': 'revision_conflict'}, 409)
         except (Invalid, ValueError, KeyError, TypeError) as exc:
             self.close_connection = True
-            self.json({'error': str(exc)}, 400)
+            payload = {'error': str(exc)}
+            if getattr(exc, 'code', None):
+                payload['code'] = exc.code
+            self.json(payload, 400)
+        except (YouTubeError, AIError) as exc:
+            self.close_connection = True
+            self.json({'error': str(exc), 'code': getattr(exc, 'code', None)}, 400)
         except (OSError, RuntimeError) as exc:
             self.close_connection = True
             self.json({'error': str(exc)}, 500)

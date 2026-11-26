@@ -293,7 +293,9 @@ class MediaEngine:
             seconds = _number(scene.get("duration", 6), "scene duration", .1, 3600)
             video_id, image_id = scene.get("videoAssetId"), scene.get("imageAssetId")
             if not video_id and not image_id:
-                raise ValueError("Each included scene needs a video or image asset")
+                position = next((i for i, s in enumerate(project.get("scenes", []), 1) if s.get("id") == scene.get("id")), 0)
+                title = str(scene.get("title") or "제목 없는 장면")
+                raise ValueError(f"{position}번 장면 '{title}'에 촬영 영상이나 콘티 이미지가 없어요. 장면을 열어 연결해 주세요.")
             visual = asset(video_id or image_id)
             if not visual["probe"]["width"]:
                 raise ValueError("Scene visual asset has no video or image")

@@ -1,0 +1,80 @@
+"""Production board: the work each confirmed cut needs, and whether this PC is ready to do it."""
+import re
+import subprocess
+
+CREATOR = '하이작'
+SPEAKER = re.compile(r'^\[([^\]\n]{1,20})\]\s*$')
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+def speaker_lines(script):
+    """Spoken lines per speaker; a line belongs to the last [speaker] above it."""
+    counts, speaker = {}, None
+    for line in (script or '').splitlines():
+        match = SPEAKER.match(line.strip())
+        if match:
+            speaker = match.group(1).strip()
+        elif line.strip() and speaker:
+            counts[speaker] = counts.get(speaker, 0) + 1
+    return counts
+
+
+def _task(scene, kind, label, cut_id=None):
+    return {'id': f"{scene['id']}-{kind}-{cut_id or 'scene'}", 'kind': kind, 'cutId': cut_id, 'label': label,
+            'status': 'waiting'}
+
+
+def build_board(project):
+    scenes, mine = [], []
+    for scene in project.get('scenes', []):
+        cuts = scene.get('cuts') or []
+        tasks = []
+        if any(c['source'] in ('dev', 'demo', 'camera') for c in cuts):
+            tasks.append(_task(scene, 'implement', 'AI가 게임 고치기'))
+        for cut in cuts:
+            source = cut['source']
+            if source == 'dev':
+                tasks.append(_task(scene, 'dev_record', '개발 과정 녹화', cut['id']))
+            elif source in ('demo', 'camera'):
+                tasks.append(_task(scene, 'capture', '자동 촬영', cut['id']))
+            elif source == 'screen':
+                tasks.append(_task(scene, 'screen', '화면 녹화', cut['id']))
+            elif source == 'manual':
+                tasks.append(_task(scene, 'manual', '직접 시연', cut['id']))
+        lines = speaker_lines(scene.get('script'))
+        if lines.get(CREATOR):
+            tasks.append(_task(scene, 'record', f'내 대사 녹음 {lines[CREATOR]}줄'))
+        others = sum(n for name, n in lines.items() if name != CREATOR)
+        if others:
+            tasks.append(_task(scene, 'tts', f'캐릭터 TTS {others}줄'))
+        mine += [t for t in tasks if t['kind'] in ('record', 'manual')]
+        scenes.append({'sceneId': scene['id'], 'title': scene.get('title', ''), 'tasks': tasks})
+    return {'scenes': scenes, 'mine': mine}
+
+
+def process_running(name):
+    # tasklist prints in the console code page; the image name is ASCII, so compare bytes.
+    try:
+        done = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {name}', '/NH'], capture_output=True,
+                              timeout=10, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return name.lower().encode('ascii') in (done.stdout or b'').lower()
+
+
+def readiness(claude_ready, unity_running, obs_running, context):
+    game = context.get('game') or {}
+    if not game.get('path'):
+        git = (False, '고급 설정에서 게임 프로젝트 폴더를 지정해 주세요.')
+    elif not game.get('isGit'):
+        git = (False, '게임 프로젝트가 git 저장소가 아니에요. 되돌리기를 쓰려면 git이 필요해요.')
+    elif game.get('dirty'):
+        git = (False, '게임 프로젝트에 저장(커밋)하지 않은 변경이 있어요. 정리한 뒤 다시 확인해 주세요.')
+    else:
+        git = (True, '게임 프로젝트가 깨끗한 상태예요.')
+    rows = [('unity', unity_running, '유니티가 켜져 있어요.', '유니티에서 게임 프로젝트를 열어 주세요.'),
+            ('obs', obs_running, 'OBS가 켜져 있어요.', 'OBS를 켜 주세요. 개발 과정 녹화에 써요.'),
+            ('claude', bool(claude_ready), 'Claude Code가 준비돼 있어요. 게임은 Claude가 고쳐요.',
+             'Claude Code를 설치하고 로그인해 주세요. 게임을 고치는 AI예요.')]
+    return [{'id': key, 'ok': ok, 'message': good if ok else bad} for key, ok, good, bad in rows] \
+        + [{'id': 'git', 'ok': git[0], 'message': git[1]}]

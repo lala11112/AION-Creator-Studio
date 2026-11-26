@@ -149,6 +149,14 @@ class YouTubeTests(unittest.TestCase):
         self.assertEqual(sum(c[0] == "POST" for c in self.transport.calls), 1)
         self.assertEqual(sum(c[0] == "PUT" and c[2]["Content-Range"].startswith("bytes */") for c in self.transport.calls), 1)
 
+    def test_disconnect_keeps_resumable_upload_checkpoints(self):
+        # Regression for C-11: disconnecting must not erase the upload resume record.
+        checkpoint = "upload-" + "a" * 64 + ".dpapi"
+        self.service._write_secret(checkpoint, {"phase": "uploading", "offset": 4, "session": "https://upload.example/s"})
+        self.service.disconnect()
+        self.assertTrue((self.service.root / checkpoint).is_file())
+        self.assertFalse(self.service.status()["connected"])
+
     def test_cancel_and_restart_resume_checkpoint_without_second_insert(self):
         prepared = self.prepare()
         cancel = threading.Event()

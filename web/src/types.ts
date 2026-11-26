@@ -25,6 +25,16 @@ export type Asset = {
   previewReady?: boolean;
   previewError?: string;
   duration?: number;
+  width?: number;
+  height?: number;
+  frameRate?: number;
+  videoCodec?: string;
+  source?: "ai-video" | string;
+  provider?: string;
+  endpoint?: string;
+  requestId?: string;
+  generatedAt?: string;
+  estimatedUsd?: number;
   transcript?: { start: number; end: number; text: string }[];
   audioStreams?: {
     index?: number;
@@ -77,6 +87,57 @@ export type Export = {
   name?: string;
   duration?: number;
   validation?: unknown;
+  aiVideoAssetIds?: string[];
+  syntheticMedia?: boolean;
+  youtube?: { videoId: string; url: string; status: string };
+};
+export type VideoGeneration = {
+  id: string;
+  state:
+    | "preparing"
+    | "submitted"
+    | "queued"
+    | "running"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "uncertain"
+    | "lost";
+  label: string;
+  model: string;
+  sceneId: string;
+  imageAssetId: string;
+  boardId?: string | null;
+  resolution?: string | null;
+  durationSec: number;
+  prompt: string;
+  estimatedUsd: number;
+  priceAsOf: string;
+  requestId?: string | null;
+  requestKey?: string | null;
+  queuePosition?: number | null;
+  assetId?: string | null;
+  error?: string | null;
+  errorCode?: string | null;
+  jobId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+export type SceneDraftItem = {
+  id: string;
+  title: string;
+  speaker: string;
+  script: string;
+  description: string;
+};
+export type SceneDraft = {
+  id: string;
+  documentId: string;
+  documentName: string;
+  createdAt: string;
+  templateProfileId?: string | null;
+  items: SceneDraftItem[];
+  applied: string[];
 };
 export type Project = {
   id: string;
@@ -92,6 +153,8 @@ export type Project = {
   bgmAudioStream?: number;
   highlights: Highlight[];
   exports: Export[];
+  sceneDraft?: SceneDraft | null;
+  aiVideoGenerations?: VideoGeneration[];
 };
 export type Summary = {
   id: string;
@@ -107,6 +170,16 @@ export type Settings = {
   codexPath?: string;
   model?: string;
   apiConfigured?: boolean;
+  activeChannelProfileId?: string;
+  channelTemplateEnabled?: boolean;
+  lastProjectId?: string;
+};
+export type ChannelSummary = {
+  id: string;
+  name: string;
+  version: number;
+  structureCount: number;
+  styleId?: string | null;
 };
 export type StyleRecord = { id: string; name: string; style: Style };
 export type Job = {
@@ -117,19 +190,97 @@ export type Job = {
   message: string;
   result?: Record<string, unknown>;
   error?: string;
+  errorCode?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 };
 export type Channel = { id: string; title: string };
 export type YouTube = {
   connected: boolean;
   message?: string;
   channel?: Channel;
+  analytics?: boolean;
+  code?: string | null;
 };
+export type FalStatus = {
+  connected: boolean;
+  last4?: string;
+  savedAt?: string;
+  spentEstimateUsd?: number;
+  priceAsOf?: string;
+  promoEnds?: string;
+  durations?: number[];
+  models?: {
+    id: "fast" | "quality" | "audio";
+    label: string;
+    resolutions: string[];
+    ratePerSecond: Record<string, number>;
+  }[];
+};
+export type CodexModels = {
+  models: { id: string; label: string; isDefault: boolean }[];
+  defaultId: string | null;
+  selected: string;
+};
+export type VideoItem = {
+  id: string;
+  title: string;
+  channelTitle?: string;
+  channelId?: string;
+  publishedAt?: string | null;
+  thumbnail?: string | null;
+  url: string;
+  views?: number | null;
+  likes?: number | null;
+  comments?: number | null;
+  averageViewPercent?: number;
+};
+export type YouTubeAnalytics = {
+  window: { startDate: string; endDate: string };
+  totals: {
+    views: number;
+    minutesWatched: number;
+    averageViewSeconds: number;
+    subscribersNet: number;
+  };
+  videos: VideoItem[];
+  fetchedAt: string;
+};
+export type YouTubeSearch = {
+  query: string;
+  items: VideoItem[];
+  quotaUnits: number;
+  fetchedAt: string;
+  cached: boolean;
+};
+export type YouTubePopular = {
+  items: VideoItem[];
+  quotaUnits: number;
+  fetchedAt: string;
+  cached: boolean;
+};
+export type DesktopBridge = {
+  isDesktop: boolean;
+  login: (provider: "codex" | "claude" | "gemini") => Promise<string>;
+  setDirty: (dirty: boolean) => void;
+  chooseFolder?: () => Promise<string | null>;
+  chooseVideo?: () => Promise<string | null>;
+  chooseOAuthClient?: () => Promise<string | null>;
+  openExternal?: (url: string) => Promise<void>;
+};
+declare global {
+  interface Window {
+    aionDesktop?: DesktopBridge;
+  }
+}
 export type Bootstrap = {
   projects: Summary[];
   styles: StyleRecord[];
   settings: Settings;
   capabilities: Record<string, any>;
   youtube: YouTube;
+  fal?: FalStatus;
+  channel?: ChannelSummary | null;
 };
 export type Metadata = {
   title: string;
@@ -142,4 +293,75 @@ export type Preparation = {
   confirmationToken: string;
   channel: Channel;
   metadata: Metadata;
+};
+
+export type ScanFile = {
+  relPath: string;
+  size: number;
+  chars: number;
+  categoryGuess: string;
+  flags: string[];
+  recommended: boolean;
+  sha256: string;
+  score: number;
+};
+export type ScanResult = {
+  folderName: string;
+  resolvedFolder: string;
+  files: ScanFile[];
+  excluded: { relPath: string; reason: string }[];
+  excludedCount: number;
+  stats: {
+    visited: number;
+    truncated: boolean;
+    textCandidates: number;
+    skippedNonText: number;
+    readLimitReached: boolean;
+    listedCount: number;
+    totalTextFiles: number;
+  };
+  selection: {
+    relPaths: string[];
+    chars: number;
+    limitChars: number;
+    totalLimitChars: number;
+    chunkChars: number;
+    maxMapCalls: number;
+  };
+};
+export type ChannelRule = {
+  id: string;
+  category: string;
+  rule: string;
+  evidence: string;
+  quote: string;
+  file: string;
+  checked: boolean;
+};
+export type ChannelStep = { id?: string; title: string; purpose: string };
+export type ChannelReview = {
+  name: string;
+  summary: string;
+  rules: ChannelRule[];
+  structure: ChannelStep[];
+  caption: Record<string, unknown>;
+  appliedAt?: string;
+  styleId?: string;
+};
+export type ChannelProfile = {
+  id: string;
+  name: string;
+  version: number;
+  analyzedAt: string;
+  provider: string;
+  sourceFolder: string;
+  files: { relPath: string; sha256: string; chars: number }[];
+  analysis: {
+    summary: string;
+    rules: ChannelRule[];
+    structure: ChannelStep[];
+    caption: Record<string, unknown>;
+    warnings: string[];
+  };
+  review: ChannelReview | null;
 };

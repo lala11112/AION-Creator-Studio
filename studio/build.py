@@ -1,0 +1,255 @@
+"""Production run: for each scene that needs game work, AION takes a checkpoint, records the Unity window with OBS,
+lets Claude Code implement it, runs the game's tests itself, commits, and films a short preview to decide on.
+
+The agent only edits the game. Checkpoints, the test verdict, commits, undo (revert commits), stashing a failed
+attempt, recording and previews are AION's, so a failed scene never leaves the game broken.
+"""
+import json
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .agent import run_claude, unity_mcp_config
+from .ai import AIError
+from .capture import (register_capture, submit_capture, submit_tests, unity_project_open, unity_root,
+                      unity_window_minimized, wait_capture)
+from .episode import episode_of
+from .gamegit import commit_all, head, is_clean, revert, stash_attempt
+from .obs import ObsRecorder
+from .series import series_context
+from .store import Invalid, atomic_json, now
+from .subscriptions import CLAUDE_EXE
+from .workorder import work_order
+
+JOBS = ('production-start',)
+ACTIONS = ('production-decide',)
+DECISIONS = ('accept', 'redo', 'revert')
+BUILD_SOURCES = ('dev', 'demo', 'camera')
+OPEN_STATES = ('waiting', 'running', 'interrupted', 'needs_check')
+PREVIEW_SECONDS = 6
+AGENT_TIMEOUT = 2400
+TESTS_TIMEOUT = 1200
+CAPTURE_TIMEOUT = 300
+
+
+def needs_build(scene):
+    return any(c.get('source') in BUILD_SOURCES for c in scene.get('cuts') or [])
+
+
+def has_dev(scene):
+    return any(c.get('source') == 'dev' for c in scene.get('cuts') or [])
+
+
+def production_of(project):
+    return {'scenes': json.loads(json.dumps(((project.get('production') or {}).get('scenes')) or {}))}
+
+
+@dataclass
+class BuildTools:
+    agent: Callable = run_claude
+    submit_tests: Callable = submit_tests
+    submit_capture: Callable = submit_capture
+    wait: Callable = wait_capture
+    obs: Callable = field(default=lambda scene: ObsRecorder(scene=scene))
+    editor_open: Callable = field(default=lambda game: unity_project_open(unity_root(game)))
+    editor_minimized: Callable = field(default=lambda game: unity_window_minimized(unity_root(game)))
+    claude_ready: Callable = field(default=lambda: CLAUDE_EXE.is_file())
+    mcp_config: Callable = field(default=lambda game: unity_mcp_config(unity_root(game)))
+
+
+class BuildService:
+    def __init__(self, studio, tools=None):
+        self.studio = studio
+        self.tools = tools or BuildTools()
+
+    @property
+    def settings(self):
+        return self.studio.settings
+
+    def _game(self):
+        game = self.settings.get('gameProjectPath')
+        if not game or not Path(game).is_dir():
+            raise Invalid('고급 설정에서 게임 프로젝트 폴더를 지정해 주세요.')
+        return Path(game)
+
+    def active_job(self, project_id):
+        """The production run in progress for this project, so a reopened board can follow it again."""
+        job = next((j for j in list(self.studio.jobs.jobs.values()) if j.get('projectId') == project_id
+                    and j.get('resourceId') == 'game' and j['status'] in ('queued', 'running')), None)
+        return self.studio.jobs.get(job['id']) if job else None
+
+    def _busy(self):
+        """Any job driving the game (a production run or a capture), whichever episode: one Unity editor."""
+        return any(j.get('resourceId') == 'game' and j['status'] in ('queued', 'running')
+                   for j in list(self.studio.jobs.jobs.values()))
+
+    def _put(self, project_id, scene_id, **fields):
+        def apply(project):
+            scenes = project.setdefault('production', {}).setdefault('scenes', {})
+            scenes.setdefault(scene_id, {}).update(fields)
+        return self.studio.store.mutate(project_id, apply)
+
+    def start(self, project_id, data):
+        project = self.studio.store.get(project_id)
+        if not episode_of(project)['confirmedAt']:
+            raise Invalid('대본·화면을 확정해야 제작을 시작할 수 있어요.')
+        if self._busy():
+            raise Invalid('제작이 이미 진행 중이에요. 다른 편의 제작이라도 끝난 뒤에 시작해 주세요.')
+        game = self._game()
+        records = production_of(project)['scenes']
+        for scene_id, record in records.items():
+            # Committed before the app closed: the undo stays possible, so it comes back as a preview to decide on.
+            if record.get('status') == 'running' and record.get('commit'):
+                self._put(project_id, scene_id, status='preview',
+                          previewError='앱이 닫혀 미리보기를 찍지 못했어요. 유니티에서 확인한 뒤 정해 주세요.')
+                record['status'] = 'preview'
+        if any(r.get('status') == 'preview' for r in records.values()):
+            raise Invalid('미리보기를 먼저 확인해 주세요. [이대로 찍기]·[다시 만들기]·[되돌리기] 중 하나를 골라요.')
+        targets = [s for s in project['scenes'] if needs_build(s) and records.get(s['id'], {}).get('status', 'waiting') in OPEN_STATES]
+        if not targets:
+            raise Invalid('AI가 고칠 장면이 남아 있지 않아요.')
+        if not is_clean(game):
+            raise Invalid('게임 프로젝트에 커밋하지 않은 변경이 있어요. 정리한 뒤 다시 시작해 주세요.')
+        if not self.tools.editor_open(str(game)):
+            raise Invalid('유니티에서 게임 프로젝트를 열어 주세요.')
+        if not self.tools.claude_ready():
+            raise Invalid('Claude Code를 설치하고 로그인해 주세요. 게임을 고치는 AI예요.')
+        if any(has_dev(s) for s in targets):
+            # Recording "whatever scene is live" put another game from the screen into the dev cut (real run 11/4).
+            if not self.settings.get('obsScene'):
+                raise Invalid('개발 과정 녹화용 OBS 장면을 고급 설정에서 골라 주세요. 유니티 창과 게임 소리만 담긴 장면이어야 해요.')
+            if not self.tools.obs('').available():
+                raise Invalid('OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.')
+            if self.tools.editor_minimized(str(game)):
+                raise Invalid('유니티 창이 최소화돼 있어요. 개발 과정이 검은 화면으로 녹화되지 않게 유니티 창을 열어 두세요.')
+        for scene in targets:
+            # Left 'running' by an app that closed mid-run: shown as interrupted and built again below.
+            if records.get(scene['id'], {}).get('status') == 'running':
+                self._put(project_id, scene['id'], status='interrupted')
+        ids = [s['id'] for s in targets]
+
+        def run(progress, cancel):
+            built = 0
+            for scene_id in ids:
+                self.studio.check_cancel(cancel)
+                built += 1
+                # The folder checked above, even if the setting changes during the run.
+                if self._build(project_id, scene_id, game, progress, cancel) != 'done':
+                    break
+            return {'scenes': built}
+
+        return self.studio.jobs.submit('production-start', run, project_id, 'game')
+
+    def _build(self, project_id, scene_id, game, progress, cancel):
+        project = self.studio.store.get(project_id)
+        index, scene = next((i, s) for i, s in enumerate(project['scenes']) if s['id'] == scene_id)
+        label = f'장면 {index + 1}'
+        note = production_of(project)['scenes'].get(scene_id, {}).get('note') or ''
+        events = self.studio.root / 'production' / project_id / f'{scene_id}-{datetime.now():%Y%m%d-%H%M%S}.jsonl'
+        events.parent.mkdir(parents=True, exist_ok=True)
+        self._put(project_id, scene_id, status='running', checkpoint=head(game), commit=None, stash=None, attempts=0,
+                  error=None, summary=None, recording=None, previewAssetId=None, previewError=None, tests=None,
+                  eventsFile=str(events), startedAt=now(), finishedAt=None)
+
+        def on_event(at, kind, text):
+            with events.open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps({'at': at, 'kind': kind, 'text': text}, ensure_ascii=False) + '\n')
+            progress(.5, f'{label} · {text}')
+
+        recorder = self.tools.obs(self.settings.get('obsScene') or '') if has_dev(scene) else None
+        started, result, tests, error, failure = None, None, None, None, ''
+        try:
+            if recorder:
+                started = recorder.start()
+                on_event(time.time(), 'record', 'OBS 녹화를 시작했어요')
+            config = self.studio.root / 'production' / 'unity-mcp.json'
+            atomic_json(config, self.tools.mcp_config(str(game)))
+            context = series_context(str(game), self.settings.get('styleDocPath'))
+            for attempt in (1, 2):
+                self._put(project_id, scene_id, attempts=attempt)
+                result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure), game,
+                                          mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT)
+                on_event(time.time(), 'tests', 'AION이 유니티 테스트를 돌려요')
+                tests = self.tools.wait(str(game), self.tools.submit_tests(str(game)), timeout=TESTS_TIMEOUT, cancel=cancel)
+                if tests.get('ok'):
+                    break
+                failure = '\n'.join(x for x in (tests.get('error'), tests.get('failures')) if x)
+            else:
+                error = '테스트를 두 번 다 통과하지 못했어요. ' + (tests.get('error') or '')
+        except (AIError, Invalid, RuntimeError) as exc:
+            error = str(exc)
+        finally:
+            if started is not None:
+                try:
+                    stopped = recorder.stop(started)
+                    recording = {'path': stopped['path'], 'startedAt': started['startedAt'], 'stoppedAt': stopped['stoppedAt'],
+                                 **({'error': stopped['error']} if stopped.get('error') else {})}
+                except Invalid as exc:
+                    recording = {'path': None, 'startedAt': started['startedAt'], 'error': str(exc)}
+                self._put(project_id, scene_id, recording=recording)
+        commit = None
+        if not error:
+            try:
+                commit = commit_all(game, f'AION {label}: {scene.get("title", "")}')
+            except Invalid as exc:  # no git identity, a rejecting hook...
+                error = 'git 커밋에 실패했어요. ' + str(exc)
+        if error:
+            stash = stash_attempt(game, f'AION 실패한 시도: {label} {scene.get("title", "")}')
+            self._put(project_id, scene_id, status='needs_check', error=error, stash=stash, finishedAt=now(),
+                      summary=(result or {}).get('summary'))
+            return 'needs_check'
+        # Saved before the preview, so an app closed while filming still knows what to undo.
+        self._put(project_id, scene_id, commit=commit)
+        fields = {'commit': commit, 'summary': result.get('summary'), 'demoMenu': result.get('demoMenu'),
+                  'model': result.get('model'), 'tests': {'passed': tests.get('passed'), 'failed': tests.get('failed')},
+                  'note': None, 'status': 'done'}
+        if commit and self.settings.get('previewCheck', True):
+            fields['status'] = 'preview'
+            try:
+                fields['previewAssetId'] = self._preview(project_id, game, index, result.get('demoMenu'), cancel)['id']
+            except (AIError, Invalid, RuntimeError, OSError) as exc:
+                fields['previewError'] = str(exc)  # the commit stands; the user can still accept or undo it
+        self._put(project_id, scene_id, **fields, finishedAt=now())
+        return fields['status']
+
+    def _preview(self, project_id, game, index, demo_menu, cancel):
+        root = Path(self.settings.get('mediaRoot') or self.studio.root / 'media')
+        folder = root / 'Sources' / f'{datetime.now():%Y-%m-%d}-aion-{project_id[:8]}'
+        output = folder / f'scene-{index + 1}-preview-{datetime.now():%H%M%S}.mp4'
+        folder.mkdir(parents=True, exist_ok=True)
+        request_id = self.tools.submit_capture(str(game), {'scene': '', 'camera': 'game', 'seconds': PREVIEW_SECONDS,
+                                                           'output': str(output), 'demoMenu': demo_menu or ''})
+        return register_capture(self.studio.store, project_id,
+                                self.tools.wait(str(game), request_id, timeout=CAPTURE_TIMEOUT, cancel=cancel))
+
+    def decide(self, project_id, data):
+        scene_id, decision, note = data.get('sceneId'), data.get('decision'), data.get('note') or ''
+        if decision not in DECISIONS:
+            raise Invalid('이대로 찍기·다시 만들기·되돌리기 중에서 골라 주세요.')
+        if not isinstance(note, str) or len(note) > 300:
+            raise Invalid('다시 만들기 요청은 300자 안으로 써 주세요.')
+        if self._busy():
+            raise Invalid('제작이 진행 중이에요. 끝난 뒤에 정해 주세요.')
+        record = production_of(self.studio.store.get(project_id))['scenes'].get(scene_id)
+        if not record:
+            raise Invalid('장면을 찾지 못했어요.')
+        if decision == 'accept':
+            if record.get('status') != 'preview':
+                raise Invalid('미리보기 중인 장면만 이대로 찍을 수 있어요.')
+            return self._put(project_id, scene_id, status='done')
+        if record.get('status') not in ('preview', 'done', 'needs_check'):
+            raise Invalid('이 장면은 지금 되돌릴 수 없어요.')
+        undo = None
+        if record.get('commit'):
+            game = self._game()
+            # Later scenes build on this one, so only the latest change can be undone cleanly.
+            if head(game) != record['commit']:
+                raise Invalid('뒤 장면이 이미 게임을 바꿨어요. 가장 최근 장면부터 되돌려 주세요.')
+            if not is_clean(game):
+                raise Invalid('게임 프로젝트에 커밋하지 않은 변경이 있어요. 정리한 뒤 다시 해 주세요.')
+            undo = revert(game, record['commit'])
+        if decision == 'redo':
+            return self._put(project_id, scene_id, status='waiting', commit=None, revertCommit=undo, note=note.strip())
+        return self._put(project_id, scene_id, status='reverted', commit=None, revertCommit=undo)

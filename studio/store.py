@@ -47,6 +47,14 @@ def atomic_json(path, value):
 DEFAULT_STYLE = {'fontFamily': 'Pretendard', 'fontSize': 48, 'captionColor': '#ffffff',
                  'captionPosition': 'bottom', 'stroke': 3, 'voiceVolume': 1,
                  'originalVolume': 0.3, 'bgmVolume': 0.16}
+FUN_IDS = ('laugh', 'tension', 'achieve', 'empathy', 'learn')
+CUT_SOURCES = ('dev', 'demo', 'camera', 'screen', 'manual', 'concept')
+CUT_CAMERAS = ('game', 'side', 'top', 'diagonal', 'closeup', 'orbit')
+DEFAULT_EPISODE = {'topic': None, 'topicCandidates': [], 'recipe': None, 'recipeSuggestion': None, 'flow': [],
+                   'confirmedAt': None}
+DEFAULT_SCENE = {'title': '새 장면', 'script': '', 'speaker': '', 'description': '', 'shotPrompt': '',
+                 'status': 'planned', 'included': True, 'duration': 6, 'videoIn': 0, 'videoOut': None,
+                 'videoAssetId': None, 'voiceAssetId': None, 'imageAssetId': None, 'storyboards': [], 'captions': []}
 EXTENSIONS = {'video': {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'},
               'audio': {'.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg'},
               'image': {'.png', '.jpg', '.jpeg', '.webp'}}
@@ -105,7 +113,7 @@ class ProjectStore:
         project = {'id': uid(), 'title': str(title).strip()[:160] or '제목 없는 영상',
                    'mode': mode, 'revision': 1, 'createdAt': stamp, 'updatedAt': stamp,
                    'style': copy.deepcopy(DEFAULT_STYLE), 'scenes': [], 'assets': [],
-                   'bgmAssetId': None, 'highlights': [], 'exports': []}
+                   'bgmAssetId': None, 'highlights': [], 'exports': [], 'episode': copy.deepcopy(DEFAULT_EPISODE)}
         with self.lock:
             atomic_json(self.project_dir(project['id']) / 'project.json', project)
         return project
@@ -159,7 +167,7 @@ class ProjectStore:
         scenes = project.get('scenes')
         if not isinstance(scenes, list) or len(scenes) > 1000:
             raise Invalid('장면 목록이 올바르지 않습니다.')
-        seen = set()
+        seen, cut_ids = set(), set()
         for scene in scenes:
             sid = identifier(scene.get('id'))
             if sid in seen:
@@ -175,6 +183,26 @@ class ProjectStore:
             for field in ('videoAssetId', 'voiceAssetId', 'imageAssetId'):
                 if scene.get(field) and scene[field] not in assets:
                     raise Invalid('장면에 연결된 미디어를 찾지 못했습니다.')
+            if scene.get('mainFun') is not None and scene['mainFun'] not in FUN_IDS:
+                raise Invalid('장면의 재미 표시를 다시 골라 주세요.')
+            techniques = scene.get('techniques', [])
+            if not isinstance(techniques, list) or len(techniques) > 20 or any(not isinstance(t, str) or len(t) > 80 for t in techniques):
+                raise Invalid('장면의 기법 표시를 확인해 주세요.')
+            cuts = scene.get('cuts', [])
+            if not isinstance(cuts, list) or len(cuts) > 50:
+                raise Invalid('컷 목록을 확인해 주세요.')
+            for cut in cuts:
+                cid = identifier(cut.get('id'))
+                if cid in cut_ids:
+                    raise Invalid('중복된 컷 ID입니다.')
+                cut_ids.add(cid)
+                if cut.get('source') not in CUT_SOURCES or (cut.get('camera') is not None and cut['camera'] not in CUT_CAMERAS):
+                    raise Invalid('컷의 화면 출처나 카메라를 다시 골라 주세요.')
+                if not isinstance(cut.get('content'), str) or len(cut['content']) > 2000:
+                    raise Invalid('컷의 화면 내용을 확인해 주세요.')
+                effects = cut.get('effects', [])
+                if not isinstance(effects, list) or len(effects) > 20 or any(not isinstance(e, str) or len(e) > 80 for e in effects):
+                    raise Invalid('컷의 화면 효과를 확인해 주세요.')
             captions = scene.get('captions', [])
             if not isinstance(captions, list) or len(captions) > 10000:
                 raise Invalid('자막 목록을 확인해 주세요.')
@@ -201,11 +229,13 @@ class ProjectStore:
                 raise Conflict('다른 창이나 작업에서 변경했습니다. 다시 불러온 뒤 변경해 주세요.')
             value = copy.deepcopy(value)
             # Public project edits cannot change file locations, provenance or completed exports.
-            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory'):
+            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage'):
                 if key in current:
                     value[key] = copy.deepcopy(current[key])
                 else:
                     value.pop(key, None)
+            if value.get('episode', {}).get('confirmedAt') and value.get('scenes') != current.get('scenes'):
+                value['episode']['confirmedAt'] = None  # the board must only use scenes the user confirmed
             return self._write(current, value)
 
     def mutate(self, project_id, transform):
@@ -271,15 +301,17 @@ class ProjectStore:
             raise Invalid('미디어 파일이 없거나 경로가 올바르지 않습니다.')
         return path
 
-    def register_export(self, project_id, output, duration, validation, source_revision):
+    def register_export(self, project_id, output, duration, validation, source_revision, ai_video_asset_ids=None):
         directory = self.project_dir(project_id) / 'exports'
         directory.mkdir(exist_ok=True)
         output = Path(output).resolve()
         if not output.is_relative_to(directory.resolve()) or not output.is_file():
             raise Invalid('출력 파일 경로가 올바르지 않습니다.')
+        ai_ids = list(ai_video_asset_ids or [])
         record = {'id': uid(), 'name': output.name, 'relativePath': output.relative_to(self.project_dir(project_id)).as_posix(),
                   'createdAt': now(), 'duration': duration, 'validation': validation,
-                  'sourceRevision': source_revision, 'size': output.stat().st_size}
+                  'sourceRevision': source_revision, 'size': output.stat().st_size,
+                  'aiVideoAssetIds': ai_ids, 'syntheticMedia': bool(ai_ids)}
         self.mutate(project_id, lambda p: p['exports'].append(record))
         return record
 
@@ -289,6 +321,19 @@ class ProjectStore:
         if not record:
             raise Invalid('완성 영상을 찾을 수 없습니다.')
         return self._resolve(project_id, record['relativePath'], 'exports')
+
+    def has_style(self, style_id):
+        return any(record['id'] == style_id for record in self.styles())
+
+    def replace_style(self, style_id, name, style):
+        with self.lock:
+            records = self.styles()
+            record = next((r for r in records if r['id'] == style_id), None)
+            if not record:
+                raise Invalid('저장된 스타일을 찾을 수 없습니다.')
+            record.update(name=str(name).strip()[:100] or '내 스타일', style=validate_style(style), updatedAt=now())
+            atomic_json(self.root / 'styles.json', records)
+            return record
 
     def styles(self):
         path = self.root / 'styles.json'

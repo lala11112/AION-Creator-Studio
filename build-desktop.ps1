@@ -7,7 +7,7 @@ try {
 } finally { Pop-Location }
 Push-Location $aionAppRoot
 try {
-    & '.\.venv\Scripts\python.exe' -m PyInstaller --noconfirm --onedir --console --name AionBackend --add-data 'web/dist;web/dist' --add-data 'assets/fonts;assets/fonts' launch.py
+    & '.\.venv\Scripts\python.exe' -m PyInstaller --noconfirm --onedir --console --name AionBackend --add-data 'web/dist;web/dist' --add-data 'assets/fonts;assets/fonts' --add-data 'studio/recipe_library.json;studio' launch.py
     if ($LASTEXITCODE -ne 0) { throw 'Backend build failed.' }
 } finally { Pop-Location }
 Push-Location (Join-Path $aionAppRoot 'desktop')

@@ -23,20 +23,34 @@ def png_chunk(kind,data):
 OTHER_PNG=b'\x89PNG\r\n\x1a\n'+png_chunk(b'IHDR',struct.pack('>IIBBBBB',2,2,8,2,0,0,0))+png_chunk(b'IDAT',zlib.compress((b'\x00'+b'\x55\x66\x77'*2)*2))+png_chunk(b'IEND',b'')
 
 FAKE = '''import sys,json,time,base64,pathlib
+SANDBOX={}
 for line in sys.stdin:
  m=json.loads(line); method=m.get('method'); i=m.get('id'); p=m.get('params',{})
  if method=='initialize': r={'userAgent':'codex/0.162.0'}
  elif method=='account/read': r={'account':{'type':'chatgpt'},'requiresOpenaiAuth':False}
- elif method=='model/list': r={'data':[{'id':'gpt-6-astra','model':'gpt-6-astra'}]}
+ elif method=='model/list': r={'data':[{'id':'gpt-6-astra','model':'gpt-6-astra','displayName':'GPT-6-Astra','isDefault':True,'hidden':False}]}
  elif method=='modelProvider/capabilities/read': r={'imageGeneration':True,'webSearch':True}
  elif method=='thread/start':
-  if p.get('sandbox') != 'workspace-write':
-   print(json.dumps({'id':i,'error':{'message':'sandbox must use official workspace-write enum'}}),flush=True); continue
-  r={'thread':{'id':'t'}}
+  if p.get('sandbox') not in ('read-only','workspace-write'):
+   print(json.dumps({'id':i,'error':{'message':'sandbox must use an official enum value'}}),flush=True); continue
+  SANDBOX['t'+str(i)]=p.get('sandbox')
+  r={'thread':{'id':'t'+str(i)}}
  elif method=='turn/start':
-  print(json.dumps({'id':i,'result':{'turn':{'id':'u','status':'inProgress'}}}),flush=True)
   prompt=p['input'][0]['text']
+  expected='workspace-write' if 'image generation tool' in prompt else 'read-only'
+  if SANDBOX.get(p.get('threadId'))!=expected:
+   print(json.dumps({'id':i,'error':{'message':'sandbox '+str(SANDBOX.get(p.get('threadId')))+' not allowed here, expected '+expected}}),flush=True); continue
+  print(json.dumps({'id':i,'result':{'turn':{'id':'u','status':'inProgress'}}}),flush=True)
+  pathlib.Path(__file__).with_name('effort.txt').write_text(str(p.get('effort')))
   if 'SLEEP' in prompt: time.sleep(20)
+  elif 'STREAM' in prompt:
+   print(json.dumps({'method':'item/started','params':{'item':{'type':'reasoning','id':'r'}}}),flush=True)
+   for _ in range(3): print(json.dumps({'method':'item/reasoning/summaryTextDelta','params':{'itemId':'r','delta':'생각'}}),flush=True)
+   print(json.dumps({'method':'item/completed','params':{'item':{'type':'reasoning','id':'r'}}}),flush=True)
+   print(json.dumps({'method':'item/started','params':{'item':{'type':'agentMessage','id':'a'}}}),flush=True)
+   text=json.dumps({'description':'A quiet desk','shotPrompt':'Wide shot'})
+   for k in range(0,len(text),8): print(json.dumps({'method':'item/agentMessage/delta','params':{'itemId':'a','delta':text[k:k+8]}}),flush=True)
+   print(json.dumps({'method':'item/completed','params':{'item':{'type':'agentMessage','text':text}}}),flush=True)
   elif 'NO_IMAGE' in prompt:
    print(json.dumps({'method':'item/completed','params':{'item':{'type':'agentMessage','text':'I cannot generate an image.'}}}),flush=True)
   elif 'IMAGE_FAILURE' in prompt:
@@ -108,6 +122,28 @@ class AITests(unittest.TestCase):
             with self.assertRaisesRegex(AIError, 'cancel'):
                 self.service().plan_scene({'script':'SLEEP'}, {}, cancel=cancel)
 
+    def test_text_calls_run_read_only_and_only_image_calls_may_write(self):
+        # C-04: the fake app-server rejects a text turn that asks for workspace-write, and an image turn that asks for read-only.
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            service = self.service()
+            self.assertEqual(service.plan_scene({'script': 'Hello'}, {})['shotPrompt'], 'Wide shot')
+            image = service.generate_image('desk', self.root / 'outputs')
+        self.assertEqual(Path(image['path']).read_bytes(), PNG)
+
+    def test_text_calls_disable_shell_and_connector_tools(self):
+        commands = []
+
+        def launch(command, **kwargs):
+            commands.append(list(command))
+            return self.launch(command, **kwargs)
+
+        with patch('studio.ai.subprocess.Popen', side_effect=launch):
+            self.service().plan_scene({'script': 'Hello'}, {})
+        flags = ' '.join(commands[-1])
+        self.assertIn('features.shell_tool=false', flags)
+        self.assertIn('features.unified_exec=false', flags)
+        self.assertIn('web_search="disabled"', flags)
+
     def test_timeout_stops_process(self):
         with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
             with self.assertRaisesRegex(AIError, 'timed out'):
@@ -142,6 +178,35 @@ class AITests(unittest.TestCase):
         request=urllib.request.Request('https://api.openai.com/v1/responses',headers={'Authorization':'Bearer secret'})
         with self.assertRaisesRegex(AIError,'redirect'):
             handler.redirect_request(request,None,302,'found',{},'https://example.com/capture')
+
+    def test_structured_call_reports_live_progress_and_effort(self):
+        # Users waited minutes on a still screen: thinking and writing are now reported while they happen.
+        seen = []
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            result = self.service().structured('STREAM shotPrompt', progress=lambda f, m: seen.append((f, m)), effort='medium')
+        self.assertEqual(result['shotPrompt'], 'Wide shot')
+        messages = [m for _, m in seen]
+        self.assertTrue(any('생각' in m for m in messages), messages)
+        self.assertTrue(any('쓰고 있어요' in m for m in messages), messages)
+        fractions = [f for f, _ in seen]
+        self.assertEqual(fractions, sorted(fractions))
+        # Finishing the thinking is not half the job: the bar only passes 50% once the answer is being written.
+        before_writing = [f for f, m in seen if '쓰' not in m and '정리하고' not in m]
+        self.assertLessEqual(max(before_writing), .5, seen)
+        self.assertEqual((self.root / 'effort.txt').read_text(), 'medium')
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            self.service().structured('STREAM shotPrompt')
+        self.assertEqual((self.root / 'effort.txt').read_text(), 'None')
+
+    def test_writing_progress_shows_no_count_before_any_text(self):
+        # "· 0자" read like a stuck counter: the count appears only once text has arrived.
+        from studio.ai import _LiveProgress
+        seen = []
+        live = _LiveProgress(lambda f, m: seen.append(m))
+        live.INTERVAL = 0
+        live.event('item/started', {'item': {'type': 'agentMessage'}})
+        live.event('item/agentMessage/delta', {'delta': 'x' * 300})
+        self.assertEqual(seen, ['AI가 답을 쓰고 있어요', 'AI가 답을 쓰고 있어요 · 300자'])
 
     def test_final_structured_response_ignores_commentary(self):
         service=self.service()

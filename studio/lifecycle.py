@@ -2,6 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import os
+import sys
 import threading
 
 _job = None
@@ -31,6 +32,27 @@ def own_process_tree():
         raise RuntimeError('PC 앱의 작업 프로세스 보호를 시작하지 못했습니다.')
     # Do not close it during normal cleanup; OS closure on process exit kills descendants.
     _job=handle
+
+def watch_stdin(on_close):
+    """Calls on_close once the desktop app closes our stdin pipe.
+
+    Only the watcher keeps that pipe; children get NUL as stdin. Git for Windows hangs at startup on an inherited
+    pipe that another thread is reading, which froze every topic request in the desktop app."""
+    pipe = os.fdopen(os.dup(sys.stdin.fileno()), 'rb', buffering=0)
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, sys.stdin.fileno())
+    os.close(nul)
+    if os.name == 'nt':
+        import msvcrt
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+        kernel.SetStdHandle(wintypes.DWORD(-10).value, msvcrt.get_osfhandle(sys.stdin.fileno()))  # what subprocess hands to children
+    def wait():
+        try:
+            pipe.read()
+        finally:
+            on_close()
+    threading.Thread(target=wait, daemon=True).start()
 
 def watch_owner(parent_pid, on_exit):
     if os.name != 'nt':

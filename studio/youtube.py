@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import http.server
 import importlib.util
@@ -26,24 +26,24 @@ import webbrowser
 
 
 class YouTubeError(RuntimeError):
-    pass
+    def __init__(self, message="", code=None):
+        super().__init__(message)
+        self.code = code
 
 
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_API = "https://www.googleapis.com/upload/youtube/v3/videos"
+ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2/reports"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+ALLOWED_HOSTS = {"www.googleapis.com", "oauth2.googleapis.com", "youtubeanalytics.googleapis.com"}
 DAY = 86400
 
 
 def _crypto():
-    source = Path(__file__).resolve().parents[3] / "youtube_admin.py"
-    spec = importlib.util.spec_from_file_location("_creator_studio_legacy_youtube", source)
-    if spec is None or spec.loader is None:
-        raise YouTubeError("The existing Windows DPAPI helper is unavailable.")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.protect_for_current_windows_user, module.unprotect_for_current_windows_user
+    # App-owned DPAPI helper (no dependency on files outside this project).
+    from .secret_store import protect, unprotect
+    return protect, unprotect
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -83,8 +83,11 @@ def _utc():
 
 
 class YouTubeService:
-    SCOPES = ("https://www.googleapis.com/auth/youtube.readonly",
-              "https://www.googleapis.com/auth/youtube.upload")
+    REQUIRED_SCOPES = ("https://www.googleapis.com/auth/youtube.readonly",
+                       "https://www.googleapis.com/auth/youtube.upload")
+    # Optional for connections made before analytics existed: missing it shows a re-consent state.
+    ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+    SCOPES = REQUIRED_SCOPES + (ANALYTICS_SCOPE,)
     CONFIRM_SECONDS = 15 * 60
     CHUNK_SIZE = 8 * 1024 * 1024  # multiple of 256 KiB, except final chunk
 
@@ -103,6 +106,10 @@ class YouTubeService:
         cache = self.root / "inventory.json"
         if cache.exists() and time.time() - cache.stat().st_mtime >= 30 * DAY:
             cache.unlink(missing_ok=True)
+        # Search and popular lists are cached for a day and removed after 30 days.
+        for path in (self.root / "cache").glob("*.json") if (self.root / "cache").is_dir() else []:
+            if time.time() - path.stat().st_mtime >= 30 * DAY:
+                path.unlink(missing_ok=True)
 
     def _write_secret(self, name, value):
         protect, _ = _crypto()
@@ -127,8 +134,8 @@ class YouTubeService:
             raise YouTubeError("Connect YouTube in Creator Studio first. Codex login is separate.")
         if self.expected and value["channel"]["id"] != self.expected:
             raise YouTubeError("Connected YouTube channel does not match the configured channel.")
-        if not set(self.SCOPES).issubset(set(value.get("scopes", []))):
-            raise YouTubeError("This app connection does not have read and upload permission.")
+        if not set(self.REQUIRED_SCOPES).issubset(set(value.get("scopes", []))):
+            raise YouTubeError("이 연결에는 읽기와 업로드 권한이 필요해요. 다시 연결해 주세요.", code="scope_missing")
         return value
 
     def status(self):
@@ -136,14 +143,16 @@ class YouTubeService:
         try:
             credentials = self._credentials()
             return {"connected": True, "channel": credentials["channel"],
+                    "analytics": self.ANALYTICS_SCOPE in credentials.get("scopes", []),
                     "message": "App OAuth connection saved; channel is checked live before upload.",
                     "expectedChannelId": self.expected}
         except YouTubeError as exc:
-            return {"connected": False, "message": str(exc), "expectedChannelId": self.expected}
+            return {"connected": False, "analytics": False, "message": str(exc), "code": exc.code,
+                    "expectedChannelId": self.expected}
 
     def _send(self, method, url, headers=None, data=None, credential=None):
         parsed = urlparse(url)
-        if parsed.scheme != "https" or parsed.hostname not in {"www.googleapis.com", "oauth2.googleapis.com"}:
+        if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
             raise YouTubeError("Refusing an untrusted Google endpoint.")
         request_headers = dict(headers or {})
         if credential is not None:
@@ -296,7 +305,7 @@ class YouTubeService:
             token["obtained_at"] = time.time()
             token["client"] = {"client_id": client["client_id"], "client_secret": client["client_secret"]}
             token["scopes"] = token.get("scope", " ".join(self.SCOPES)).split()
-            if not set(self.SCOPES).issubset(token["scopes"]):
+            if not set(self.REQUIRED_SCOPES).issubset(token["scopes"]):
                 raise YouTubeError("Both YouTube read and upload permissions are required.")
             channel = self._channel(token)
             token["channel"] = {"id": channel["id"], "title": channel["snippet"]["title"]}
@@ -309,10 +318,139 @@ class YouTubeService:
     def disconnect(self):
         with self._exclusive():
             # Local removal only: remote revocation may affect the existing tool's grant.
+            # Upload checkpoints (upload-*) stay: they are the only record that an upload may already exist on YouTube (C-11).
             for path in self.root.iterdir():
+                if path.is_file() and path.name.startswith("upload-") and path.suffix == ".dpapi":
+                    continue
                 if path.is_file() and (path.suffix == ".dpapi" or path.name == "inventory.json" or ".tmp-" in path.name):
                     path.unlink(missing_ok=True)
+            cache = self.root / "cache"
+            if cache.is_dir():
+                for path in cache.glob("*.json"):
+                    path.unlink(missing_ok=True)
             return self.status()
+
+    # ---- Analytics, search and popular reference (read-only, cached, quota-aware) ----
+
+    def _analytics(self, params, credential):
+        if self.ANALYTICS_SCOPE not in credential.get("scopes", []):
+            raise YouTubeError("분석 권한 추가가 필요해요. 다시 연결해 주세요.", code="analytics_scope")
+        code, _, data = self._send("GET", ANALYTICS_API + "?" + urlencode(params), credential=credential)
+        if code in (401, 403):
+            raise YouTubeError("분석 권한을 확인하지 못했어요. 다시 연결해 주세요.", code="analytics_scope")
+        return self._decode(code, data)
+
+    def _video_details(self, ids, credential):
+        details = {}
+        for offset in range(0, len(ids), 50):
+            items = self._api("videos", {"part": "snippet,statistics", "id": ",".join(ids[offset:offset + 50])}, credential).get("items", [])
+            for item in items:
+                snippet, statistics = item.get("snippet", {}), item.get("statistics", {})
+                thumbnails = snippet.get("thumbnails", {})
+                thumb = next((thumbnails[k].get("url") for k in ("medium", "default") if k in thumbnails), None)
+                if thumb and urlparse(thumb).hostname != "i.ytimg.com":
+                    thumb = None
+                details[item["id"]] = {
+                    "id": item["id"], "title": snippet.get("title", ""), "channelTitle": snippet.get("channelTitle", ""),
+                    "channelId": snippet.get("channelId"), "publishedAt": snippet.get("publishedAt"), "thumbnail": thumb,
+                    "url": "https://www.youtube.com/watch?v=" + item["id"],
+                    "views": int(statistics["viewCount"]) if "viewCount" in statistics else None,
+                    "likes": int(statistics["likeCount"]) if "likeCount" in statistics else None,
+                    "comments": int(statistics["commentCount"]) if "commentCount" in statistics else None,
+                }
+        return details
+
+    def _cache_path(self, key):
+        return self.root / "cache" / (hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json")
+
+    def _cache_get(self, key):
+        path = self._cache_path(key)
+        if not path.is_file():
+            return None
+        try:
+            saved = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            return None
+        return saved.get("value") if time.time() - saved.get("savedAt", 0) < DAY else None
+
+    def _cache_put(self, key, value):
+        path = self._cache_path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic(path, _json_bytes({"savedAt": time.time(), "value": value}))
+
+    def analytics_summary(self, today=None):
+        """Last 28 full days (analytics lags about one day): channel totals and top videos."""
+        with self._lock:
+            credential = self._credentials()
+            end = (today or datetime.now(timezone.utc).date()) - timedelta(days=1)
+            start = end - timedelta(days=27)
+            window = {"startDate": start.isoformat(), "endDate": end.isoformat()}
+            totals = self._analytics({"ids": "channel==MINE", **window,
+                                      "metrics": "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost"}, credential)
+            headers = [h.get("name") for h in totals.get("columnHeaders", [])]
+            row = (totals.get("rows") or [[0] * len(headers)])[0]
+            values = dict(zip(headers, row))
+            per_video = self._analytics({"ids": "channel==MINE", **window, "dimensions": "video",
+                                         "metrics": "views,averageViewPercentage", "sort": "-views", "maxResults": 10}, credential)
+            rows = per_video.get("rows") or []
+            details = self._video_details([r[0] for r in rows], credential) if rows else {}
+            own = credential["channel"]["id"]
+            videos = []
+            for video_id, views, average in rows:
+                meta = details.get(video_id)
+                if not meta or meta.get("channelId") != own:
+                    continue
+                videos.append({**meta, "views": int(views), "averageViewPercent": round(float(average), 1)})
+            return {"window": window,
+                    "totals": {"views": int(values.get("views", 0) or 0),
+                               "minutesWatched": round(float(values.get("estimatedMinutesWatched", 0) or 0), 1),
+                               "averageViewSeconds": round(float(values.get("averageViewDuration", 0) or 0), 1),
+                               "subscribersNet": int(values.get("subscribersGained", 0) or 0) - int(values.get("subscribersLost", 0) or 0)},
+                    "videos": videos, "fetchedAt": _utc()}
+
+    def search_videos(self, query):
+        text = query.strip() if isinstance(query, str) else ""
+        if not 2 <= len(text) <= 100:
+            raise YouTubeError("검색어는 2~100자로 입력해 주세요.")
+        key = "search:KR:ko:" + text
+        cached = self._cache_get(key)
+        if cached:
+            return {**cached, "cached": True}
+        with self._lock:
+            credential = self._credentials()
+            found = self._api("search", {"part": "snippet", "type": "video", "regionCode": "KR",
+                                         "relevanceLanguage": "ko", "q": text, "maxResults": 10}, credential)
+            ids = [i["id"]["videoId"] for i in found.get("items", []) if i.get("id", {}).get("videoId")]
+            details = self._video_details(ids, credential) if ids else {}
+            result = {"query": text, "items": [details[i] for i in ids if i in details],
+                      "quotaUnits": 100, "fetchedAt": _utc()}
+            self._cache_put(key, result)
+            return {**result, "cached": False}
+
+    def popular_videos(self):
+        key = "popular:KR"
+        cached = self._cache_get(key)
+        if cached:
+            return {**cached, "cached": True}
+        with self._lock:
+            credential = self._credentials()
+            found = self._api("videos", {"part": "snippet,statistics", "chart": "mostPopular", "regionCode": "KR", "maxResults": 10}, credential)
+            items = []
+            for item in found.get("items", []):
+                snippet, statistics = item.get("snippet", {}), item.get("statistics", {})
+                thumbnails = snippet.get("thumbnails", {})
+                thumb = next((thumbnails[k].get("url") for k in ("medium", "default") if k in thumbnails), None)
+                if thumb and urlparse(thumb).hostname != "i.ytimg.com":
+                    thumb = None
+                items.append({"id": item["id"], "title": snippet.get("title", ""), "channelTitle": snippet.get("channelTitle", ""),
+                              "channelId": snippet.get("channelId"), "publishedAt": snippet.get("publishedAt"), "thumbnail": thumb,
+                              "url": "https://www.youtube.com/watch?v=" + item["id"],
+                              "views": int(statistics["viewCount"]) if "viewCount" in statistics else None,
+                              "likes": int(statistics["likeCount"]) if "likeCount" in statistics else None,
+                              "comments": int(statistics["commentCount"]) if "commentCount" in statistics else None})
+            result = {"items": items, "quotaUnits": 1, "fetchedAt": _utc()}
+            self._cache_put(key, result)
+            return {**result, "cached": False}
 
     def _metadata(self, metadata, channel_id):
         if not isinstance(metadata, dict):

@@ -1,3 +1,5 @@
+> 제품 형태: **Windows 데스크톱 앱**입니다(Electron 셸 + 로컬 Python 엔진). 아래의 브라우저 실행은 개발용입니다. 2026-10-30 확장: AI 연결 설정, Codex 모델 선택, fal.ai 콘티 영상 생성, YouTube 업로드·성과/검색 참고 (`../docs/2026-10-30-DELIVERY.md`).
+
 # AION Creator Studio · 멘토링 데모
 
 ## Windows PC 앱 (현재)

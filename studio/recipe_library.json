@@ -1,0 +1,33 @@
+{
+  "skeletons": [
+    {"id": "try_fail", "name": "시도-실패 반복", "summary": "목표 → 시도 → 더 나빠지는 실패(1~2회) → 마지막 시도에서 성공 또는 대가 있는 성공", "source": "브랜던 샌더슨"},
+    {"id": "three_act", "name": "3막 구조", "summary": "설정 → 대립 → 해결. 앞 1/4 안에 목표와 문제를 세우고, 가운데서 시도할수록 꼬이고, 끝에서 결판", "source": "시드 필드, 로버트 맥키"},
+    {"id": "kishotenketsu", "name": "기승전결", "summary": "시작 → 전개 → 뜻밖의 전환 → 마무리. 큰 갈등 없이 '전'의 반전으로 웃기거나 놀라게 함", "source": "동아시아 전통 구성"},
+    {"id": "story_circle", "name": "스토리 서클", "summary": "원함 → 낯선 상황 → 적응 → 얻음 → 대가 → 돌아옴 → 달라짐", "source": "댄 하먼"}
+  ],
+  "principles": [
+    {"id": "value_turn", "name": "가치 전환", "summary": "장면이 끝날 때 무언가가 바뀐다(자신감 → 창피, 실패 → 해결). 아무것도 안 바뀌면 줄이거나 합친다", "source": "로버트 맥키 『Story』"},
+    {"id": "but_therefore", "name": "그런데·그래서", "summary": "장면 사이를 \"그리고\"가 아니라 \"그런데\"(반전)와 \"그래서\"(결과)로 잇는다", "source": "트레이 파커·맷 스톤"},
+    {"id": "setup_payoff", "name": "복선과 회수", "summary": "앞에서 보여 준 것을 뒤에서 쓴다. 예: 오프닝 대사를 엔딩에서 되돌리기", "source": "체호프의 총"},
+    {"id": "desire_choice", "name": "욕망과 선택", "summary": "주인공이 무엇을 원하는지 보이고, 결과에 맞서 구체적으로 선택한다", "source": "로버트 맥키"}
+  ],
+  "fun": [
+    {"id": "laugh", "name": "웃음", "emoji": "😆", "examples": "기대 배반, 3의 법칙, 말없는 행동, 콜백"},
+    {"id": "tension", "name": "긴장", "emoji": "😰", "examples": "위기, 체력·시간 압박, \"거의 이겼는데…\", 열린 질문"},
+    {"id": "achieve", "name": "성취", "emoji": "🛠", "examples": "만드는 과정, 전후 비교, 숫자로 보이는 개선, 처음 작동하는 순간"},
+    {"id": "empathy", "name": "공감", "emoji": "🫶", "examples": "불완전함 고백, 실패 인정, 시청자와 같은 편 되기"},
+    {"id": "learn", "name": "알아가기", "emoji": "💡", "examples": "왜 그렇게 만드는지 짧게, 소울라이크 장르 관습 소개"}
+  ],
+  "techniques": [
+    {"id": "cold_open", "name": "콜드 오픈", "summary": "가장 센 순간을 맨 앞에 2~5초"},
+    {"id": "pattern_break", "name": "패턴 바꾸기", "summary": "일정 간격으로 화면 종류·카메라·리듬을 바꿔 지루함을 끊기"},
+    {"id": "split_compare", "name": "비교 분할 화면", "summary": "나란히 놓고 비교"},
+    {"id": "silence_cut", "name": "침묵 컷", "summary": "대사 없이 행동만 보여 주기"},
+    {"id": "reaction_cut", "name": "리액션 컷", "summary": "결과 직후 반응을 바로 붙이기"}
+  ],
+  "presets": [
+    {"id": "variety", "name": "예능형", "skeleton": "try_fail", "fun": {"laugh": 50, "tension": 25, "achieve": 15, "empathy": 10, "learn": 0}},
+    {"id": "achievement", "name": "개발 성취형", "skeleton": "three_act", "fun": {"laugh": 25, "tension": 15, "achieve": 40, "empathy": 5, "learn": 15}},
+    {"id": "tension", "name": "긴장형", "skeleton": "three_act", "fun": {"laugh": 25, "tension": 40, "achieve": 20, "empathy": 15, "learn": 0}}
+  ]
+}

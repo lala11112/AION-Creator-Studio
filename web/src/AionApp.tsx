@@ -7,11 +7,30 @@ import {
   visibleCaptions,
   withSceneCaption,
 } from "./state";
-import type { Bootstrap, Job, Project, Scene } from "./types";
+import type { Asset, Bootstrap, Job, Project, Scene, Style, VideoGeneration } from "./types";
 import { FontSelect, type FontOption } from "./FontSelect";
-import SettingsPanel from "./SettingsPanel";
+import SettingsPanel, { type SettingsTab } from "./SettingsPanel";
 import PlanningPanel from "./PlanningPanel";
+import ChannelSetupPanel from "./ChannelSetupPanel";
+import VideoClipPanel, { type VideoStartBody } from "./VideoClipPanel";
+import YouTubeUploadPanel from "./YouTubeUploadPanel";
+import {
+  addReference,
+  isModelRejection,
+  summarizeConnections,
+  type ReferenceCard,
+} from "./connectionRules";
+import { pendingVideoCountForScene } from "./videoRules";
+import {
+  draftMismatch,
+  newProjectTitle,
+  projectDateLabel,
+  renderBlockers,
+  settingsSummary,
+} from "./aionRules";
 import "./desktop.css";
+import "./workflow.css";
+import "./connections.css";
 
 type Candidate = {
   id: string;
@@ -42,11 +61,19 @@ const labels: Record<string, string> = {
 };
 const jobs: Record<string, string> = {
   "style-extract": "스타일 찾기",
+  "scene-split": "기획으로 장면 만들기",
   "scene-plan": "장면 설계",
   storyboard: "콘티 이미지 생성",
   render: "MP4 만들기",
   preview: "재생용 영상 준비",
+  "video-generate": "AI 영상 만들기",
+  "video-resume": "AI 영상 결과 가져오기",
+  upload: "YouTube 업로드",
+  "youtube-connect": "YouTube 연결",
 };
+function isAiClip(project: { assets: Asset[] }, assetId?: string | null): boolean {
+  return !!assetId && project.assets.find((a) => a.id === assetId)?.source === "ai-video";
+}
 const sample =
   "# 나의 채널 기획\n\n말투는 담백한 존댓말을 사용합니다.\n자막은 짧게 쓰고, 색상은 #FFFFFF, 위치는 하단으로 합니다.\n결과와 반전을 자막으로 먼저 설명하지 않습니다.\n\n이번 영상: 실제 게임 개발 기록에서 회피·배치·확인 과정을 보여줍니다.\n";
 
@@ -59,7 +86,16 @@ export default function AionApp() {
     [sceneId, setSceneId] = useState("");
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("ai"),
+    [settingsFocus, setSettingsFocus] = useState(""),
+    [modelError, setModelError] = useState(""),
+    [references, setReferences] = useState<ReferenceCard[]>([]);
   const [chatDirty, setChatDirty] = useState(false);
+  const [channelOpen, setChannelOpen] = useState(false);
+  const [styleNext, setStyleNext] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [askJobCancel, setAskJobCancel] = useState(false);
+  const [draftChecks, setDraftChecks] = useState<string[]>([]);
   const [docName, setDocName] = useState("채널 기획.md"),
     [docText, setDocText] = useState("");
   const [choices, setChoices] = useState<
@@ -103,6 +139,10 @@ export default function AionApp() {
       .filter((s) => s.included)
       .reduce((n, s) => n + s.duration, 0) || 0;
   const latestExport = project?.exports.at(-1);
+  const draft = project?.sceneDraft || null;
+  const draftStale = draftMismatch(draft, project?.brief?.id);
+  const blockers = project ? renderBlockers(project.scenes) : [];
+  const includedCount = project?.scenes.filter((s) => s.included).length || 0;
 
   const loadProject = useCallback((p: AionProject) => {
     setProject(p);
@@ -113,14 +153,33 @@ export default function AionApp() {
     setBoot(b);
     return b;
   }
+  function openSettings(tab: SettingsTab = "ai", focus = "") {
+    setSettingsTab(tab);
+    setSettingsFocus(focus);
+    setSettingsOpen(true);
+  }
+  // Generation records change in the background; merge only them so unsaved edits survive.
+  async function refreshVideoRecords() {
+    if (!projectRef.current) return;
+    const fresh = await api<AionProject>(`/api/projects/${projectRef.current.id}`);
+    setProject((p) =>
+      p && p.id === fresh.id
+        ? { ...p, aiVideoGenerations: fresh.aiVideoGenerations, assets: fresh.assets, exports: fresh.exports }
+        : p,
+    );
+  }
   useEffect(() => {
     let active = true;
     api<Bootstrap>("/api/bootstrap")
       .then(async (b) => {
         if (!active) return;
         setBoot(b);
-        if (b.projects.length) {
-          const p = await api<AionProject>(`/api/projects/${b.projects[0].id}`);
+        // Reopen the project the user last worked on; otherwise the most recently edited one.
+        const first =
+          b.projects.find((item) => item.id === b.settings.lastProjectId) ||
+          b.projects[0];
+        if (first) {
+          const p = await api<AionProject>(`/api/projects/${first.id}`);
           if (active) loadProject(p);
         }
       })
@@ -130,7 +189,16 @@ export default function AionApp() {
     };
   }, [loadProject]);
   useEffect(() => {
+    if (!project?.id || boot?.settings.lastProjectId === project.id) return;
+    api<Bootstrap["settings"]>("/api/settings", "PUT", {
+      lastProjectId: project.id,
+    })
+      .then((settings) => setBoot((b) => (b ? { ...b, settings } : b)))
+      .catch(() => {});
+  }, [project?.id]);
+  useEffect(() => {
     if (project) {
+      setReferences([]);
       setSceneId(project.scenes[0]?.id || "");
       setDocName(project.brief?.name || "채널 기획.md");
       setDocText(project.brief?.text || "");
@@ -171,9 +239,15 @@ export default function AionApp() {
             );
           if (j.status === "succeeded")
             setMessage(`${jobs[j.kind] || "작업"} 완료`);
-          if (j.status === "failed")
+          if (j.status === "failed") {
             setError(j.error || j.message || "작업에 실패했습니다.");
-        } else timer = setTimeout(poll, 900);
+            if (isModelRejection(j.errorCode)) setModelError(j.error || "");
+          }
+        } else {
+          // Generation records advance while the job runs (queued -> running).
+          if (j.kind.startsWith("video-")) void refreshVideoRecords().catch(() => {});
+          timer = setTimeout(poll, 900);
+        }
       } catch (e) {
         if (active) {
           setError((e as Error).message);
@@ -203,6 +277,7 @@ export default function AionApp() {
     setProject((p) => (p ? change(p) : p));
     setDirty(true);
     setMessage("");
+    setStyleNext(false);
   }
   function editScene(change: (s: Scene) => Scene) {
     if (scene)
@@ -257,19 +332,51 @@ export default function AionApp() {
         "작성 중인 기획 메모를 저장하고 있어요. 잠시 후 다시 눌러 주세요.",
       );
     if (project && (dirty || docDirty)) await save();
-    const p = await api<AionProject>("/api/projects", "POST", {
-      title: "나의 새 영상",
+    let p = await api<AionProject>("/api/projects", "POST", {
+      title: newProjectTitle(
+        (boot?.projects || []).map((item) => item.title),
+        new Date(),
+      ),
       mode: "script",
     });
-    p.scenes = [newScene()];
-    loadProject(
-      await api<AionProject>(`/api/projects/${p.id}`, "PUT", {
+    // A channel template already supplies scenes; otherwise start from one empty scene.
+    if (!p.scenes.length) {
+      p.scenes = [newScene()];
+      p = await api<AionProject>(`/api/projects/${p.id}`, "PUT", {
         project: p,
         expectedRevision: p.revision,
-      }),
-    );
+      });
+    }
+    loadProject(p);
     await refreshBoot();
-    setTab("style");
+    setTab("planning");
+  }
+  async function addDraftScenes() {
+    const current = project?.sceneDraft;
+    if (!project || !current) return;
+    const ids = current.items
+      .map((item) => item.id)
+      .filter((id) => draftChecks.includes(id));
+    const saved = await save();
+    const before = new Set(saved.scenes.map((s) => s.id));
+    const next = await api<AionProject>(
+      `/api/projects/${saved.id}/scene-split-apply`,
+      "POST",
+      { draftId: current.id, itemIds: ids },
+    );
+    loadProject(next);
+    const added = next.scenes.find((s) => !before.has(s.id));
+    if (added) setSceneId(added.id);
+    setDraftChecks([]);
+    setMessage(`장면 ${ids.length}개를 추가했어요.`);
+  }
+  function removeScene() {
+    if (!project || !scene || project.scenes.length <= 1) return;
+    const index = project.scenes.findIndex((s) => s.id === scene.id);
+    const rest = project.scenes.filter((s) => s.id !== scene.id);
+    setSceneId(rest[Math.max(0, index - 1)].id);
+    setConfirmDelete(false);
+    edit((p) => ({ ...p, scenes: p.scenes.filter((s) => s.id !== scene.id) }));
   }
   async function analyze() {
     if (!project) return;
@@ -356,6 +463,78 @@ export default function AionApp() {
       setTrimReset((v) => v + 1);
     }
   }
+  async function startVideo(body: VideoStartBody) {
+    const saved = await save();
+    const result = await api<{ record: VideoGeneration; job: Job }>(
+      `/api/projects/${saved.id}/video-generations`,
+      "POST",
+      body,
+    );
+    setJob(result.job);
+    setMessage("");
+  }
+  async function resumeVideo(recordId: string) {
+    if (!project) return;
+    const result = await api<{ job: Job }>(
+      `/api/projects/${project.id}/video-generations/${recordId}/resume`,
+      "POST",
+      {},
+    );
+    setJob(result.job);
+  }
+  async function cancelVideo(recordId: string) {
+    if (!project) return;
+    const result = await api<{ job?: Job; record?: VideoGeneration }>(
+      `/api/projects/${project.id}/video-generations/${recordId}/cancel`,
+      "POST",
+      {},
+    );
+    if (result.job) setJob(result.job);
+    await refreshVideoRecords();
+    setMessage(
+      result.record?.state === "cancelled"
+        ? "요청을 취소했어요. 대기 중이던 요청이라 실행되지 않았어요."
+        : "취소 요청을 보냈어요. 접수 여부는 기록에서 확인해 주세요.",
+    );
+  }
+  async function dismissVideo(recordId: string, confirmed: boolean) {
+    if (!project) return;
+    await api(`/api/projects/${project.id}/video-generations/${recordId}/dismiss`, "POST", { confirmedDashboard: confirmed });
+    await refreshVideoRecords();
+  }
+  // Explicit user action only: the generated clip never replaces the scene automatically.
+  async function useClip(assetId: string) {
+    if (!project || !scene) return;
+    const asset = project.assets.find((a) => a.id === assetId);
+    if (!asset) return;
+    const duration = Math.min(asset.duration || 10, 10);
+    await save({
+      ...project,
+      scenes: project.scenes.map((s) =>
+        s.id === scene.id
+          ? { ...s, videoAssetId: asset.id, videoIn: 0, videoOut: duration, duration, status: "filmed" as const }
+          : s,
+      ),
+    });
+    setViewer("video");
+    setMessage("이 장면의 영상으로 연결했어요. 이전 촬영본 파일은 그대로 남아 있어요.");
+  }
+  function attachReference(card: ReferenceCard) {
+    const result = addReference(references, card);
+    setReferences(result.list);
+    if (result.list.length === references.length) setError(result.notice);
+    else setMessage(result.notice);
+  }
+  // One judgement for the header, the sidebar and the checklist (review U3 · U-03 · U-04).
+  const summary = summarizeConnections({
+    bootstrapped: !!boot,
+    planning: !!boot?.capabilities.planning,
+    planningError: boot?.capabilities.ai?.available === false,
+    storyboard: !!boot?.capabilities.image,
+    video: !!boot?.fal?.connected,
+    youtube: !!boot?.youtube.connected,
+  });
+
   const styleControls = project && (
     <div className="style-controls">
       <FontSelect
@@ -417,9 +596,11 @@ export default function AionApp() {
   );
   const preview = project && scene && (
     <div className="preview">
-      <span className="media-tag">
+      <span className={`media-tag${isAiClip(project, scene.videoAssetId) ? " ai" : ""}`}>
         {viewer === "video" && scene.videoAssetId
-          ? "촬영 영상"
+          ? isAiClip(project, scene.videoAssetId)
+            ? "AI 생성 영상"
+            : "촬영 영상"
           : scene.storyboards.some((b) => b.assetId === scene.imageAssetId)
             ? "AI 콘티 이미지"
             : "참고 이미지"}
@@ -518,7 +699,16 @@ export default function AionApp() {
         <button disabled={working || chatDirty} onClick={() => act(create)}>
           ＋ 새 영상
         </button>
-        <button onClick={() => setSettingsOpen(true)}>설정</button>
+        <button
+          className={`ai-status-button ${summary.phase}`}
+          title={summary.title}
+          aria-label={summary.title}
+          onClick={() => openSettings("ai")}
+        >
+          <span className={`status-dot ${summary.phase}`} aria-hidden="true" />
+          {summary.headerText}
+        </button>
+        <button onClick={() => openSettings("ai")}>설정</button>
       </header>
       <aside className="sidebar">
         <div className="workspace-label">제작 공간</div>
@@ -559,20 +749,24 @@ export default function AionApp() {
               </option>
               {boot?.projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.title}
+                  {p.title} · {projectDateLabel(p.updatedAt)}
                 </option>
               ))}
             </select>
           </label>
+          {(dirty || docDirty || chatDirty) && (
+            <small className="hint">저장하면 다른 프로젝트를 열 수 있어요</small>
+          )}
         </div>
         <div className="sidebar-bottom">
-          <span className="dot" />{" "}
-          {boot?.capabilities.planning ? "AI 연결됨" : "AI 연결 확인 중"}
+          <span className={`dot ${summary.phase}`} />{" "}
+          {summary.sidebarText}
           <p>
             원본을 보존하는
             <br />
             나만의 제작 공간
           </p>
+          {boot?.channel && <small>채널 · {boot.channel.name}</small>}
           <small>
             {window.aionDesktop ? "Windows 앱 · 로컬 저장" : "로컬 미리보기"}
           </small>
@@ -587,7 +781,17 @@ export default function AionApp() {
         )}
         {message && (
           <div className="notice success" role="status">
-            {message}
+            <span>{message}</span>
+            {styleNext && (
+              <button
+                onClick={() => {
+                  setStyleNext(false);
+                  setTab("style");
+                }}
+              >
+                내 스타일로 이어가기 →
+              </button>
+            )}
           </div>
         )}
         {job && (
@@ -612,21 +816,31 @@ export default function AionApp() {
             {["queued", "running"].includes(job.status) && (
               <>
                 <progress value={job.progress} max="1" />
-                <button
-                  onClick={() =>
-                    act(async () => {
-                      setJob(
-                        await api<Job>(
-                          `/api/jobs/${job.id}/cancel`,
-                          "POST",
-                          {},
-                        ),
-                      );
-                    })
-                  }
-                >
-                  작업 취소
-                </button>
+                {askJobCancel ? (
+                  <div className="notice" role="alertdialog" aria-label="작업 취소 확인">
+                    <span>
+                      {job.kind.startsWith("video-")
+                        ? "취소하더라도 이미 접수된 AI 영상 생성은 과금될 수 있어요. 취소를 요청할까요?"
+                        : "진행 중인 작업을 취소할까요?"}
+                    </span>
+                    <div className="button-row">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setAskJobCancel(false);
+                          act(async () => {
+                            setJob(await api<Job>(`/api/jobs/${job.id}/cancel`, "POST", {}));
+                          });
+                        }}
+                      >
+                        취소 요청
+                      </button>
+                      <button onClick={() => setAskJobCancel(false)}>계속 기다리기</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button onClick={() => setAskJobCancel(true)}>작업 취소</button>
+                )}
               </>
             )}
           </div>
@@ -639,13 +853,46 @@ export default function AionApp() {
               <br />한 번 정리하고 시작하세요.
             </h1>
             <p>기획 문서에서 장면을 만들고, 실제 촬영본을 연결해 한 편으로.</p>
-            <button
-              className="primary"
-              onClick={() => act(create)}
-              disabled={working}
-            >
-              첫 영상 만들기 →
-            </button>
+            <div className="welcome-actions">
+              <button
+                className="primary"
+                onClick={() => act(create)}
+                disabled={working}
+              >
+                첫 영상 만들기 →
+              </button>
+              <button onClick={() => setChannelOpen(true)} disabled={working}>
+                기획 폴더로 시작
+              </button>
+            </div>
+            <section className="welcome-checklist" aria-label="AI 연결 체크리스트">
+              <h2>연결 체크리스트</h2>
+              {(
+                [
+                  ["기획 AI", "planning", "card-codex", "Codex 또는 Claude를 연결하면 기획 채팅을 쓸 수 있어요."],
+                  ["콘티 이미지", "storyboard", "card-codex", "Codex 구독으로 장면 콘티 이미지를 만듭니다."],
+                  ["영상 생성", "video", "card-fal", "fal.ai 키를 넣으면 콘티 이미지를 영상 클립으로 바꿀 수 있어요."],
+                  ["YouTube", "youtube", "card-youtube", "완성 영상 업로드와 채널 성과·인기 영상 참고에 씁니다."],
+                ] as ["기획 AI" | "콘티 이미지" | "영상 생성" | "YouTube", keyof typeof summary.checklist, string, string][]
+              ).map(([label, id, card, hint]) => {
+                const state = summary.checklist[id];
+                return (
+                  <div className="checklist-row" key={label}>
+                    <span
+                      className={`status-dot ${state === "ready" ? "ready" : state === "checking" ? "checking" : "partial"}`}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <strong>{label}</strong>
+                      <small>{state === "ready" ? "연결됨" : state === "checking" ? "상태 확인 중" : hint}</small>
+                    </div>
+                    <button disabled={state === "checking"} onClick={() => openSettings("ai", card)}>
+                      {state === "ready" ? "확인" : "연결"}
+                    </button>
+                  </div>
+                );
+              })}
+            </section>
           </div>
         ) : (
           <fieldset disabled={working}>
@@ -656,6 +903,19 @@ export default function AionApp() {
                 documentId={project.brief?.id}
                 documentText={docText}
                 provider={boot?.settings.chatProvider || "codex"}
+                channelName={boot?.channel?.name || null}
+                youtube={boot?.youtube || { connected: false }}
+                references={references}
+                onRemoveReference={(url) =>
+                  setReferences((list) => list.filter((r) => r.url !== url))
+                }
+                onReferencesSent={() => setReferences([])}
+                onAttachReference={attachReference}
+                onConnectYouTube={() => openSettings("ai", "card-youtube")}
+                onOpenModelSettings={() => {
+                  openSettings("ai", "card-codex");
+                }}
+                onNotice={setMessage}
                 onDirty={setChatDirty}
                 onProvider={(p) => {
                   api<Bootstrap["settings"]>("/api/settings", "PUT", {
@@ -684,6 +944,7 @@ export default function AionApp() {
                   setDocName(p.brief!.name);
                   setDocText(p.brief!.text);
                   setDocDirty(false);
+                  setStyleNext(true);
                   setMessage(
                     "기획 문서를 새 버전으로 저장했어요. 내 스타일에서 이어갈 수 있습니다.",
                   );
@@ -811,6 +1072,13 @@ export default function AionApp() {
                               }))
                             }
                           />
+                          {settingsSummary(c.settings as Partial<Style>).length > 0 && (
+                            <small className="applied-values">
+                              적용 값:{" "}
+                              {settingsSummary(c.settings as Partial<Style>).join(" · ")}{" "}
+                              — 값은 '직접 조정'에서 바꿀 수 있어요
+                            </small>
+                          )}
                           {c.quote && (
                             <details>
                               <summary>원문 근거 보기</summary>
@@ -904,6 +1172,77 @@ export default function AionApp() {
                     {project.scenes.length}장면 · {total.toFixed(1)}초
                   </span>
                 </div>
+                <div className="scene-split">
+                  <div className="scene-split-head">
+                    <button
+                      disabled={
+                        working ||
+                        !project.brief?.text ||
+                        !boot?.capabilities.planning
+                      }
+                      onClick={() => act(() => startJob("scene-split", {}))}
+                    >
+                      기획 문서로 장면 만들기
+                    </button>
+                    <small className="hint">
+                      {!project.brief?.text
+                        ? "기획 문서가 없어요. 내 스타일 탭에서 문서를 저장하면 장면 초안을 만들 수 있어요."
+                        : !boot?.capabilities.planning
+                          ? "AI 연결을 확인하면 장면 초안을 만들 수 있어요."
+                          : "문서를 장면 초안으로 나눕니다. 기존 장면은 덮어쓰지 않고, 고른 장면만 뒤에 덧붙여요."}
+                    </small>
+                  </div>
+                  {draft && (
+                    <div className="scene-draft">
+                      <div className="panel-heading">
+                        <strong>장면 초안 · {draft.items.length}개</strong>
+                        <small>{draft.documentName}</small>
+                      </div>
+                      {draftStale && (
+                        <p className="chat-error">
+                          문서가 바뀌었어요. 장면 초안을 다시 만들어 주세요.
+                        </p>
+                      )}
+                      {draft.items.map((item) => {
+                        const added = draft.applied.includes(item.id);
+                        return (
+                          <label key={item.id} className="draft-item">
+                            <input
+                              type="checkbox"
+                              aria-label={`장면 초안 ${item.title}`}
+                              disabled={added || draftStale}
+                              checked={draftChecks.includes(item.id)}
+                              onChange={(e) =>
+                                setDraftChecks((list) =>
+                                  e.target.checked
+                                    ? [...list, item.id]
+                                    : list.filter((x) => x !== item.id),
+                                )
+                              }
+                            />
+                            <span>
+                              <strong>{item.title}</strong>
+                              {item.speaker && <small> · {item.speaker}</small>}
+                              {added && <small> · 추가됨</small>}
+                              {item.script && (
+                                <small className="draft-script">
+                                  {item.script.slice(0, 160)}
+                                </small>
+                              )}
+                            </span>
+                          </label>
+                        );
+                      })}
+                      <button
+                        className="primary"
+                        disabled={working || draftStale || !draftChecks.length}
+                        onClick={() => act(addDraftScenes)}
+                      >
+                        선택한 장면 추가
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <div className="scene-strip">
                   {project.scenes.map((s, i) => (
                     <button
@@ -916,6 +1255,7 @@ export default function AionApp() {
                       onClick={() => {
                         setSceneId(s.id);
                         setClipTime(0);
+                        setConfirmDelete(false);
                       }}
                     >
                       <span className="scene-number">
@@ -925,7 +1265,11 @@ export default function AionApp() {
                         <strong>{s.title}</strong>
                         <small>
                           {s.duration.toFixed(1)}초 ·{" "}
-                          {s.videoAssetId ? "촬영본 연결" : "콘티"}
+                          {s.videoAssetId
+                            ? isAiClip(project, s.videoAssetId)
+                              ? "AI 영상 연결"
+                              : "촬영본 연결"
+                            : "콘티"}
                         </small>
                       </span>
                       {s.imageAssetId && (
@@ -1025,6 +1369,51 @@ export default function AionApp() {
                             뒤로 →
                           </button>
                         </div>
+                        <div className="button-row scene-flags">
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              aria-label="출력에 포함"
+                              checked={scene.included}
+                              onChange={(e) =>
+                                editScene((s) => ({
+                                  ...s,
+                                  included: e.target.checked,
+                                }))
+                              }
+                            />
+                            출력에 포함
+                          </label>
+                          {confirmDelete ? (
+                            <div className="confirm-delete">
+                              <span>
+                                프로젝트에서만 제거합니다. 촬영·콘티 파일은 그대로 남아요.
+                                {scene && pendingVideoCountForScene(project.aiVideoGenerations || [], scene.id) > 0 &&
+                                  ` 진행 중이거나 확인이 필요한 AI 영상 요청 ${pendingVideoCountForScene(project.aiVideoGenerations || [], scene.id)}건이 있어요. 이미 접수된 생성은 과금될 수 있고, 기록과 결과 영상은 프로젝트에 그대로 남아요.`}
+                              </span>
+                              <button className="danger" onClick={removeScene}>
+                                장면 삭제 확인
+                              </button>
+                              <button onClick={() => setConfirmDelete(false)}>
+                                취소
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                disabled={project.scenes.length <= 1}
+                                onClick={() => setConfirmDelete(true)}
+                              >
+                                장면 삭제
+                              </button>
+                              {project.scenes.length <= 1 && (
+                                <small className="hint">
+                                  마지막 장면은 삭제할 수 없어요.
+                                </small>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
                     </section>
                     <section className="panel scene-details">
@@ -1067,6 +1456,16 @@ export default function AionApp() {
                                     scene.videoIn + scene.duration,
                                 )
                               }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  trim(
+                                    Number(e.currentTarget.value),
+                                    scene.videoOut ||
+                                      scene.videoIn + scene.duration,
+                                  );
+                                }
+                              }}
                             />
                           </label>
                           <label>
@@ -1084,8 +1483,42 @@ export default function AionApp() {
                               onBlur={(e) =>
                                 trim(scene.videoIn, Number(e.target.value))
                               }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  trim(scene.videoIn, Number(e.currentTarget.value));
+                                }
+                              }}
                             />
                           </label>
+                        </div>
+                      )}
+                      {source && (
+                        <div className="button-row">
+                          <button
+                            disabled={viewer !== "video"}
+                            onClick={() =>
+                              trim(
+                                video.current?.currentTime ?? 0,
+                                scene.videoOut || scene.videoIn + scene.duration,
+                              )
+                            }
+                          >
+                            지금 위치를 시작으로
+                          </button>
+                          <button
+                            disabled={viewer !== "video"}
+                            onClick={() =>
+                              trim(scene.videoIn, video.current?.currentTime ?? 0)
+                            }
+                          >
+                            지금 위치를 끝으로
+                          </button>
+                          {viewer !== "video" && (
+                            <small className="hint">
+                              촬영 영상 탭에서 위치를 맞춘 뒤 누르세요.
+                            </small>
+                          )}
                         </div>
                       )}
                       <label>
@@ -1108,6 +1541,7 @@ export default function AionApp() {
                       <textarea
                         aria-label="장면 수정 요청"
                         value={request}
+                        maxLength={600}
                         onChange={(e) => setRequest(e.target.value)}
                       />
                       <div className="button-row">
@@ -1117,7 +1551,10 @@ export default function AionApp() {
                           }
                           onClick={() =>
                             act(() =>
-                              startJob("scene-plan", { sceneId: scene.id }),
+                              startJob("scene-plan", {
+                                sceneId: scene.id,
+                                request,
+                              }),
                             )
                           }
                         >
@@ -1147,6 +1584,11 @@ export default function AionApp() {
                           콘티 이미지 만들기
                         </button>
                       </div>
+                      {!(scene.shotPrompt || scene.description) && (
+                        <small className="hint">
+                          먼저 '구도 제안'을 받아 주세요.
+                        </small>
+                      )}
                       {scene.description && (
                         <details>
                           <summary>장면 설명·구도</summary>
@@ -1189,6 +1631,20 @@ export default function AionApp() {
                           ))}
                         </div>
                       )}
+                      <hr />
+                      <VideoClipPanel
+                        project={project}
+                        scene={scene}
+                        fal={boot?.fal}
+                        working={working}
+                        onStart={startVideo}
+                        onResume={(id) => act(() => resumeVideo(id))}
+                        onCancel={(id) => act(() => cancelVideo(id))}
+                        onDismiss={(id, confirmed) => act(() => dismissVideo(id, confirmed))}
+                        onUseClip={(id) => act(() => useClip(id))}
+                        onConnect={() => openSettings("ai", "card-fal")}
+                        onError={(m) => setError(m)}
+                      />
                       <button className="full" onClick={() => setTab("export")}>
                         편집 확인 · MP4 →
                       </button>
@@ -1241,6 +1697,9 @@ export default function AionApp() {
                             <span>{String(i + 1).padStart(2, "0")}</span>
                             <strong>{s.title}</strong>
                             <small>{s.duration.toFixed(1)}초</small>
+                            {isAiClip(project, s.videoAssetId) && (
+                              <em className="ai-badge small">AI 생성 영상</em>
+                            )}
                           </button>
                         ))}
                     </div>
@@ -1270,9 +1729,36 @@ export default function AionApp() {
                       </div>
                     </div>
                     {styleControls}
+                    {blockers.length > 0 && (
+                      <div className="notice error" role="alert">
+                        <span>
+                          {blockers[0].index + 1}번 장면 &apos;
+                          {blockers[0].scene.title}&apos;에 촬영 영상이나 콘티
+                          이미지가 없어요.
+                        </span>
+                        <button
+                          onClick={() => {
+                            setSceneId(blockers[0].scene.id);
+                            setTab("scenes");
+                          }}
+                        >
+                          해당 장면으로 이동
+                        </button>
+                      </div>
+                    )}
+                    {!includedCount && (
+                      <p className="hint">
+                        출력에 포함된 장면이 없어요. 장면 콘티에서 &apos;출력에
+                        포함&apos;을 켜 주세요.
+                      </p>
+                    )}
                     <button
                       className="primary full"
-                      disabled={!project.scenes.length}
+                      disabled={
+                        !project.scenes.length ||
+                        blockers.length > 0 ||
+                        !includedCount
+                      }
                       onClick={() => act(() => startJob("render"))}
                     >
                       컷·자막 적용해 MP4 만들기
@@ -1295,6 +1781,20 @@ export default function AionApp() {
                     </p>
                   </section>
                 </div>
+                {project.scenes.some((s) => s.included && isAiClip(project, s.videoAssetId)) && (
+                  <p className="hint ai-note">
+                    이 출력에는 AI 생성 영상이 포함돼요. 업로드할 때 합성 콘텐츠 표시가 기본으로 켜집니다.
+                  </p>
+                )}
+                <YouTubeUploadPanel
+                  project={project}
+                  exported={latestExport}
+                  youtube={boot?.youtube || { connected: false }}
+                  working={working}
+                  onConnect={() => openSettings("ai", "card-youtube")}
+                  onStarted={(next) => setJob(next)}
+                  onError={(m) => setError(m)}
+                />
               </>
             )}
           </fieldset>
@@ -1304,10 +1804,40 @@ export default function AionApp() {
         <SettingsPanel
           settings={boot.settings}
           fonts={fonts}
-          onSettings={(settings) =>
-            setBoot((b) => (b ? { ...b, settings } : b))
-          }
-          onClose={() => setSettingsOpen(false)}
+          channel={boot.channel}
+          fal={boot.fal}
+          youtube={boot.youtube}
+          planningReady={!!boot.capabilities.planning}
+          initialTab={settingsTab}
+          focusCard={settingsFocus}
+          modelError={modelError}
+          onSettings={(settings) => {
+            setBoot((b) => (b ? { ...b, settings } : b));
+            refreshBoot().catch(() => {});
+          }}
+          onRefresh={() => {
+            refreshBoot().catch(() => {});
+          }}
+          onOpenChannelSetup={() => {
+            setSettingsOpen(false);
+            setChannelOpen(true);
+          }}
+          onClose={() => {
+            setSettingsOpen(false);
+            setModelError("");
+          }}
+        />
+      )}
+      {channelOpen && (
+        <ChannelSetupPanel
+          onClose={() => setChannelOpen(false)}
+          onDone={() => {
+            refreshBoot().catch(() => {});
+          }}
+          onCreateVideo={() => {
+            setChannelOpen(false);
+            act(create);
+          }}
         />
       )}
     </div>

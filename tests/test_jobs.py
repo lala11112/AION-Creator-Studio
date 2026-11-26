@@ -30,6 +30,39 @@ class JobTests(unittest.TestCase):
         manager.shutdown()
         self.assertEqual(manager.get(job['id'])['status'], 'cancelled')
 
+    def test_app_shutdown_is_marked_closing_and_user_cancel_is_not(self):
+        manager = JobManager(self.root)
+        seen = []
+        started = threading.Event()
+        def run(progress, cancel):
+            started.set()
+            cancel.wait(2)
+            seen.append(getattr(cancel, 'closing', None))
+            raise RuntimeError('stopped')
+        manager.submit('render', run)
+        self.assertTrue(started.wait(2))
+        manager.shutdown()
+        self.assertEqual(seen, [True])
+
+        manager = JobManager(self.root)
+        started = threading.Event()
+        job = manager.submit('render', run)
+        self.assertTrue(started.wait(2))
+        manager.cancel(job['id'])
+        manager.shutdown()
+        self.assertEqual(seen, [True, False])
+
+    def test_active_job_lookup_covers_every_kind_for_one_resource(self):
+        manager = JobManager(self.root)
+        gate = threading.Event()
+        def run(progress, cancel):
+            gate.wait(2)
+        job = manager.submit('video-generate', run, 'p1', 'r1')
+        self.assertEqual(manager.active_for('p1', 'r1')['id'], job['id'])
+        self.assertIsNone(manager.active_for('p1', 'other'))
+        gate.set()
+        manager.shutdown()
+
     def test_interrupted_job_is_not_reported_successful_after_restart(self):
         atomic_json(self.root / 'jobs' / 'abc.json', {'id': 'abc', 'kind': 'render', 'status': 'running'})
         manager = JobManager(self.root)

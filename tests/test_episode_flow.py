@@ -1,0 +1,214 @@
+import copy
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from studio.server import Studio
+from studio.store import Invalid
+
+RECIPE = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
+          'principles': {'value_turn': 'strong'}, 'techniques': ['cold_open'], 'reason': '웃음 중심'}
+DRAFT = {'flow': ['시작', '전개', '반전', '마무리'],
+         'scenes': [{'title': '기둥 너머의 공격', 'mainFun': 'laugh', 'techniques': ['기대 배반'],
+                     'script': '[하이작]\n이거 너무 쉬울까 봐 걱정이에요',
+                     'cuts': [{'source': 'dev', 'content': '기둥 배치', 'camera': None, 'effects': []},
+                              {'source': 'demo', 'content': '기둥 너머 공격에 맞음', 'camera': 'game', 'effects': []}]}]}
+
+
+class FakeAI:
+    provider = 'codex'
+
+    def __init__(self):
+        self.gate = None
+        self.efforts = {}
+
+    def structured(self, prompt, progress=None, cancel=None, effort=None):
+        self.efforts[prompt.split(' ', 2)[0] + ' ' + prompt.split(' ', 2)[1]] = effort
+        if prompt.startswith('Suggest the next episode topics'):
+            return {'topics': [{'title': f'주제 {i}', 'logline': f'줄거리 {i}', 'workload': 'small'} for i in range(4)]}
+        if prompt.startswith('Recommend a story recipe'):
+            return copy.deepcopy(RECIPE)
+        if prompt.startswith('Draft the script'):
+            if self.gate:
+                self.gate.wait(5)
+            return copy.deepcopy(DRAFT)
+        raise AssertionError(prompt[:40])
+
+    def status(self):
+        return {'available': True, 'capabilities': {'planning': True}}
+
+
+class FakeMedia:
+    ffmpeg = __file__
+    config = {}
+
+
+class FakeYouTube:
+    def status(self):
+        return {'connected': False, 'message': 'test transport'}
+
+
+class EpisodeFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.ai = FakeAI()
+        self.studio = Studio(Path(self.temp.name), ai=self.ai, media=FakeMedia(), youtube=FakeYouTube())
+        self.addCleanup(self.studio.jobs.shutdown)
+        self.pid = self.studio.new_project('편', 'script')['id']
+
+    def wait(self, job, status='succeeded'):
+        for _ in range(400):
+            state = self.studio.jobs.get(job['id'])
+            if state['status'] not in ('queued', 'running'):
+                self.assertEqual(state['status'], status, state)
+                return state
+            time.sleep(.02)
+        self.fail('job did not finish')
+
+    def project(self):
+        return self.studio.store.get(self.pid)
+
+    def ready_to_draft(self):
+        self.wait(self.studio.episode.start(self.pid, 'topic-suggest', {}))
+        candidate = self.project()['episode']['topicCandidates'][0]
+        self.studio.episode.apply(self.pid, 'topic-apply', {'candidateId': candidate['id']})
+        self.studio.episode.apply(self.pid, 'recipe-apply', {'recipe': RECIPE})
+
+    def test_quick_suggestions_use_lower_effort_than_the_draft(self):
+        # Measured 2026-11-02: topic cards took 141 s at the Codex default (max) and 34 s at medium, same quality.
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'recipe-suggest', {}))
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.assertEqual(self.ai.efforts, {'Suggest the': 'medium', 'Recommend a': 'medium', 'Draft the': 'high'})
+
+    def test_new_project_has_empty_episode(self):
+        self.assertEqual(self.project()['episode'], {'topic': None, 'topicCandidates': [], 'recipe': None,
+                                                     'recipeSuggestion': None, 'flow': [], 'confirmedAt': None})
+
+    def test_topic_suggest_then_apply(self):
+        self.wait(self.studio.episode.start(self.pid, 'topic-suggest', {}))
+        candidates = self.project()['episode']['topicCandidates']
+        self.assertEqual(len(candidates), 4)
+        project = self.studio.episode.apply(self.pid, 'topic-apply', {'candidateId': candidates[2]['id']})
+        self.assertEqual(project['episode']['topic']['title'], '주제 2')
+
+    def test_custom_topic(self):
+        project = self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '  기둥 때문에 맞는 편  '})
+        self.assertEqual(project['episode']['topic']['title'], '기둥 때문에 맞는 편')
+        self.assertTrue(project['episode']['topic']['custom'])
+        for bad in ({'custom': ''}, {'custom': 'x' * 121}, {'candidateId': 'nope'}):
+            with self.assertRaises(Invalid):
+                self.studio.episode.apply(self.pid, 'topic-apply', bad)
+
+    def test_recipe_suggest_requires_topic(self):
+        with self.assertRaises(Invalid) as caught:
+            self.studio.episode.start(self.pid, 'recipe-suggest', {})
+        self.assertIn('주제', str(caught.exception))
+        self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '기둥'})
+        self.wait(self.studio.episode.start(self.pid, 'recipe-suggest', {}))
+        self.assertEqual(self.project()['episode']['recipeSuggestion']['reason'], '웃음 중심')
+
+    def test_recipe_apply_validates(self):
+        bad = copy.deepcopy(RECIPE)
+        bad['fun']['laugh'] = 44
+        with self.assertRaises(Invalid):
+            self.studio.episode.apply(self.pid, 'recipe-apply', {'recipe': bad})
+        project = self.studio.episode.apply(self.pid, 'recipe-apply', {'recipe': RECIPE})
+        self.assertEqual(project['episode']['recipe']['principles']['setup_payoff'], 'mid')
+
+    def test_draft_replaces_only_with_flag(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        project = self.project()
+        self.assertEqual(project['episode']['flow'], DRAFT['flow'])
+        scene = project['scenes'][0]
+        self.assertEqual((scene['title'], scene['mainFun'], len(scene['cuts'])), ('기둥 너머의 공격', 'laugh', 2))
+        self.assertTrue(scene['script'].startswith('[하이작]'))
+        with self.assertRaises(Invalid):
+            self.studio.episode.start(self.pid, 'episode-draft', {})
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True}))
+        self.assertNotEqual(self.project()['scenes'][0]['id'], scene['id'])
+
+    def test_draft_conflict_when_topic_changed(self):
+        self.ready_to_draft()
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {})
+        time.sleep(.1)
+        self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '다른 주제'})
+        self.ai.gate.set()
+        state = self.wait(job, 'failed')
+        self.assertIn('바뀌', state['error'])
+        self.assertEqual(self.project()['scenes'], [])
+
+    def test_confirm_lists_missing(self):
+        with self.assertRaises(Invalid) as caught:
+            self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        self.assertIn('주제', str(caught.exception))
+        self.assertIn('레시피', str(caught.exception))
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        project = self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        self.assertTrue(project['episode']['confirmedAt'])
+
+    def test_put_keeps_cuts(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        project = self.project()
+        edited = copy.deepcopy(project)
+        edited['scenes'][0]['cuts'][0]['content'] = '기둥 두 개 배치'
+        edited['episode'] = {'topic': None}
+        saved = self.studio.store.save(self.pid, edited, project['revision'])
+        self.assertEqual(saved['scenes'][0]['cuts'][0]['content'], '기둥 두 개 배치')
+        self.assertIsNotNone(saved['episode']['topic'])
+        edited = copy.deepcopy(saved)
+        edited['scenes'][0]['cuts'][0]['source'] = 'video'
+        with self.assertRaises(Invalid):
+            self.studio.store.save(self.pid, edited, saved['revision'])
+
+    def test_put_rejects_duplicate_cut_ids(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        project = self.project()
+        edited = copy.deepcopy(project)
+        edited['scenes'][0]['cuts'].append(copy.deepcopy(edited['scenes'][0]['cuts'][0]))
+        with self.assertRaises(Invalid):
+            self.studio.store.save(self.pid, edited, project['revision'])
+
+    def test_scene_edit_after_confirm_needs_new_confirm(self):
+        # Review finding: confirmedAt survived scene edits, so the board used scenes nobody confirmed.
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        project = self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        same = self.studio.store.save(self.pid, copy.deepcopy(project), project['revision'])
+        self.assertTrue(same['episode']['confirmedAt'])
+        edited = copy.deepcopy(same)
+        edited['scenes'][0]['script'] += '\n한 줄 더'
+        saved = self.studio.store.save(self.pid, edited, same['revision'])
+        self.assertIsNone(saved['episode']['confirmedAt'])
+        with self.assertRaises(Invalid):
+            self.studio.episode.production(self.pid)
+
+    def test_production_board_after_confirm(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        with self.assertRaises(Invalid):
+            self.studio.episode.production(self.pid)
+        self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        result = self.studio.episode.production(self.pid)
+        self.assertEqual([t['kind'] for t in result['board']['scenes'][0]['tasks']],
+                         ['implement', 'dev_record', 'capture', 'record'])
+        self.assertEqual([r['id'] for r in result['readiness']], ['unity', 'obs', 'claude', 'git'])
+        self.assertIsNone(result['job'])  # no production run in progress
+        # No game project is set, so no editor can hold it open (a Unity MCP CLI named unity.exe must not count).
+        self.assertFalse(result['readiness'][0]['ok'])
+
+    def test_library_and_series_available(self):
+        self.assertEqual(self.studio.episode.library()['presets'][0]['id'], 'variety')
+        self.assertEqual(len(self.studio.episode.context()['warnings']), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
