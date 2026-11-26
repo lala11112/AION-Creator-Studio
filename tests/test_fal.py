@@ -64,6 +64,8 @@ class FakeFal:
             if isinstance(item, tuple):
                 return item
             return 200, json.dumps(item).encode()
+        if isinstance(self.result, tuple):
+            return self.result
         return 200, json.dumps(self.result).encode()
 
     def methods(self):
@@ -250,6 +252,111 @@ class FalTests(unittest.TestCase):
         self.assertTrue(caught.exception.uncertain)
         self.assertEqual(self.store.get(self.pid)['aiVideoGenerations'][0]['state'], 'uncertain')
 
+    def generate(self, record, service=None):
+        (service or self.service).run_generation(self.store, self.media, self.pid, record['id'], lambda f, m: None, threading.Event())
+
+    def stored(self):
+        return self.store.get(self.pid)['aiVideoGenerations'][0]
+
+    def test_5xx_on_submit_is_uncertain_and_blocks_a_second_paid_request(self):
+        record = self.prepare(requestKey='key-5xx-0001')
+        self.fake.submits = [(502, {'detail': 'bad gateway'})]
+        with self.assertRaises(FalError) as caught:
+            self.generate(record)
+        self.assertTrue(caught.exception.uncertain)
+        self.assertEqual(self.stored()['state'], 'uncertain')
+        with self.assertRaises(Invalid):
+            self.prepare(requestKey='key-5xx-0002')
+        self.assertEqual(self.fake.methods().count('POST'), 1)
+
+    def test_unreadable_or_incomplete_submit_answers_are_uncertain(self):
+        for answer in ((200, b'not json'), (200, {'status_url': 'https://queue.fal.run/x/requests/r/status'})):
+            with self.subTest(answer=answer):
+                self.store.mutate(self.pid, lambda p: p.update(aiVideoGenerations=[]))
+                record = self.prepare()
+                self.fake.submits = [answer]
+                with self.assertRaises(FalError) as caught:
+                    self.generate(record)
+                self.assertTrue(caught.exception.uncertain)
+                self.assertEqual(self.stored()['state'], 'uncertain')
+
+    def test_a_record_already_sent_is_never_sent_again(self):
+        record = self.prepare()
+        self.generate(record)
+        with self.assertRaises(Invalid):
+            self.generate(record)
+        self.assertEqual(self.fake.methods().count('POST'), 1)
+
+    def test_status_404_marks_the_record_lost(self):
+        record = self.prepare()
+        self.fake.statuses = [(404, b'{}')]
+        with self.assertRaises(FalError):
+            self.generate(record)
+        self.assertEqual(self.stored()['state'], 'lost')
+
+    def test_too_many_transient_status_errors_stop_but_stay_collectable(self):
+        record = self.prepare()
+        self.fake.statuses = [(503, b'{}')] * (fal.MAX_TRANSIENT + 1)
+        with self.assertRaises(RuntimeError):
+            self.generate(record)
+        self.assertIn(self.stored()['state'], fal.RESUMABLE)
+        self.assertEqual(self.fake.methods().count('POST'), 1)
+
+    def test_a_failed_result_after_completion_is_uncertain_not_running_forever(self):
+        # Adversarial review: the record stayed 'running' (blocking, not dismissible) and the scene was locked for good.
+        record = self.prepare()
+        self.fake.result = (500, b'{}')
+        with self.assertRaises(FalError):
+            self.generate(record)
+        stored = self.stored()
+        self.assertEqual((stored['state'], stored['requestId']), ('uncertain', SUBMIT_BODY['request_id']))
+        self.assertTrue(fal.counts_toward_spend(stored))
+        self.fake.result = {'video': {'url': 'https://v3.fal.media/files/out.mp4'}}
+        self.service.resume(self.store, self.media, self.pid, record['id'], lambda f, m: None, threading.Event())
+        self.assertEqual(self.stored()['state'], 'completed')
+        self.assertEqual(self.fake.methods().count('POST'), 1)
+
+    def test_a_result_fal_no_longer_has_is_lost_and_dismissible(self):
+        record = self.prepare()
+        self.fake.result = (404, b'{}')
+        with self.assertRaises(FalError):
+            self.generate(record)
+        self.assertEqual(self.stored()['state'], 'lost')
+        self.service.dismiss(self.store, self.pid, record['id'], confirmed=True)
+        self.assertEqual(self.store.get(self.pid)['aiVideoLedger'][0]['requestId'], SUBMIT_BODY['request_id'])
+
+    def test_a_failed_download_leaves_no_partial_file_and_stays_collectable(self):
+        def broken(url, dest):
+            Path(dest).write_bytes(b'partial')
+            raise FalError('x', code='fal_download', uncertain=True)
+        service = FalVideoService(self.root / 'app-data', transport=self.fake, download=broken, poll_seconds=0, deadline_seconds=60)
+        record = self.prepare()
+        with self.assertRaises(FalError):
+            self.generate(record, service)
+        self.assertIn(self.stored()['state'], fal.RESUMABLE)
+        self.assertEqual(list((self.store.project_dir(self.pid) / 'work').rglob('*.mp4')), [])
+        self.service.resume(self.store, self.media, self.pid, record['id'], lambda f, m: None, threading.Event())
+        self.assertEqual(self.stored()['state'], 'completed')
+        self.assertEqual(self.fake.methods().count('POST'), 1)
+
+    def test_a_request_being_sent_when_the_app_closed_becomes_uncertain(self):
+        record = self.prepare()
+        self.service.recover_interrupted(self.store, self.pid, record['id'])
+        self.assertEqual(self.stored()['state'], 'preparing')  # never sent: nothing to settle
+        self.service._update(self.store, self.pid, record['id'], submittingAt='2026-11-26T00:00:00Z')
+        self.assertTrue(fal.counts_toward_spend(self.stored()))
+        self.service.recover_interrupted(self.store, self.pid, record['id'])
+        stored = self.stored()
+        self.assertEqual((stored['state'], stored['errorCode']), ('uncertain', 'fal_interrupted'))
+
+    def test_accepted_or_completed_records_are_never_dismissed(self):
+        record = self.prepare()
+        for state in ('submitted', 'queued', 'running', 'completed'):
+            with self.subTest(state):
+                self.store.mutate(self.pid, lambda p, s=state: p['aiVideoGenerations'][0].update(state=s, requestId='req-1'))
+                with self.assertRaisesRegex(Invalid, '진행 중이거나 완료된'):
+                    self.service.dismiss(self.store, self.pid, record['id'], confirmed=True)
+
     def test_http_rejection_is_definite_failure_with_korean_code(self):
         record = self.prepare()
         self.fake.submits = [(401, {'detail': 'bad key'})]
@@ -316,7 +423,8 @@ class FalTests(unittest.TestCase):
         self.assertEqual(cancelled['state'], 'cancelled')
         self.assertEqual(self.fake.methods(), ['PUT'])
 
-    def test_completed_or_running_records_cannot_be_dismissed(self):
+    def test_a_preparing_record_needs_the_dashboard_check_before_dismissal(self):
+        # The guard for accepted or completed records is in test_accepted_or_completed_records_are_never_dismissed.
         record = self.prepare()
         with self.assertRaises(Invalid):
             self.service.dismiss(self.store, self.pid, record['id'])
@@ -474,6 +582,31 @@ class FalTests(unittest.TestCase):
 def urllib_error():
     import urllib.error
     return urllib.error.URLError('timed out')
+
+
+class DownloadTest(unittest.TestCase):
+    def test_a_download_cut_short_is_refused_not_accepted(self):
+        # A connection closed early reads as a silent end of file; a truncated paid clip was marked completed.
+        import http.server
+        class Short(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '100')
+                self.end_headers()
+                self.wfile.write(b'x' * 10)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Short)
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(FalError) as caught:
+                fal._download(f'http://127.0.0.1:{server.server_port}/clip.mp4', Path(folder) / 'clip.mp4', timeout=5)
+        thread.join(5)
+        server.server_close()
+        self.assertTrue(caught.exception.uncertain)
+        self.assertIn('끝까지', str(caught.exception))
 
 
 class FalTlsTest(unittest.TestCase):

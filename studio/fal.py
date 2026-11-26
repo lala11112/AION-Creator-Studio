@@ -18,6 +18,7 @@ import io
 import json
 import math
 import re
+import shutil
 import ssl
 import threading
 import time
@@ -120,7 +121,8 @@ def clean_request(data):
 
 def counts_toward_spend(record):
     """Requests that reached fal, or may have, count toward the app's estimate. Dismissing a record keeps them counted."""
-    return bool(record.get('requestId')) or record.get('state') == 'uncertain'
+    sending = record.get('state') == 'preparing' and bool(record.get('submittingAt'))  # the POST may have arrived
+    return bool(record.get('requestId')) or record.get('state') == 'uncertain' or sending
 
 
 def needs_dashboard_check(record):
@@ -190,6 +192,7 @@ def _download(url, destination, limit=MAX_DOWNLOAD_BYTES, timeout=300):
         with build_opener(HTTPSHandler(context=SSL_CONTEXT), _NoRedirect()).open(request, timeout=timeout) as response:
             if response.status != 200:
                 raise FalError('결과 영상을 내려받지 못했어요.', code='fal_download')
+            expected = response.headers.get('Content-Length')
             total = 0
             with Path(destination).open('xb') as out:
                 while True:
@@ -200,6 +203,9 @@ def _download(url, destination, limit=MAX_DOWNLOAD_BYTES, timeout=300):
                     if total > limit:
                         raise FalError('결과 영상이 허용 크기를 넘어 내려받지 않았어요.', code='fal_download')
                     out.write(chunk)
+            # A connection closed early reads as a short, silent end of file.
+            if expected and expected.isdigit() and total != int(expected):
+                raise FalError('결과 영상이 끝까지 내려받아지지 않았어요. 결과 가져오기로 다시 시도할 수 있어요.', code='fal_download', uncertain=True)
     except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException):
         raise FalError('결과 영상을 내려받지 못했어요. 결과 가져오기로 다시 시도할 수 있어요.', code='fal_download', uncertain=True) from None
 
@@ -487,6 +493,8 @@ class FalVideoService:
         if cancel.is_set():
             self._update(store, project_id, record_id, state='cancelled', error='제출 전에 취소해 과금되지 않았어요.')
             raise RuntimeError('영상 생성을 취소했습니다.')
+        # From here fal may accept (and bill) the request: an app closed mid-POST comes back as uncertain.
+        self._update(store, project_id, record_id, submittingAt=now())
         try:
             submitted = client.submit(record['endpoint'], payload)
         except FalError as exc:
@@ -499,6 +507,17 @@ class FalVideoService:
                      requestId=submitted['requestId'], statusUrl=submitted['statusUrl'], responseUrl=submitted['responseUrl'],
                      cancelUrl=submitted['cancelUrl'])
         return self._collect(store, media, project_id, record_id, client, progress, cancel)
+
+    def recover_interrupted(self, store, project_id, record_id):
+        """Called at startup for a generation job the closed app interrupted. A request that was being sent may have
+        been accepted (and billed): it becomes uncertain, so it counts toward spend and needs a dashboard check."""
+        try:
+            record = self.record(store, project_id, record_id)
+        except (Invalid, KeyError, OSError):
+            return
+        if record.get('state') == 'preparing' and record.get('submittingAt'):
+            self._update(store, project_id, record_id, state='uncertain', errorCode='fal_interrupted',
+                         error='앱이 요청을 보내는 중에 닫혀 접수 여부를 알 수 없어요. fal.ai 대시보드에서 확인한 뒤 정해 주세요.')
 
     def resume(self, store, media, project_id, record_id, progress, cancel):
         record = self.record(store, project_id, record_id)
@@ -610,13 +629,21 @@ class FalVideoService:
                         else ('fal.ai가 영상 생성을 끝내지 못했어요. 과금 여부는 fal.ai 대시보드에서 확인해 주세요.', 'fal_generation')
                     self._update(store, project_id, record_id, state='failed', error=message, errorCode=code)
                     raise FalError(message, code=code)
-                body = client.result(record['responseUrl'])
+                try:
+                    body = client.result(record['responseUrl'])
+                except FalError as exc:
+                    self._after_completion(store, project_id, record_id, exc)
+                    raise
                 video_url = (body.get('video') or {}).get('url') if isinstance(body.get('video'), dict) else None
                 if not isinstance(video_url, str):
                     self._update(store, project_id, record_id, state='failed', error='결과 영상 주소를 받지 못했어요.', errorCode='fal_response')
                     raise FalError('결과 영상 주소를 받지 못했어요.', code='fal_response')
                 progress(.85, '결과 영상을 프로젝트로 내려받는 중')
-                asset = self._import(store, media, project_id, record_id, client, video_url)
+                try:
+                    asset = self._import(store, media, project_id, record_id, client, video_url)
+                except (FalError, Invalid, OSError) as exc:
+                    self._after_completion(store, project_id, record_id, exc)
+                    raise
                 self._update(store, project_id, record_id, state='completed', assetId=asset['id'], completedAt=now(), error=None, errorCode=None)
                 progress(1, 'AI 생성 영상을 저장했어요')
                 return {'assetId': asset['id'], 'generationId': record_id}
@@ -631,24 +658,35 @@ class FalVideoService:
                 raise RuntimeError('아직 완료되지 않았어요. 결과 가져오기로 다시 확인할 수 있어요.')
             self._pause(cancel, ignore_cancel)
 
+    def _after_completion(self, store, project_id, record_id, exc):
+        """fal finished the (billed) video but AION could not take it home: the record must not stay 'running',
+        which blocks the scene and cannot be dismissed."""
+        if getattr(exc, 'code', None) == 'fal_not_found':
+            self._update(store, project_id, record_id, state='lost', error=str(exc), errorCode=exc.code)
+            return
+        self._update(store, project_id, record_id, state='uncertain', errorCode=getattr(exc, 'code', None) or 'fal_collect',
+                     error=f'{exc} fal.ai에서는 완료됐어요. 결과 가져오기로 다시 받거나, 대시보드에서 확인한 뒤 목록에서 지울 수 있어요.')
+
     def _import(self, store, media, project_id, record_id, client, url):
         record = self.record(store, project_id, record_id)
         work = store.project_dir(project_id) / 'work' / uid()
         work.mkdir(parents=True, exist_ok=True)
-        target = work / f'ai-video-{record_id}.mp4'
-        client.download(url, target)
         try:
-            info = media.probe(target)
-        except (RuntimeError, ValueError, OSError):
-            info = {}
-        if not info.get('width') or not info.get('height'):
-            target.unlink(missing_ok=True)
-            raise FalError('받은 영상을 확인하지 못했어요. 결과 가져오기로 다시 시도할 수 있어요.', code='fal_media')
-        meta = {'source': 'ai-video', 'provider': 'fal', 'endpoint': record['endpoint'], 'prompt': record['prompt'],
-                'requestId': record['requestId'], 'estimatedUsd': record['estimatedUsd'], 'boardId': record.get('boardId'),
-                'generatedAt': now(), 'durationSec': record['durationSec'], 'resolution': record.get('resolution')}
-        asset, _ = store.import_asset(project_id, target, meta)
-        target.unlink(missing_ok=True)
+            target = work / f'ai-video-{record_id}.mp4'
+            client.download(url, target)
+            try:
+                info = media.probe(target)
+            except (RuntimeError, ValueError, OSError):
+                info = {}
+            if not info.get('width') or not info.get('height'):
+                raise FalError('받은 영상을 확인하지 못했어요. 결과 가져오기로 다시 시도할 수 있어요.', code='fal_media')
+            meta = {'source': 'ai-video', 'provider': 'fal', 'endpoint': record['endpoint'], 'prompt': record['prompt'],
+                    'requestId': record['requestId'], 'estimatedUsd': record['estimatedUsd'], 'boardId': record.get('boardId'),
+                    'generatedAt': now(), 'durationSec': record['durationSec'], 'resolution': record.get('resolution')}
+            asset, _ = store.import_asset(project_id, target, meta)
+        finally:
+            # A failed or partial download (up to 512 MB) must not pile up: each retry makes a new folder.
+            shutil.rmtree(work, ignore_errors=True)
         safe = {k: info[k] for k in ('duration', 'width', 'height', 'audioStreams', 'frameRate', 'videoCodec') if k in info}
         store.mutate(project_id, lambda p: next(a for a in p['assets'] if a['id'] == asset['id']).update(safe))
         return asset

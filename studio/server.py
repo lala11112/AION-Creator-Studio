@@ -58,6 +58,9 @@ class Studio:
         self.subscriptions = Subscriptions(self.root, self.ai)
         self.profiles = ChannelProfiles(self.root)
         self.fal = FalVideoService(self.root)
+        for job in self.jobs.interrupted:
+            if job.get('kind') == 'video-generate' and job.get('projectId') and job.get('resourceId'):
+                self.fal.recover_interrupted(self.store, job['projectId'], job['resourceId'])
         self.episode = EpisodeService(self)
         self.build = BuildService(self)
         self.voice = VoiceService(self)

@@ -28,12 +28,15 @@ class JobManager:
         self.jobs = {}
         self.events = {}
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='creator-job')
+        # Jobs the closed app interrupted, so their owners can settle half-done work (e.g. a paid request in flight).
+        self.interrupted = []
         for path in self.directory.glob('*.json'):
             try:
                 job = json.loads(path.read_text(encoding='utf-8'))
                 if job['status'] in ('queued', 'running'):
                     job.update(status='failed', error='앱이 종료되어 작업이 중단됐습니다. 결과를 확인하고 다시 실행해 주세요.', message='중단된 작업')
                     atomic_json(path, job)
+                    self.interrupted.append(copy.deepcopy(job))
                 self.jobs[job['id']] = job
             except (ValueError, KeyError):
                 continue

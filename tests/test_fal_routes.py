@@ -176,6 +176,19 @@ class FalRouteTests(unittest.TestCase):
                 'sceneId': scene['id'], 'imageAssetId': asset['id'], 'boardId': None, 'requestKey': 'route-' + pid[:12]}
         return pid, scene['id'], body
 
+    def test_a_request_cut_off_by_a_closed_app_comes_back_uncertain(self):
+        from studio.store import atomic_json
+        pid, _, body = self.make_scene_project()
+        record = self.studio.fal.prepare(self.studio.store, pid, body)
+        self.studio.fal._update(self.studio.store, pid, record['id'], submittingAt='2026-11-26T00:00:00Z')
+        atomic_json(self.studio.root / 'jobs' / 'j-cut.json', {'id': 'j-cut', 'kind': 'video-generate', 'projectId': pid,
+                                                               'resourceId': record['id'], 'status': 'running', 'progress': .15,
+                                                               'message': '영상 생성 요청을 보내는 중', 'createdAt': 'x'})
+        restarted = Studio(self.studio.root, ai=FakeAI(), media=FakeMedia(), youtube=FakeYouTube())
+        self.addCleanup(restarted.jobs.shutdown)
+        stored = restarted.store.get(pid)['aiVideoGenerations'][0]
+        self.assertEqual((stored['state'], stored['errorCode']), ('uncertain', 'fal_interrupted'))
+
     def test_same_request_key_replays_the_record_and_never_posts_twice(self):
         pid, _, body = self.make_scene_project()
         status, data = self.request('POST', f'/api/projects/{pid}/video-generations', body)
