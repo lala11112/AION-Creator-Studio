@@ -110,7 +110,8 @@ class TtsService:
                 self._finish(project_id, key, client, cancel)
             return {'lines': len(keys)}
 
-        return self.studio.jobs.submit('voice-tts', run, project_id, 'voice')
+        # exclusive: a fetch running beside it could attach the same paid line twice.
+        return self.studio.jobs.submit('voice-tts', run, project_id, 'voice', exclusive=True)
 
     def _save(self, project_id, key, record):
         self.studio.store.mutate(project_id, lambda p: p.setdefault('voice', {}).setdefault('lines', {}).update({key: record}))
@@ -158,7 +159,7 @@ class TtsService:
                 raise FalError(f'{len(problems)}줄은 가져오지 못했어요. {problems[0]}')
             return {'lines': len(pending)}
 
-        return self.studio.jobs.submit('voice-tts-fetch', run, project_id, 'voice')
+        return self.studio.jobs.submit('voice-tts-fetch', run, project_id, 'voice', exclusive=True)
 
     def _finish(self, project_id, key, client, cancel):
         """Wait for one submitted line and attach its audio. A definite failure is recorded as failed; anything

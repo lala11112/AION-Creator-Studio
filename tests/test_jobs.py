@@ -11,10 +11,36 @@ class JobTests(unittest.TestCase):
     def setUp(self):
         (Path(__file__).resolve().parents[1] / '.runtime').mkdir(exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / '.runtime')
+        # A cleanup (not tearDown), registered first so it runs last: worker threads a test leaves behind are
+        # stopped by its own cleanups before the folder goes (they used to recreate it after a failed assertion).
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def tearDown(self):
-        self.temp.cleanup()
+    def test_long_waits_never_hold_back_a_render(self):
+        # Performance review: two workers for everything, so a fal poll and an upload left renders 'queued' for hours.
+        manager = JobManager(self.root)
+        gate = threading.Event()
+        self.addCleanup(manager.shutdown)
+        self.addCleanup(gate.set)  # runs before shutdown
+        for kind, resource in (('video-generate', 'r1'), ('upload', 'r2'), ('production-start', 'game')):
+            manager.submit(kind, lambda progress, cancel: gate.wait(5), 'p1', resource)
+        render = manager.submit('episode-render', lambda progress, cancel: 'mp4', 'p1', None)
+        for _ in range(100):
+            if manager.get(render['id'])['status'] == 'succeeded':
+                break
+            time.sleep(.02)
+        self.assertEqual(manager.get(render['id'])['status'], 'succeeded')
+
+    def test_an_exclusive_job_refuses_any_other_kind_on_its_resource(self):
+        from studio.store import Invalid
+        manager = JobManager(self.root)
+        gate = threading.Event()
+        self.addCleanup(manager.shutdown)
+        self.addCleanup(gate.set)
+        manager.submit('voice-tts', lambda progress, cancel: gate.wait(5), 'p1', 'voice', exclusive=True)
+        with self.assertRaises(Invalid):
+            manager.submit('voice-tts-fetch', lambda progress, cancel: None, 'p1', 'voice', exclusive=True)
+        manager.submit('voice-tts-fetch', lambda progress, cancel: None, 'p2', 'voice', exclusive=True)  # another project
 
     def test_cancel_stops_owned_job_and_failure_is_visible(self):
         manager = JobManager(self.root)

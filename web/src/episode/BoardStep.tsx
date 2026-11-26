@@ -45,7 +45,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     do {
       state = await api<Job>(`/api/jobs/${encodeURIComponent(id)}`).catch(() => ({ status: "running", message: "", progress: 0 }) as Job);
       if (state.createdAt) startedAt = Date.parse(state.createdAt);
-      setJob({ id, view: { action: "production-start", fraction: state.progress, message: state.message, startedAt } });
+      setJob({ id, view: { action: "production-start", fraction: state.progress, message: state.message, startedAt, status: state.status } });
       // A new scene means the previous one just finished: reload so the board chips show it live.
       const now = jobScene(state.message);
       if (now && now !== scene) {

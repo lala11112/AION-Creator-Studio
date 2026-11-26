@@ -6,6 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from .store import Invalid, atomic_json, identifier, now, uid
 
+# Heavy local work (ffmpeg, speech recognition) keeps the small pool. Everything else mostly waits on another
+# program or service (fal queues, uploads, OAuth, AI CLIs, Unity) and gets its own pool, so an hour-long wait
+# never leaves a render or a quick AI call sitting in 'queued' (bulkhead).
+CPU_KINDS = frozenset({'render', 'preview', 'transcribe', 'highlights', 'episode-render'})
+
 
 class CancelSignal(threading.Event):
     """Cancellation token passed to job functions.
@@ -21,13 +26,14 @@ class CancelSignal(threading.Event):
 
 
 class JobManager:
-    def __init__(self, root, workers=2):
+    def __init__(self, root, workers=2, waiting_workers=6):
         self.directory = Path(root) / 'jobs'
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.jobs = {}
         self.events = {}
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='creator-job')
+        self.waiting = ThreadPoolExecutor(max_workers=waiting_workers, thread_name_prefix='creator-wait')
         # Jobs the closed app interrupted, so their owners can settle half-done work (e.g. a paid request in flight).
         self.interrupted = []
         for path in self.directory.glob('*.json'):
@@ -45,18 +51,19 @@ class JobManager:
         job['updatedAt'] = now()
         atomic_json(self.directory / (job['id'] + '.json'), job)
 
-    def submit(self, kind, function, project_id=None, resource_id=None):
+    def submit(self, kind, function, project_id=None, resource_id=None, exclusive=False):
+        """exclusive: no other job of any kind may run on this resource (e.g. two voice jobs attaching the same line)."""
         with self.lock:
             # Avoid two render jobs fighting for one project's output state.
-            if any(j.get('projectId') == project_id and j.get('resourceId') == resource_id and j['kind'] == kind and j['status'] in ('queued', 'running')
-                   for j in self.jobs.values()):
+            if any(j.get('projectId') == project_id and j.get('resourceId') == resource_id and (exclusive or j['kind'] == kind)
+                   and j['status'] in ('queued', 'running') for j in self.jobs.values()):
                 raise Invalid('같은 작업이 진행 중입니다. 완료하거나 취소한 뒤 다시 실행해 주세요.')
             job = {'id': uid(), 'kind': kind, 'projectId': project_id, 'resourceId': resource_id, 'status': 'queued',
                    'progress': 0, 'message': '기다리는 중', 'createdAt': now()}
             self.jobs[job['id']] = job
             event = self.events[job['id']] = CancelSignal()
             self._save(job)
-            self.executor.submit(self._run, job, function, event)
+            (self.executor if kind in CPU_KINDS else self.waiting).submit(self._run, job, function, event)
             return copy.deepcopy(job)
 
     def _run(self, job, function, cancel):
@@ -123,3 +130,4 @@ class JobManager:
                 event.closing = True
                 event.set()
         self.executor.shutdown(wait=True, cancel_futures=False)
+        self.waiting.shutdown(wait=True, cancel_futures=False)

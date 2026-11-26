@@ -27,7 +27,9 @@ export function useEpisodeJob(context: EpisodeContext) {
         await wait(1000);
         state = await api<Job>(`/api/jobs/${encodeURIComponent(job.id)}`);
         const current = state;
-        setView((v) => (v ? { ...v, fraction: current.progress, message: current.message } : v));
+        // The usual-time clock starts when the job really starts, not while it waits for its turn.
+        setView((v) => (v ? { ...v, fraction: current.progress, message: current.message, status: current.status,
+          startedAt: v.status === "queued" && current.status === "running" ? Date.now() : v.startedAt } : v));
       }
       if (state.status !== "succeeded") throw new Error(state.error || "작업을 마치지 못했어요. 다시 시도해 주세요.");
       await context.reload(projectId);
