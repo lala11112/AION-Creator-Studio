@@ -91,6 +91,16 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, data), (206, b'3456'))
         self.assertEqual(headers['Content-Range'], 'bytes 2-5/9')
 
+    def test_the_obs_password_is_write_only(self):
+        self.login()
+        with patch('studio.secret_store.protect', side_effect=lambda b, *a: b), patch('studio.secret_store.unprotect', side_effect=lambda b: b):
+            status, _, body = self.request('PUT', '/api/obs/password', {'password': 'hunter2'})
+            self.assertEqual((status, json.loads(body)), (200, {'obsPasswordSet': True}))
+            status, _, body = self.request('GET', '/api/bootstrap')
+        self.assertEqual(status, 200)
+        self.assertNotIn(b'hunter2', body)
+        self.assertTrue(json.loads(body)['settings']['obsPasswordSet'])
+
     def test_app_scripts_keep_their_type_when_the_registry_says_text_plain(self):
         # Windows can map .js to text/plain in the registry; with nosniff the app window would stay blank.
         web = Path(self.temp.name) / 'web'

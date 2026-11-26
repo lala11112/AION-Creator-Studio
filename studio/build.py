@@ -17,7 +17,7 @@ from .capture import (register_capture, submit_capture, submit_tests, unity_proj
                       unity_window_minimized, wait_capture)
 from .episode import episode_of
 from .gamegit import commit_all, head, is_clean, revert, stash_attempt
-from .obs import ObsRecorder
+from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
 from .series import series_context
 from .store import Invalid, atomic_json, now
 from .subscriptions import CLAUDE_EXE
@@ -62,7 +62,8 @@ class BuildTools:
 class BuildService:
     def __init__(self, studio, tools=None):
         self.studio = studio
-        self.tools = tools or BuildTools()
+        # OBS is reached with the saved websocket password, so OBS authentication never has to be turned off.
+        self.tools = tools or BuildTools(obs=lambda scene: ObsRecorder(lambda: connect_obs(studio.obs_password.load()), scene))
 
     @property
     def settings(self):
@@ -102,6 +103,15 @@ class BuildService:
         current = {s['id'] for s in project['scenes']}
         records = {sid: r for sid, r in production_of(project)['scenes'].items() if sid in current}
         for scene_id, record in records.items():
+            recording = record.get('recording') or {}
+            if record.get('status') == 'running' and recording.get('startedEpoch') and not recording.get('stoppedAt'):
+                # The app closed mid-scene with AION's recording on: stop it (only if it is still AION's) and put the
+                # user's program scene back, instead of OBS recording until the disk fills.
+                try:
+                    stopped = self.tools.obs('').stop(recording)
+                except Invalid as exc:
+                    stopped = {'path': None, 'error': str(exc)}
+                self._put(project_id, scene_id, recording={**recording, **stopped, 'stoppedAt': stopped.get('stoppedAt') or now()})
             # Committed before the app closed: the undo stays possible, so it comes back as a preview to decide on.
             if record.get('status') == 'running' and record.get('commit'):
                 self._put(project_id, scene_id, status='preview',
@@ -122,8 +132,12 @@ class BuildService:
             # Recording "whatever scene is live" put another game from the screen into the dev cut (real run 11/4).
             if not self.settings.get('obsScene'):
                 raise Invalid('개발 과정 녹화용 OBS 장면을 고급 설정에서 골라 주세요. 유니티 창과 게임 소리만 담긴 장면이어야 해요.')
-            if not self.tools.obs('').available():
-                raise Invalid('OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.')
+            try:
+                self.tools.obs('').check()
+            except ObsAuthError:
+                raise
+            except Invalid:
+                raise Invalid('OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.') from None
             if self.tools.editor_minimized(str(game)):
                 raise Invalid('유니티 창이 최소화돼 있어요. 개발 과정이 검은 화면으로 녹화되지 않게 유니티 창을 열어 두세요.')
         for scene in targets:
@@ -165,6 +179,8 @@ class BuildService:
         try:
             if recorder:
                 started = recorder.start()
+                # Kept right away: after a crash the next run can still stop this recording and restore the scene.
+                self._put(project_id, scene_id, recording={**started, 'path': None})
                 on_event(time.time(), 'record', 'OBS 녹화를 시작했어요')
             config = self.studio.root / 'production' / 'unity-mcp.json'
             atomic_json(config, self.tools.mcp_config(str(game)))

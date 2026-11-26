@@ -4,7 +4,9 @@ import type { Settings } from "../types";
 import type { VoiceLine } from "./episodeTypes";
 
 type Paths = { gameProjectPath: string; styleDocPath: string; mediaRoot: string; obsScene: string };
-export type EpisodeSettings = Settings & Partial<Paths> & { previewCheck?: boolean; ttsModel?: string; ttsVoices?: Record<string, string> };
+export type EpisodeSettings = Settings & Partial<Paths> & {
+  previewCheck?: boolean; ttsModel?: string; ttsVoices?: Record<string, string>; obsPasswordSet?: boolean;
+};
 
 const TTS_MODELS = [
   { id: "fal-ai/minimax/speech-2.8-hd", label: "MiniMax Speech 2.8 HD · 1000자당 $0.10", hint: "예: Patient_Man, Calm_Woman" },
@@ -38,6 +40,8 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   const [speakers, setSpeakers] = useState<string[]>(Object.keys(settings.ttsVoices ?? {}));
   const [falKey, setFalKey] = useState("");
   const [fal, setFal] = useState<FalKey | null>(null);
+  const [obsPassword, setObsPassword] = useState("");
+  const [obsSet, setObsSet] = useState(!!settings.obsPasswordSet);
   const [error, setError] = useState("");
   useEffect(() => {
     api<FalKey>("/api/fal").then(setFal).catch(() => undefined);
@@ -68,6 +72,15 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       setError((e as Error).message);
     }
   }
+  async function saveObsPassword() {
+    setError("");
+    try {
+      setObsSet((await api<{ obsPasswordSet: boolean }>("/api/obs/password", "PUT", { password: obsPassword })).obsPasswordSet);
+      setObsPassword("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function saveKey() {
     setError("");
     try {
@@ -89,6 +102,16 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
             <small>{f.hint}</small>
           </label>
         ))}
+        <div className="ep-field">
+          <label htmlFor="ep-obs-password">OBS 웹소켓 비밀번호</label>
+          <div className="ep-row">
+            <input id="ep-obs-password" type="password" autoComplete="off" style={{ flex: 1 }} value={obsPassword}
+              placeholder={obsSet ? "저장됨 · 바꾸려면 새로 입력" : "OBS › 도구 › WebSocket 서버 설정의 서버 비밀번호"}
+              onChange={(e) => setObsPassword(e.target.value)} />
+            <button className="ep-btn ghost" disabled={!obsPassword} onClick={saveObsPassword}>비밀번호 저장</button>
+          </div>
+          <small>OBS의 웹소켓 인증은 켜 둔 채로 쓰세요. 비밀번호는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
+        </div>
         <label className="ep-toggle">
           <input type="checkbox" checked={previewCheck} onChange={(e) => setPreviewCheck(e.target.checked)} />
           장면마다 6초 미리보기를 보고 정하기

@@ -379,6 +379,28 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(head(self.repo), self.start)
         self.assertEqual(record['stash'], 'stash@{0}')
 
+    def test_a_recording_left_on_by_a_closed_app_is_stopped_and_the_scene_restored(self):
+        # Red team: the start of AION's recording was never saved, so after a crash OBS recorded until the disk filled.
+        self.game.obs.recording, self.game.obs.began, self.game.obs.scene = True, time.time() - 100, 'AION 개발 녹화'
+        left = {'startedAt': 'x', 'startedEpoch': time.time() - 100, 'previousScene': '평소 장면', 'path': None}
+        self.studio.store.mutate(self.pid, lambda p: p.update(production={'scenes': {'s1': {'status': 'running', 'commit': None, 'recording': left}}}))
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(self.game.obs.calls[:2], [('stop',), ('scene', '평소 장면')])
+        self.assertEqual(self.scene('s1')['status'], 'preview')  # then built again as usual
+
+    def test_the_start_of_a_recording_is_saved_before_the_agent_runs(self):
+        seen = {}
+        def look():
+            seen['recording'] = self.scene('s1')['recording']
+            return self.game.write('pillar.txt')()
+        self.game.plans = [look]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertTrue(seen['recording']['startedEpoch'])
+        self.assertEqual(seen['recording']['previousScene'], '평소 장면')
+
     def test_a_preview_left_by_a_removed_scene_does_not_block_production(self):
         # API review: the board only shows current scenes, so an orphaned preview blocked [제작 시작] for good.
         self.studio.store.mutate(self.pid, lambda p: p.update(production={'scenes': {'gone': {'status': 'preview', 'commit': 'abc'}}}))

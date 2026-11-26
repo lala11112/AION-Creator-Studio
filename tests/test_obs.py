@@ -146,6 +146,42 @@ class ObsRecorderTest(unittest.TestCase):
         self.assertIn('OBS', str(caught.exception))
         self.assertTrue(ObsRecorder(lambda: FakeObs()).available())
 
+    def test_a_refused_password_is_reported_as_a_password_problem(self):
+        # Security review: AION always sent an empty password, so OBS authentication had to be switched off.
+        def wrong_password():
+            raise RuntimeError('failed to identify client with the server, please check connection settings')
+        with self.assertRaisesRegex(Invalid, '비밀번호'):
+            ObsRecorder(wrong_password).check()
+        with self.assertRaisesRegex(Invalid, 'OBS에 연결하지 못했어요'):
+            ObsRecorder(refused).check()
+
+    def test_the_saved_websocket_password_is_kept_protected_and_sent(self):
+        import tempfile
+        from unittest.mock import patch
+        from studio.obs import ObsPassword, connect
+        with tempfile.TemporaryDirectory() as root, \
+                patch('studio.secret_store.protect', side_effect=lambda b, *a: b), \
+                patch('studio.secret_store.unprotect', side_effect=lambda b: b):
+            store = ObsPassword(root)
+            self.assertEqual((store.is_set(), store.load()), (False, ''))
+            store.save('hunter2')
+            self.assertEqual((store.is_set(), store.load()), (True, 'hunter2'))
+            with patch('obsws_python.ReqClient') as client:
+                connect(store.load())
+            self.assertEqual(client.call_args.kwargs['password'], 'hunter2')
+            store.save('')
+            self.assertFalse(store.is_set())
+
+    def test_a_long_recording_that_lags_behind_wall_time_is_still_ours(self):
+        # Red team: OBS counts encoded frames; 12 s of encoder lag over 40 minutes left AION's own recording running.
+        obs = FakeObs()
+        recorder = ObsRecorder(lambda: obs)
+        started = recorder.start()
+        started['startedEpoch'] -= 40 * 60
+        obs.began = time.time() - 40 * 60 + 12
+        self.assertEqual(recorder.stop(started)['path'], 'D:/HaijakMedia/2026-11-03 10-00-00.mp4')
+        self.assertFalse(obs.recording)
+
 
 if __name__ == '__main__':
     unittest.main()

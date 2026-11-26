@@ -5,20 +5,58 @@ program scene it switched away from. The recorded file stays where OBS saved it.
 """
 import logging
 import time
+from pathlib import Path
 
+from .secret_store import SecretError, read_json_secret, write_json_secret
 from .store import Invalid, now
 
 HOST, PORT = 'localhost', 4455
 OWN_SLACK = 10  # seconds a recording may be shorter than AION's own and still be the one AION started
+# OBS counts encoded frames, which fall behind wall time under encoder lag: a share of the elapsed time is tolerated too.
+OWN_DRIFT = .1
 CLOSE_WAIT = 15  # seconds OBS may take to close the file after StopRecord answers
 
 
-def _connect():
+class ObsPassword:
+    """The obs-websocket server password, kept with DPAPI like the fal key, so OBS authentication can stay on."""
+
+    def __init__(self, root):
+        self.path = Path(root) / 'obs' / 'password.dpapi'
+
+    def is_set(self):
+        return self.path.is_file()
+
+    def load(self):
+        if not self.path.is_file():
+            return ''
+        try:
+            return str(read_json_secret(self.path).get('password') or '')
+        except (SecretError, OSError, ValueError):
+            return ''
+
+    def save(self, value):
+        if not isinstance(value, str) or len(value) > 256:
+            raise Invalid('OBS 비밀번호를 확인해 주세요.')
+        if not value:
+            self.path.unlink(missing_ok=True)
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_secret(self.path, {'password': value})
+
+
+def connect(password=''):
     import obsws_python  # loaded only when OBS is used
     # The library logs full tracebacks (and its client repr includes the password) on every refused connection;
     # AION reports OBS problems as one Korean sentence instead.
     logging.getLogger('obsws_python').setLevel(logging.CRITICAL + 1)
-    return obsws_python.ReqClient(host=HOST, port=PORT, password='', timeout=3)
+    return obsws_python.ReqClient(host=HOST, port=PORT, password=password, timeout=3)
+
+
+_connect = connect
+
+
+class ObsAuthError(Invalid):
+    """OBS answered but refused the websocket password (or wants one AION does not have)."""
 
 
 class ObsRecorder:
@@ -29,12 +67,20 @@ class ObsRecorder:
     def _client(self):
         try:
             return self._factory()
-        except Exception as exc:  # refused socket, handshake or auth errors all mean the same to the user
+        except Exception as exc:
+            # obsws_python: "authentication enabled but no password provided" / "failed to identify client ..."
+            if any(word in str(exc) for word in ('authentication', 'identify')):
+                raise ObsAuthError('OBS 웹소켓 비밀번호가 맞지 않아요. OBS › 도구 › WebSocket 서버 설정의 서버 비밀번호를 '
+                                   '고급 설정에 넣어 주세요. 인증은 켜 둔 채로 쓰세요.') from exc
             raise Invalid('OBS에 연결하지 못했어요. OBS를 켜고 웹소켓 서버(4455)가 켜져 있는지 확인해 주세요.') from exc
+
+    def check(self):
+        """Connect once; raises ObsAuthError for a password problem, Invalid when OBS cannot be reached."""
+        self._close(self._client())
 
     def available(self):
         try:
-            self._close(self._client())
+            self.check()
             return True
         except Invalid:
             return False
@@ -76,7 +122,7 @@ class ObsRecorder:
             status = client.get_record_status()
             elapsed = time.time() - started.get('startedEpoch', time.time())
             # Stopped by the user, or a newer recording someone started since: not AION's to stop.
-            if not status.output_active or status.output_duration / 1000 + OWN_SLACK < elapsed:
+            if not status.output_active or status.output_duration / 1000 + max(OWN_SLACK, elapsed * OWN_DRIFT) < elapsed:
                 return {'path': None, 'stoppedAt': now(),
                         'error': 'OBS 녹화가 도중에 멈췄거나 바뀌어서 AION이 끄지 않았어요. 녹화 파일은 OBS에서 확인해 주세요.'}
             try:

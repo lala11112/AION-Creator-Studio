@@ -32,6 +32,7 @@ from .tts import MODELS as TTS_MODELS, TtsService
 from .assemble import EpisodeAssembler
 from .footage import FootageService
 from .voice import VoiceService
+from .obs import ObsPassword
 
 # Python's mimetypes reads the Windows registry, where some installers map .js to text/plain; with nosniff
 # the window then stays blank. Known types come from this fixed table first.
@@ -62,6 +63,7 @@ class Studio:
             if job.get('kind') == 'video-generate' and job.get('projectId') and job.get('resourceId'):
                 self.fal.recover_interrupted(self.store, job['projectId'], job['resourceId'])
         self.episode = EpisodeService(self)
+        self.obs_password = ObsPassword(self.root)
         self.build = BuildService(self)
         self.voice = VoiceService(self)
         self.tts = TtsService(self)
@@ -69,7 +71,8 @@ class Studio:
         self.assembly = EpisodeAssembler(self)
 
     def public_settings(self):
-        return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey'))}
+        return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey')),
+                                                                             'obsPasswordSet': self.obs_password.is_set()}
 
     def set_settings(self, values):
         with self.settings_lock:
@@ -653,6 +656,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(app.ai.list_models())
             if method == 'GET' and parts == ['api', 'fal']:
                 return self.json(app.fal_status())
+            if method == 'PUT' and parts == ['api', 'obs', 'password']:
+                # Write-only: the password is never sent back, only whether one is saved.
+                app.obs_password.save(self.data().get('password'))
+                return self.json({'obsPasswordSet': app.obs_password.is_set()})
             if method == 'PUT' and parts == ['api', 'fal', 'key']:
                 app.fal.keys.save(self.data().get('key'))
                 return self.json(app.fal_status())
