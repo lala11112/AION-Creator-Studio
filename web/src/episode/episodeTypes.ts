@@ -102,9 +102,14 @@ export type VoiceLine = {
   speaker: string;
   text: string;
   mine: boolean;
-  voice: { source: "record" | "tts" | "tts_pending" | "tts_submitting"; assetId?: string; duration?: number } | null;
+  voice: { source: "record" | "tts" | "tts_pending" | "tts_submitting" | "tts_failed"; assetId?: string; duration?: number; error?: string | null } | null;
 };
-export type TtsQuote = { keys: string[]; usd: number; model: string; modelName: string; missingVoices: string[]; pending: number; uncertain: number };
+/** studio/tts.py quote: a stored line the user must look at (it may have been billed), even if rewritten since. */
+export type TtsAttention = { key: string; speaker: string; text: string; state: "tts_submitting" | "tts_failed"; error?: string | null };
+export type TtsQuote = {
+  keys: string[]; usd: number; model: string; modelName: string; missingVoices: string[]; falConnected: boolean;
+  pending: number; uncertain: number; failed: number; attention: TtsAttention[];
+};
 /** studio/footage.py: what each cut shows in the final video. */
 export type FootageCut = {
   cutId: string;

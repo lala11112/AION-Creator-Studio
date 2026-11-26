@@ -36,6 +36,10 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     setQuote(price);
     setCurrent((key) => (key && voice.lines.some((l) => l.key === key) ? key : nextToRecord(voice.lines)?.key ?? voice.lines.find((l) => l.mine)?.key ?? null));
   }
+  // A fal key saved in advanced settings changes no setting, so the quote is re-read when the dialog closes.
+  const reloadQuote = () => {
+    load().catch((e) => setError((e as Error).message));
+  };
   // The quote also depends on the TTS model and character voices chosen in advanced settings.
   const voiceSettings = JSON.stringify([context.settings.ttsModel, context.settings.ttsVoices]);
   useEffect(() => {
@@ -139,26 +143,34 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
         )}
 
         <aside className="ep-card ep-lines">
-          {quote && (quote.keys.length > 0 || quote.pending > 0) && (
+          {quote && (quote.keys.length > 0 || quote.pending > 0 || quote.attention.length > 0) && (
             <div className="ep-tts">
               <strong>🤖 캐릭터 대사 TTS</strong>
               {quote.keys.length > 0 && <span>{quote.keys.length}줄 · {quote.modelName} · 약 {formatUsd(quote.usd)}</span>}
+              {quote.attention.length > 0 && (
+                <div className="ep-tts-uncertain">
+                  {quote.uncertain > 0 && <span className="ep-muted">fal.ai에 접수됐는지 모르는 대사가 있어요(돈이 나갔을 수 있어요). fal.ai 대시보드에서 확인한 뒤 다시 만들지 정해 주세요.</span>}
+                  {quote.failed > 0 && <span className="ep-muted">TTS가 실패한 대사가 있어요. 이유를 보고 다시 만들지 정해 주세요. 다시 만들면 새로 결제돼요.</span>}
+                  {quote.attention.map((a) => (
+                    <div key={a.key} className="ep-tts-attention">
+                      <span>{a.speaker}: “{a.text.slice(0, 24)}”{a.error ? <small className="ep-muted"> · {a.error}</small> : null}</span>
+                      <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.act("voice-tts-release", { key: a.key })}>다시 만들어도 돼요</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {quote.missingVoices.length > 0 ? (
                 <div className="ep-row">
                   <span className="ep-muted">{quote.missingVoices.join(", ")} 목소리를 먼저 골라 주세요.</span>
-                  <button className="ep-link" onClick={context.openSettings}>고급 설정 열기</button>
+                  <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>고급 설정 열기</button>
                 </div>
-              ) : quote.uncertain > 0 ? (
-                <div className="ep-tts-uncertain">
-                  <span className="ep-muted">fal.ai에 접수됐는지 모르는 대사가 있어요(돈이 나갔을 수 있어요). fal.ai 대시보드에서 확인한 뒤 다시 만들지 정해 주세요.</span>
-                  {lines.filter((l) => l.voice?.source === "tts_submitting").map((l) => (
-                    <button key={l.key} className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.act("voice-tts-release", { key: l.key })}>
-                      “{l.text.slice(0, 18)}” 다시 만들어도 돼요
-                    </button>
-                  ))}
-                </div>
-              ) : quote.pending > 0 ? (
+              ) : quote.uncertain > 0 ? null : quote.pending > 0 ? (
                 <button className="ep-btn" disabled={!!job.busy} onClick={() => job.start("voice-tts-fetch")}>결과 가져오기 ({quote.pending}줄)</button>
+              ) : quote.keys.length === 0 ? null : !quote.falConnected ? (
+                <div className="ep-row">
+                  <span className="ep-muted">TTS를 만들려면 fal.ai 키가 필요해요.</span>
+                  <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>고급 설정에서 키 넣기</button>
+                </div>
               ) : confirming ? (
                 <div className="ep-row">
                   <button className="ep-btn" disabled={!!job.busy} onClick={makeTts}>{formatUsd(quote.usd)} 결제하고 만들기</button>
@@ -182,7 +194,8 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                     <span className="ep-line-text">{l.mine ? "" : `${l.speaker}: `}{l.text}</span>
                     <span className={`ep-chip${isVoiced(l) ? " on" : ""}`}>
                       {isVoiced(l) ? (l.mine ? "녹음됨" : "TTS 완료") : l.voice?.source === "tts_pending" ? "결과 기다림"
-                        : l.voice?.source === "tts_submitting" ? "접수 확인 필요" : l.mine ? "녹음 전" : "TTS 전"}
+                        : l.voice?.source === "tts_submitting" ? "접수 확인 필요" : l.voice?.source === "tts_failed" ? "TTS 실패"
+                        : l.mine ? "녹음 전" : "TTS 전"}
                     </span>
                   </button>
                 ))}

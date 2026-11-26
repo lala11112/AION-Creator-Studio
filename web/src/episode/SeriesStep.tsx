@@ -37,7 +37,7 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
           {series?.game.recentCommits.length ? <p className="ep-muted">최근 작업: {series.game.recentCommits[0].replace(/^\w+\s/, "")}</p> : null}
           {series?.warnings.map((w) => (
             <p key={w} className="ep-warning">
-              {w} <button className="ep-link" onClick={context.openSettings}>고급 설정 열기</button>
+              {w} <button className="ep-link" onClick={() => context.openSettings()}>고급 설정 열기</button>
             </p>
           ))}
           {error && <div className="ep-error" role="alert">{error}</div>}

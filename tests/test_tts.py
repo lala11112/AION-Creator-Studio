@@ -169,6 +169,92 @@ class TtsTest(unittest.TestCase):
         self.assertTrue(kept['assetId'])
         self.assertEqual(len(self.fal.submitted), 1)
 
+    def character_keys(self):
+        return [l['key'] for l in voice_lines(self.studio.store.get(self.pid)) if not l['mine']]
+
+    def pending_both(self):
+        """Both character lines submitted earlier and still owed a result (as after a closed app)."""
+        lines = [l for l in voice_lines(self.studio.store.get(self.pid)) if not l['mine']]
+
+        def apply(p):
+            stored = p.setdefault('voice', {}).setdefault('lines', {})
+            for n, l in enumerate(lines, 1):
+                stored[l['key']] = {'source': 'tts_pending', 'speaker': l['speaker'], 'text': l['text'], 'model': MINIMAX,
+                                    'voiceName': 'Casual_Guy', 'usd': .001, 'at': 'x',
+                                    'request': {'requestId': f'req-{n}', 'statusUrl': f'https://queue.fal.run/x/requests/req-{n}/status',
+                                                'responseUrl': f'https://queue.fal.run/x/requests/req-{n}'}}
+        self.studio.store.mutate(self.pid, apply)
+        return [l['key'] for l in lines]
+
+    def test_a_refused_submit_is_not_left_as_possibly_billed(self):
+        # Red team: a 422 for a voice name the model lacks was kept as 'tts_submitting' and blocked TTS for good.
+        def refused(endpoint, body):
+            raise FalError('입력 조건(이미지 크기·비율 등)이 맞지 않아요. 콘티 이미지를 바꿔 보세요.', code='fal_input')
+        self.fal.submit = refused
+        usd = self.service.quote(self.pid)['usd']
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': usd}))
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn("Claude 목소리 'Casual_Guy'", state['error'])
+        self.assertIn('결제되지 않았어요', state['error'])
+        self.assertNotIn('콘티', state['error'])
+        quote = self.service.quote(self.pid)
+        self.assertEqual((quote['uncertain'], quote['failed'], len(quote['keys'])), (0, 0, 2))
+        self.fal.submit = FakeFal(None).submit
+        self.service.start(self.pid, {'confirmUsd': quote['usd']})  # not blocked: nothing waits on fal
+
+    def test_a_failed_generation_is_recorded_and_can_be_made_again(self):
+        self.fal.status = lambda url: {'status': 'FAILED', 'error': 'moderation'}
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']}))
+        self.assertEqual(state['status'], 'failed')
+        first = self.character_keys()[0]
+        record = self.studio.store.get(self.pid)['voice']['lines'][first]
+        self.assertEqual((record['source'], record['request']['requestId']), ('tts_failed', 'req-1'))
+        self.assertIn('moderation', record['error'])
+        quote = self.service.quote(self.pid)
+        self.assertEqual((quote['pending'], quote['uncertain'], quote['failed']), (0, 0, 1))
+        self.assertEqual([a['key'] for a in quote['attention']], [first])
+        self.assertEqual(len(quote['keys']), 1)  # the failed line is never quoted (and paid) again by itself
+        self.service.release(self.pid, {'key': first})
+        self.assertEqual(len(self.service.quote(self.pid)['keys']), 2)
+        self.assertEqual(len(self.fal.submitted), 1)
+
+    def test_fetch_keeps_going_past_a_line_that_failed_for_good(self):
+        first, second = self.pending_both()
+        original = self.fal.result
+        self.fal.result = lambda url: {} if url.endswith('req-1') else original(url)
+        state = self.run_job(self.service.fetch(self.pid, {}))
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn('1줄은 가져오지 못했어요', state['error'])
+        lines = self.studio.store.get(self.pid)['voice']['lines']
+        self.assertEqual((lines[first]['source'], lines[second]['source']), ('tts_failed', 'tts'))
+        quote = self.service.quote(self.pid)
+        self.assertEqual((quote['pending'], quote['failed']), (0, 1))
+        self.assertEqual(self.fal.submitted, [])  # collecting never submits
+
+    def test_a_lost_request_is_failed_not_fetched_forever(self):
+        self.pending_both()
+        def gone(url):
+            raise FalError('fal.ai에서 요청을 찾지 못했어요.', code='fal_not_found')
+        self.fal.status = gone
+        state = self.run_job(self.service.fetch(self.pid, {}))
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn('2줄은 가져오지 못했어요', state['error'])
+        self.assertEqual(self.service.quote(self.pid)['failed'], 2)
+
+    def test_an_uncertain_line_rewritten_since_can_still_be_released(self):
+        # The release buttons used to come from the current script, so a rewritten uncertain line blocked TTS for good.
+        def lost(endpoint, body):
+            raise FalError('fal.ai에 연결하지 못했어요.', code='fal_network', uncertain=True)
+        self.fal.submit = lost
+        self.run_job(self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']}))
+        old = self.character_keys()[0]
+        self.studio.store.mutate(self.pid, lambda p: p['scenes'][0].update(script=p['scenes'][0]['script'].replace('기둥을 세웠어요', '기둥을 두 개 세웠어요')))
+        self.assertNotIn(old, self.character_keys())
+        quote = self.service.quote(self.pid)
+        self.assertEqual([(a['key'], a['state']) for a in quote['attention']], [(old, 'tts_submitting')])
+        self.service.release(self.pid, {'key': old})
+        self.assertEqual(self.service.quote(self.pid)['uncertain'], 0)
+
     def test_lost_connection_is_recovered_without_resubmitting(self):
         self.fal.fail_status = 1
         state = self.run_job(self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']}))

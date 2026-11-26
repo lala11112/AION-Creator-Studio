@@ -15,7 +15,8 @@ export type EpisodeContext = {
   createProject: () => Promise<void>;
   /** Move to a step; pass the project an action just returned, since React state updates later. */
   go: (step: Step, latest?: EpisodeProject | null) => void;
-  openSettings: () => void;
+  /** Open advanced settings; `then` runs when the dialog closes (e.g. to re-read a quote after a key was saved). */
+  openSettings: (then?: () => void) => void;
 };
 
 export default function EpisodeApp() {
@@ -41,6 +42,12 @@ export default function EpisodeApp() {
       .catch((e) => setError((e as Error).message));
   }, [open]);
 
+  const afterSettings = useRef<(() => void) | null>(null);
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    afterSettings.current?.();
+    afterSettings.current = null;
+  };
   const current = useRef<string | null>(null);
   useEffect(() => {
     current.current = project?.id ?? null;
@@ -65,7 +72,10 @@ export default function EpisodeApp() {
   const context: EpisodeContext = {
     project, settings, setProject, reload, createProject,
     go: (s, latest) => canEnter(s, latest === undefined ? project : latest) && setStep(s),
-    openSettings: () => setSettingsOpen(true),
+    openSettings: (then) => {
+      afterSettings.current = then ?? null;
+      setSettingsOpen(true);
+    },
   };
   const topic = episodeOf(project).topic;
   return (
@@ -93,8 +103,8 @@ export default function EpisodeApp() {
       {error && <div className="ep-error" role="alert">{error}</div>}
       <StepView step={step} context={context} />
       {settingsOpen && (
-        <AdvancedSettings settings={settings} onClose={() => setSettingsOpen(false)}
-          onSaved={(s) => { setBoot({ ...boot, settings: s }); setSettingsOpen(false); }} />
+        <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings}
+          onSaved={(s) => { setBoot({ ...boot, settings: s }); closeSettings(); }} />
       )}
     </div>
   );

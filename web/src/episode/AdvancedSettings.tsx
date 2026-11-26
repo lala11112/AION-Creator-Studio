@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Settings } from "../types";
+import type { VoiceLine } from "./episodeTypes";
 
 type Paths = { gameProjectPath: string; styleDocPath: string; mediaRoot: string; obsScene: string };
 export type EpisodeSettings = Settings & Partial<Paths> & { previewCheck?: boolean; ttsModel?: string; ttsVoices?: Record<string, string> };
@@ -17,8 +18,12 @@ const FIELDS: { key: keyof Paths; label: string; hint: string; example: string }
   { key: "obsScene", label: "개발 과정 녹화용 OBS 장면", hint: "AI가 게임을 고칠 때 이 장면으로 바꿔 녹화하고 끝나면 원래 장면으로 돌려요. 개발 과정 컷이 있으면 꼭 정해야 해요", example: "AION 개발 녹화" },
 ];
 
+type FalKey = { connected: boolean; last4?: string };
+
 /** Advanced settings: connection paths and the way back to the previous screens. Hidden from the main flow. */
-export default function AdvancedSettings({ settings, onClose, onSaved }: { settings: EpisodeSettings; onClose: () => void; onSaved: (s: EpisodeSettings) => void }) {
+export default function AdvancedSettings({ settings, projectId, onClose, onSaved }: {
+  settings: EpisodeSettings; projectId?: string | null; onClose: () => void; onSaved: (s: EpisodeSettings) => void;
+}) {
   const [paths, setPaths] = useState<Paths>({
     gameProjectPath: settings.gameProjectPath ?? "",
     styleDocPath: settings.styleDocPath ?? "",
@@ -27,8 +32,21 @@ export default function AdvancedSettings({ settings, onClose, onSaved }: { setti
   });
   const [previewCheck, setPreviewCheck] = useState(settings.previewCheck !== false);
   const [ttsModel, setTtsModel] = useState(settings.ttsModel ?? TTS_MODELS[0].id);
-  const [claudeVoice, setClaudeVoice] = useState(settings.ttsVoices?.Claude ?? "");
+  // One voice per character speaker: the open episode's speakers (the server's rule) plus any saved before.
+  const [voices, setVoices] = useState<Record<string, string>>({ ...(settings.ttsVoices ?? {}) });
+  const [speakers, setSpeakers] = useState<string[]>(Object.keys(settings.ttsVoices ?? {}));
+  const [falKey, setFalKey] = useState("");
+  const [fal, setFal] = useState<FalKey | null>(null);
   const [error, setError] = useState("");
+  useEffect(() => {
+    api<FalKey>("/api/fal").then(setFal).catch(() => undefined);
+    if (!projectId) return;
+    api<{ lines: VoiceLine[] }>(`/api/projects/${encodeURIComponent(projectId)}/voice`)
+      .then((v) => setSpeakers((known) => [...new Set([...v.lines.filter((l) => !l.mine).map((l) => l.speaker), ...known])]))
+      .catch(() => undefined);
+  }, [projectId]);
+  const shownSpeakers = speakers.length ? speakers : ["Claude"];
+  const modelChanged = ttsModel !== (settings.ttsModel ?? TTS_MODELS[0].id) && Object.values(voices).some((v) => v.trim());
   const first = useRef<HTMLInputElement>(null);
   // The parent passes a new onClose on every render; keyed on it, a background reload would pull focus back here.
   const onCloseRef = useRef(onClose);
@@ -43,10 +61,17 @@ export default function AdvancedSettings({ settings, onClose, onSaved }: { setti
   }, []);
   async function save() {
     try {
-      const ttsVoices = { ...(settings.ttsVoices ?? {}) };
-      if (claudeVoice.trim()) ttsVoices.Claude = claudeVoice.trim();
-      else delete ttsVoices.Claude;
+      const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));
       onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, ...paths, previewCheck, ttsModel, ttsVoices }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  async function saveKey() {
+    setError("");
+    try {
+      setFal(await api<FalKey>("/api/fal/key", "PUT", { key: falKey.trim() }));
+      setFalKey("");
     } catch (e) {
       setError((e as Error).message);
     }
@@ -67,17 +92,31 @@ export default function AdvancedSettings({ settings, onClose, onSaved }: { setti
           <input type="checkbox" checked={previewCheck} onChange={(e) => setPreviewCheck(e.target.checked)} />
           장면마다 6초 미리보기를 보고 정하기
         </label>
-        <div className="ep-row">
-          <label className="ep-field" style={{ flex: 1 }}>
-            캐릭터 TTS 모델
-            <select value={ttsModel} onChange={(e) => setTtsModel(e.target.value)}>
-              {TTS_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          </label>
-          <label className="ep-field" style={{ flex: 1 }}>
-            Claude 목소리
-            <input value={claudeVoice} placeholder={TTS_MODELS.find((m) => m.id === ttsModel)?.hint} onChange={(e) => setClaudeVoice(e.target.value)} />
-          </label>
+        <label className="ep-field">
+          캐릭터 TTS 모델
+          <select value={ttsModel} onChange={(e) => setTtsModel(e.target.value)}>
+            {TTS_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+          {modelChanged && <small className="ep-warn">목소리 이름은 모델마다 달라요. 아래 이름이 바꾼 모델의 목소리인지 확인해 주세요.</small>}
+        </label>
+        <div className="ep-voices">
+          {shownSpeakers.map((s) => (
+            <label className="ep-field" key={s}>
+              {s} 목소리
+              <input value={voices[s] ?? ""} placeholder={TTS_MODELS.find((m) => m.id === ttsModel)?.hint}
+                onChange={(e) => setVoices({ ...voices, [s]: e.target.value })} />
+            </label>
+          ))}
+        </div>
+        <div className="ep-field">
+          <label htmlFor="ep-fal-key">fal.ai 키 (캐릭터 TTS·AI 영상)</label>
+          <div className="ep-row">
+            <input id="ep-fal-key" type="password" autoComplete="off" style={{ flex: 1 }} value={falKey}
+              placeholder={fal?.connected ? `연결됨 · 끝자리 ${fal.last4 ?? ""}` : "fal.ai 대시보드에서 만든 API 키"}
+              onChange={(e) => setFalKey(e.target.value)} />
+            <button className="ep-btn ghost" disabled={!falKey.trim()} onClick={saveKey}>키 저장</button>
+          </div>
+          <small>키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
         </div>
         {error && <div className="ep-error" role="alert">{error}</div>}
         <div className="ep-row">
