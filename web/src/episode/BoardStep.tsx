@@ -21,6 +21,14 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const following = useRef("");
+  // The poll stops when the board unmounts; coming back mounts a new board that picks the job up again.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const path = (action: string) => `/api/projects/${encodeURIComponent(project.id)}/${action}`;
 
   const load = () => api<Production>(path("production")).then((p) => {
@@ -45,8 +53,9 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
         await context.reload(project.id).catch(() => null);
       }
       if (state.status === "queued" || state.status === "running") await wait(1500);
-    } while (state.status === "queued" || state.status === "running");
+    } while (mounted.current && (state.status === "queued" || state.status === "running"));
     following.current = "";
+    if (!mounted.current) return;
     setJob(null);
     if (state.status === "failed") setError(state.error || "제작이 멈췄어요.");
     await context.reload(project.id);
@@ -64,6 +73,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       follow(started.id);
     } catch (e) {
       setError((e as Error).message);
+      // A refused start can still have changed records (an interrupted commit comes back as a preview to decide on).
+      await context.reload(project.id).catch(() => null);
     } finally {
       setBusy(false);
     }

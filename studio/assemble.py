@@ -176,7 +176,8 @@ class EpisodeAssembler:
             label = CARD_LABELS.get(cut['kind'], '화면') if cut else '화면'
             direction = wrap_text((cut or {}).get('content', ''), font, CARD_FONT_SIZE, CARD_WIDTH, CARD_LINES)
             card.write_text('\n'.join([f'준비 중 · {label}', *direction]), encoding='utf-8')
-            text = (f"drawtext=fontfile='{Path(font).relative_to(work).as_posix()}':textfile='{card.name}':fontcolor=white:"
+            # expansion=none: the card prints the cut text as written ("체력 50%" would otherwise fail the render).
+            text = (f"drawtext=fontfile='{Path(font).relative_to(work).as_posix()}':textfile='{card.name}':expansion=none:fontcolor=white:"
                     f"fontsize={CARD_FONT_SIZE}:line_spacing=18:x=(w-text_w)/2:y=(h-text_h)/2")
             self._ffmpeg(['-f', 'lavfi', '-i', f'color=c=0x2b2540:s={WIDTH}x{HEIGHT}:r={FPS}', *silence,
                           '-vf', text, '-map', '0:v', '-map', '1:a', *out], work, cancel)

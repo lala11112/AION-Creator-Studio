@@ -178,7 +178,7 @@ class BuildService:
                 failure = '\n'.join(x for x in (tests.get('error'), tests.get('failures')) if x)
             else:
                 error = '테스트를 두 번 다 통과하지 못했어요. ' + (tests.get('error') or '')
-        except (AIError, Invalid, RuntimeError) as exc:
+        except Exception as exc:  # every failure (OSError, a CLI timeout...) takes the same stash + needs_check path
             error = str(exc)
         finally:
             if started is not None:

@@ -155,6 +155,18 @@ class EpisodeRenderTest(unittest.TestCase):
                  max(max(row) for row in rows[:CARD_MARGIN]), max(max(row) for row in rows[-CARD_MARGIN:]))
         self.assertLess(max(edges), 128, edges)  # only the dark background in the margins on every side
 
+    def test_a_card_prints_percent_signs_as_written(self):
+        # drawtext expands '%' sequences by default, so a direction like "체력 50%" used to fail the whole render.
+        work = self.root / 'work'
+        work.mkdir()
+        font = work / 'fonts' / 'selected.ttf'
+        font.parent.mkdir()
+        font.write_bytes(PRETENDARD.read_bytes())
+        card = work / 'card.mp4'
+        cut = {'kind': 'file', 'content': '체력 50% · 100%{pts} 남음', 'footage': None}
+        self.studio.assembly._cut(card, cut, 2 / FPS, font, work, threading.Event())
+        self.assertTrue(card.is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

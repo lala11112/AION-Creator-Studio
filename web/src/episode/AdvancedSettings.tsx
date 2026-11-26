@@ -14,7 +14,7 @@ const FIELDS: { key: keyof Paths; label: string; hint: string; example: string }
   { key: "gameProjectPath", label: "게임 프로젝트 폴더", hint: "Docs/PROJECT_STATUS.md가 있는 시리즈 게임 폴더", example: "C:\\Users\\a0102\\Documents\\Haijak\\Projects\\HaijakSoulslikeHome" },
   { key: "styleDocPath", label: "채널 스타일 문서", hint: "AI가 대본을 쓸 때 지키는 채널 기준", example: "C:\\Users\\a0102\\Documents\\Haijak\\Projects\\HaijakYoutube\\docs\\HAIJAK_VIDEO_STYLE_LEARNING.md" },
   { key: "mediaRoot", label: "미디어 폴더", hint: "녹화·녹음·완성 영상을 두는 곳", example: "D:\\HaijakMedia\\Projects\\HaijakSoulslikeHome" },
-  { key: "obsScene", label: "개발 과정 녹화용 OBS 장면", hint: "AI가 게임을 고칠 때 이 장면으로 바꿔 녹화하고 끝나면 원래 장면으로 돌려요. 비우면 지금 장면 그대로", example: "AION 개발 녹화" },
+  { key: "obsScene", label: "개발 과정 녹화용 OBS 장면", hint: "AI가 게임을 고칠 때 이 장면으로 바꿔 녹화하고 끝나면 원래 장면으로 돌려요. 개발 과정 컷이 있으면 꼭 정해야 해요", example: "AION 개발 녹화" },
 ];
 
 /** Advanced settings: connection paths and the way back to the previous screens. Hidden from the main flow. */
@@ -30,12 +30,17 @@ export default function AdvancedSettings({ settings, onClose, onSaved }: { setti
   const [claudeVoice, setClaudeVoice] = useState(settings.ttsVoices?.Claude ?? "");
   const [error, setError] = useState("");
   const first = useRef<HTMLInputElement>(null);
+  // The parent passes a new onClose on every render; keyed on it, a background reload would pull focus back here.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     first.current?.focus();
-    const close = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const close = (e: KeyboardEvent) => e.key === "Escape" && onCloseRef.current();
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
+  }, []);
   async function save() {
     try {
       const ttsVoices = { ...(settings.ttsVoices ?? {}) };

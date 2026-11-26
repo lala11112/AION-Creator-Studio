@@ -39,6 +39,11 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
   useEffect(() => {
     if (!dirty) setEdit(context.project);
   }, [context.project, dirty]);
+  // The desktop close dialog warns about unsaved edits only when the shell knows about them.
+  useEffect(() => {
+    window.aionDesktop?.setDirty(dirty);
+    return () => window.aionDesktop?.setDirty(false);
+  }, [dirty]);
   if (!edit) return null;
   const episode = episodeOf(edit);
   const scenes = edit.scenes;

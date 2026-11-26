@@ -11,10 +11,12 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from studio.fal import FalVideoService
+from studio.fal import FalVideoService, estimate_usd
 from studio.server import Studio, make_server
 
 KEY = 'key_routeTest0123456789abcdefgh9876'
+# The route checks the client's estimate against today's price; pricing itself is pinned in test_fal.py.
+PRICE = estimate_usd('fast', '768P', 5)
 SUBMIT = {'request_id': 'r-route', 'status_url': 'https://queue.fal.run/minimax/h3-max-turbo/requests/r-route/status',
           'response_url': 'https://queue.fal.run/minimax/h3-max-turbo/requests/r-route',
           'cancel_url': 'https://queue.fal.run/minimax/h3-max-turbo/requests/r-route/cancel', 'queue_position': 0}
@@ -148,7 +150,7 @@ class FalRouteTests(unittest.TestCase):
         self.assertEqual(self.studio.store.get(pid).get('aiVideoGenerations', []), [])
         self.assertEqual(self.fake.methods, [])
 
-        body['estimatedUsd'] = 0.13
+        body['estimatedUsd'] = PRICE
         status, data = self.request('POST', f'/api/projects/{pid}/video-generations', body)
         self.assertEqual(status, 202)
         started = json.loads(data)
@@ -170,7 +172,7 @@ class FalRouteTests(unittest.TestCase):
         scene = {'id': 'sc-' + pid[:6], 'title': '장면', 'script': '대본', 'duration': 5, 'included': True,
                  'imageAssetId': asset['id'], 'storyboards': [], 'captions': []}
         self.studio.store.mutate(pid, lambda p: p.update(scenes=[scene]))
-        body = {'model': 'fast', 'resolution': '768P', 'durationSec': 5, 'prompt': '문을 연다', 'estimatedUsd': 0.13,
+        body = {'model': 'fast', 'resolution': '768P', 'durationSec': 5, 'prompt': '문을 연다', 'estimatedUsd': PRICE,
                 'sceneId': scene['id'], 'imageAssetId': asset['id'], 'boardId': None, 'requestKey': 'route-' + pid[:12]}
         return pid, scene['id'], body
 
