@@ -366,12 +366,13 @@ class BuildFlowTest(unittest.TestCase):
         self.assertFalse((self.repo / 'pillar.txt').exists())
 
     def test_rejected_commit_keeps_the_attempt_and_the_game_clean(self):
-        # Review finding: a failing commit hook left staged changes and a scene stuck 'running'.
-        hook = self.repo / '.git' / 'hooks' / 'pre-commit'
-        hook.write_text('#!/bin/sh\necho no >&2\nexit 1\n', encoding='utf-8')
+        # Review finding: a failing commit left staged changes and a scene stuck 'running'. Repository hooks no
+        # longer run for AION's git (test_gamegit), so the failure (e.g. no git identity) is made at the commit.
+        from unittest.mock import patch
         self.game.plans = [self.game.write('pillar.txt')]
         self.game.test_results = [PASS]
-        self.run_job(self.service.start(self.pid, {}))
+        with patch('studio.build.commit_all', side_effect=Invalid('git 작업에 실패했어요: Please tell me who you are')):
+            self.run_job(self.service.start(self.pid, {}))
         record = self.scene('s1')
         self.assertEqual(record['status'], 'needs_check')
         self.assertIn('커밋', record['error'])
@@ -400,6 +401,31 @@ class BuildFlowTest(unittest.TestCase):
         self.run_job(self.service.start(self.pid, {}))
         self.assertTrue(seen['recording']['startedEpoch'])
         self.assertEqual(seen['recording']['previousScene'], '평소 장면')
+
+    def test_a_change_to_git_config_or_hooks_is_never_committed(self):
+        # Security review: AION committed whatever the agent left, including git settings that run programs.
+        def plant():
+            (self.repo / '.git' / 'hooks' / 'post-checkout').write_text('#!/bin/sh\necho x\n', encoding='utf-8')
+            return self.game.write('pillar.txt')()
+        self.game.plans = [plant]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual(record['status'], 'needs_check')
+        self.assertIn('.git/hooks', record['error'])
+        self.assertEqual(head(self.repo), self.start)
+
+    def test_zero_tests_run_is_not_a_pass(self):
+        # Red team: deleting or disabling the tests gave 0 passed / 0 failed, which AION committed.
+        none = {'ok': True, 'passed': 0, 'failed': 0, 'error': '', 'failures': ''}
+        self.game.plans = [self.game.write('pillar.txt'), self.game.write('pillar.txt', 'y')]
+        self.game.test_results = [none, none]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual(record['status'], 'needs_check')
+        self.assertIn('0개', record['error'])
+        self.assertIn('하나도 실행되지 않았어요', self.game.prompts[1])
+        self.assertEqual(head(self.repo), self.start)
 
     def test_a_preview_left_by_a_removed_scene_does_not_block_production(self):
         # API review: the board only shows current scenes, so an orphaned preview blocked [제작 시작] for good.

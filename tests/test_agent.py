@@ -70,8 +70,10 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(argv[argv.index('--mcp-config') + 1], str(self.mcp))
         allowed = argv[argv.index('--allowedTools') + 1]
         self.assertEqual(allowed, ','.join(ALLOWED_TOOLS))
-        self.assertNotIn('git commit', allowed)
-        self.assertNotIn('Bash,', allowed + ',')
+        self.assertNotIn('Bash', allowed)  # not even read-only git: `git log --output=<path>` writes any file
+        self.assertEqual(argv[argv.index('--disallowedTools') + 1], 'Bash')
+        # The user's own defaultMode (auto, bypass...) must not widen what the agent may do.
+        self.assertEqual(argv[argv.index('--permission-mode') + 1], 'dontAsk')
         # The user's global hooks (memory, auto-commit, ...) must not run inside AION's agent (review finding).
         settings = Path(argv[argv.index('--settings') + 1])
         self.assertEqual(json.loads(settings.read_text(encoding='utf-8')), {'disableAllHooks': True})

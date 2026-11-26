@@ -2,16 +2,21 @@
 
 Never pushes and never resets: undoing a scene is a new revert commit, a failed attempt is kept in git stash.
 """
+import hashlib
 import subprocess
+from pathlib import Path
 
 from .store import Invalid
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# The game agent can write anywhere in the repository, .git included. AION's own git must never run what it
+# planted there: no hooks (NUL holds none and nothing can be written under it), no fsmonitor, no signing program.
+SAFE = ('-c', 'core.hooksPath=NUL', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false')
 
 
 def _git(repo, *args, check=True):
     try:
-        done = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, encoding='utf-8',
+        done = subprocess.run(['git', *SAFE, '-C', str(repo), *args], capture_output=True, text=True, encoding='utf-8',
                               errors='replace', timeout=120, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Invalid('git을 실행하지 못했어요. git이 설치돼 있는지 확인해 주세요.') from exc
@@ -35,8 +40,26 @@ def commit_all(repo, message):
     _git(repo, 'add', '-A')
     if _git(repo, 'diff', '--cached', '--quiet', check=False).returncode == 0:
         return None
-    _git(repo, 'commit', '-q', '-m', message)
+    _git(repo, 'commit', '-q', '--no-verify', '-m', message)
     return head(repo)
+
+
+def config_fingerprint(repo):
+    """What git would run on its own: .git/config (filters, fsmonitor, signing...) and the hooks folder.
+
+    Taken before the agent runs and compared before AION commits, so a change the agent made there is never
+    committed over silently. None when the repository has no plain .git folder (a worktree or submodule)."""
+    git_dir = Path(repo) / '.git'
+    if not git_dir.is_dir():
+        return None
+    digest = hashlib.sha256()
+    config = git_dir / 'config'
+    digest.update(config.read_bytes() if config.is_file() else b'')
+    hooks = git_dir / 'hooks'
+    for path in sorted(hooks.glob('*')) if hooks.is_dir() else []:
+        if path.is_file() and not path.name.endswith('.sample'):
+            digest.update(path.name.encode('utf-8') + b'\0' + path.read_bytes())
+    return digest.hexdigest()
 
 
 def revert(repo, sha):

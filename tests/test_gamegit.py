@@ -34,6 +34,18 @@ class GameGitTest(unittest.TestCase):
         (self.repo / 'new.txt').write_text('새 파일', encoding='utf-8')
         self.assertFalse(is_clean(self.repo))
 
+    def test_aion_git_never_runs_hooks_planted_in_the_game_repo(self):
+        # Security review: the game agent can write .git/hooks, and AION's own commit and stash ran them.
+        marker = Path(self.temp.name) / 'hook-ran.txt'
+        for hook in ('pre-commit', 'post-commit', 'reference-transaction'):
+            (self.repo / '.git' / 'hooks' / hook).write_text(f'#!/bin/sh\necho {hook} >> "{marker.as_posix()}"\n',
+                                                            encoding='utf-8', newline='\n')
+        (self.repo / 'a.txt').write_text('바뀜\n', encoding='utf-8')
+        commit_all(self.repo, 'AION 장면 1')
+        (self.repo / 'b.txt').write_text('실패한 시도\n', encoding='utf-8')
+        stash_attempt(self.repo, 'AION 실패한 시도')
+        self.assertFalse(marker.exists(), marker.read_text(encoding='utf-8') if marker.exists() else '')
+
     def test_commit_all_with_korean_message(self):
         (self.repo / 'a.txt').write_text('바뀜\n', encoding='utf-8')
         (self.repo / 'b.txt').write_text('추가\n', encoding='utf-8')

@@ -1,7 +1,8 @@
 """Claude Code (headless, the user's subscription) as the game-implementing agent.
 
-AION hands it its own MCP config (unityMCP only) and a short tool allowlist: it may read, edit and drive Unity,
-but cannot commit, push, run other shell commands or touch OBS.
+AION hands it its own MCP config (unityMCP only), a short tool allowlist and no shell (dontAsk denies the rest):
+it may read, edit and drive Unity, but cannot run git or other commands, or touch OBS. AION's git ignores hooks
+and refuses to commit when the agent changed .git/config or .git/hooks (gamegit.py).
 """
 import json
 import queue
@@ -15,8 +16,10 @@ from .ai import AIError
 from .store import Invalid
 from .subscriptions import CLAUDE_EXE, NO_WINDOW, _stop_tree, clean_env
 
-ALLOWED_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'mcp__unityMCP',
-                 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)']
+# No shell at all: even read-only git can write any file (`git log --output=...`). AION gives the agent the recent
+# commits in the work order and does all git itself.
+ALLOWED_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'mcp__unityMCP']
+DISALLOWED_TOOLS = ['Bash']
 MENU_PREFIX = '하이작/'
 
 
@@ -80,7 +83,9 @@ def run_claude(prompt, cwd, *, mcp_config_path, command=None, timeout=2400, canc
     settings.write_text(json.dumps({'disableAllHooks': True}), encoding='utf-8')
     args = [*(command or [str(CLAUDE_EXE)]), '-p', '--output-format', 'stream-json', '--verbose',
             '--strict-mcp-config', '--mcp-config', str(mcp_config_path), '--settings', str(settings),
-            '--allowedTools', ','.join(ALLOWED_TOOLS), '--max-turns', str(max_turns)]
+            '--allowedTools', ','.join(ALLOWED_TOOLS), '--disallowedTools', ','.join(DISALLOWED_TOOLS),
+            # dontAsk: anything not listed is denied, whatever defaultMode the user's own settings choose.
+            '--permission-mode', 'dontAsk', '--max-turns', str(max_turns)]
     try:
         process = subprocess.Popen(args, cwd=str(cwd), env=clean_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',

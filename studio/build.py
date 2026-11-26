@@ -16,7 +16,7 @@ from .ai import AIError
 from .capture import (register_capture, submit_capture, submit_tests, unity_project_open, unity_root,
                       unity_window_minimized, wait_capture)
 from .episode import episode_of
-from .gamegit import commit_all, head, is_clean, revert, stash_attempt
+from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
 from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
 from .series import series_context
 from .store import Invalid, atomic_json, now
@@ -176,6 +176,7 @@ class BuildService:
 
         recorder = self.tools.obs(self.settings.get('obsScene') or '') if has_dev(scene) else None
         started, result, tests, error, failure = None, None, None, None, ''
+        git_config = config_fingerprint(game)  # compared before AION commits the agent's work
         try:
             if recorder:
                 started = recorder.start()
@@ -191,11 +192,13 @@ class BuildService:
                                           mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT)
                 on_event(time.time(), 'tests', 'AION이 유니티 테스트를 돌려요')
                 tests = self.tools.wait(str(game), self.tools.submit_tests(str(game)), timeout=TESTS_TIMEOUT, cancel=cancel)
-                if tests.get('ok'):
+                # AION's own verdict: zero tests run is not a pass (deleting or disabling them must not commit).
+                if tests.get('ok') and (tests.get('passed') or 0) > 0:
                     break
-                failure = '\n'.join(x for x in (tests.get('error'), tests.get('failures')) if x)
+                failure = '\n'.join(x for x in (tests.get('error'), tests.get('failures')) if x) or \
+                    '테스트가 하나도 실행되지 않았어요. 테스트를 지우거나 끄지 말고 게임을 고쳐 주세요.'
             else:
-                error = '테스트를 두 번 다 통과하지 못했어요. ' + (tests.get('error') or '')
+                error = '테스트를 두 번 다 통과하지 못했어요. ' + (tests.get('error') or ('실행된 테스트가 0개예요.' if tests.get('ok') else ''))
         except Exception as exc:  # every failure (OSError, a CLI timeout...) takes the same stash + needs_check path
             error = str(exc)
         finally:
@@ -208,6 +211,9 @@ class BuildService:
                     recording = {'path': None, 'startedAt': started['startedAt'], 'error': str(exc)}
                 self._put(project_id, scene_id, recording=recording)
         commit = None
+        if not error and config_fingerprint(game) != git_config:
+            error = ('AI가 게임의 git 설정(.git/config 또는 .git/hooks)을 바꿔서 커밋하지 않았어요. '
+                     '바뀐 내용을 직접 확인하고 되돌린 뒤 다시 시도해 주세요.')
         if not error:
             try:
                 commit = commit_all(game, f'AION {label}: {scene.get("title", "")}')

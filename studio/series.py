@@ -6,8 +6,10 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def _git(game, *args):
+    # Same isolation as gamegit: nothing the game repository configures is run by AION's read-only checks.
     try:
-        done = subprocess.run(['git', '-C', str(game), *args], capture_output=True, text=True, encoding='utf-8',
+        done = subprocess.run(['git', '-c', 'core.hooksPath=NUL', '-c', 'core.fsmonitor=false', '-C', str(game), *args],
+                              capture_output=True, text=True, encoding='utf-8',
                               errors='replace', timeout=10, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         return None
