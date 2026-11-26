@@ -151,8 +151,12 @@ class ProjectStore:
         for path in (self.root / 'projects').glob('*/project.json'):
             try:
                 project = self.get(path.parent.name)
+                episode = project.get('episode') or {}
                 result.append({k: project[k] for k in ('id', 'title', 'mode', 'revision', 'updatedAt')}
-                              | {'sceneCount': len(project['scenes']), 'exportCount': len(project['exports'])})
+                              | {'sceneCount': len(project['scenes']), 'exportCount': len(project['exports']),
+                                 # Where the episode flow stands, for the series screen's episode list.
+                                 'episode': {'topic': (episode.get('topic') or {}).get('title'), 'recipe': bool(episode.get('recipe')),
+                                             'confirmed': bool(episode.get('confirmedAt'))}})
             except Invalid:
                 continue
         return sorted(result, key=lambda p: p['updatedAt'], reverse=True)

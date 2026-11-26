@@ -162,6 +162,9 @@ export type Summary = {
   mode: "script" | "highlight";
   updatedAt: string;
   sceneCount?: number;
+  exportCount?: number;
+  /** studio/store.py list(): where the episode flow stands. */
+  episode?: { topic: string | null; recipe: boolean; confirmed: boolean };
 };
 export type Settings = {
   uiFontFamily?: string;

@@ -13,6 +13,8 @@ export type EpisodeContext = {
   /** Reload the open project; with an id, only while that project is still the open one. */
   reload: (id?: string) => Promise<EpisodeProject | null>;
   createProject: () => Promise<void>;
+  /** Reopen an earlier episode and remember it as the one to continue. */
+  openProject: (id: string) => Promise<void>;
   /** Move to a step; pass the project an action just returned, since React state updates later. */
   go: (step: Step, latest?: EpisodeProject | null) => void;
   /** Open advanced settings; `then` runs when the dialog closes (e.g. to re-read a quote after a key was saved). */
@@ -70,10 +72,18 @@ export default function EpisodeApp() {
     setStep("topic");
   }
 
+  async function openProject(id: string) {
+    if (!boot) return;
+    const loaded = await open(id);
+    const settings = await api<EpisodeSettings>("/api/settings", "PUT", { provider: boot.settings.provider, lastProjectId: id });
+    setBoot({ ...boot, settings });
+    setStep(firstOpenStep(loaded));
+  }
+
   if (!boot) return <div className="ep-app"><p className="ep-muted">{error || "불러오는 중이에요…"}</p></div>;
   const settings = boot.settings as EpisodeSettings;
   const context: EpisodeContext = {
-    project, settings, setProject, reload, createProject,
+    project, settings, setProject, reload, createProject, openProject,
     go: (s, latest) => {
       if (!canEnter(s, latest === undefined ? project : latest)) return;
       const guard = leaveGuard.current;

@@ -80,6 +80,11 @@ body {
 .ep-series-card { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: center; max-width: 980px; margin: 24px auto 0; }
 .ep-series-body h1 { margin: 0 0 6px; font-size: 30px; font-weight: 900; }
 .ep-series-body ul { margin: 6px 0 12px; padding-left: 20px; font-weight: 600; line-height: 1.6; }
+.ep-episodes { max-width: 980px; margin: 16px auto 0; }
+.ep-episodes h2 { margin: 0 0 8px; }
+.ep-episode-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ep-episode { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 14px; background: var(--soft); }
+.ep-episode-title { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .ep-warning { background: #fff; border: 2px dashed var(--ink); border-radius: 12px; padding: 8px 12px; font-weight: 700; }
 .ep-link { font: inherit; font-weight: 800; color: #4a3bc7; background: none; border: none; text-decoration: underline; cursor: pointer; }
 

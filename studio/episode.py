@@ -121,6 +121,9 @@ class EpisodeService:
                     topic = next((t for t in ep['topicCandidates'] if t['id'] == data.get('candidateId')), None)
                     if not topic:
                         raise Invalid('주제 카드를 다시 골라 주세요.')
+                # An episode still named by the flow takes its topic's title, so the episode list tells them apart.
+                if project.get('title') in ('새 편', (ep.get('topic') or {}).get('title')):
+                    project['title'] = topic['title'][:160]
                 ep.update(topic=copy.deepcopy(topic), recipeSuggestion=None, confirmedAt=None)
             return self._set(project_id, choose)
         if action == 'recipe-apply':

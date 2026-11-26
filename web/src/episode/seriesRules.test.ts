@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { seriesSummary } from "./seriesRules";
+import type { Summary } from "../types";
+import { episodeStage, seriesSummary } from "./seriesRules";
+
+describe("episodeStage", () => {
+  const base: Summary = { id: "p", title: "새 편", mode: "script", updatedAt: "2026-11-26T00:00:00Z" };
+  it("follows the episode flow and calls an exported episode finished", () => {
+    expect(episodeStage(base)).toEqual({ label: "주제 고르는 중", finished: false });
+    expect(episodeStage({ ...base, episode: { topic: "공격력 999", recipe: false, confirmed: false } }).label).toBe("레시피 정하는 중");
+    expect(episodeStage({ ...base, episode: { topic: "공격력 999", recipe: true, confirmed: false } }).label).toBe("대본·화면 쓰는 중");
+    expect(episodeStage({ ...base, episode: { topic: "공격력 999", recipe: true, confirmed: true } }).label).toBe("제작·목소리 단계");
+    expect(episodeStage({ ...base, exportCount: 2 })).toEqual({ label: "완성 영상 2개", finished: true });
+  });
+});
 
 describe("seriesSummary", () => {
   it("keeps the first meaningful lines without headings or links", () => {

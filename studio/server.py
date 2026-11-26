@@ -684,6 +684,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.json({'profiles': app.profiles.summaries(), 'activeId': app.settings.get('activeChannelProfileId', '')})
                 if len(parts) == 4 and parts[2] == 'profiles':
                     return self.json(app.profiles.get(parts[3]))
+            if parts == ['api', 'projects'] and method == 'GET':
+                return self.json({'projects': store.list()})
             if parts == ['api', 'projects'] and method == 'POST':
                 data = self.data()
                 return self.json(app.new_project(data.get('title', ''), data.get('mode')))

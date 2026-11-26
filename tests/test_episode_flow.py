@@ -132,6 +132,18 @@ class EpisodeFlowTest(unittest.TestCase):
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True}))
         self.assertNotEqual(self.project()['scenes'][0]['id'], scene['id'])
 
+    def test_an_episode_named_by_the_flow_takes_its_topic_title(self):
+        # Every episode was '새 편', so the list of earlier episodes could not tell them apart.
+        pid = self.studio.new_project('새 편', 'script')['id']
+        self.studio.episode.apply(pid, 'topic-apply', {'custom': '공격력 999'})
+        self.assertEqual(self.studio.store.get(pid)['title'], '공격력 999')
+        self.studio.episode.apply(pid, 'topic-apply', {'custom': '체력 1'})
+        self.assertEqual(self.studio.store.get(pid)['title'], '체력 1')  # still named by the flow
+        summary = next(p for p in self.studio.store.list() if p['id'] == pid)
+        self.assertEqual(summary['episode'], {'topic': '체력 1', 'recipe': False, 'confirmed': False})
+        self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '다른 주제'})
+        self.assertEqual(self.studio.store.get(self.pid)['title'], '편')  # a title the user chose stays
+
     def test_redraft_waits_for_other_work_on_the_episode(self):
         # Review: a redraft during a production or voice job orphaned that job's results on scenes that no longer exist.
         self.ready_to_draft()
