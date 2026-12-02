@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Bootstrap } from "../types";
 import AdvancedSettings, { type EpisodeSettings } from "./AdvancedSettings";
-import { STEPS, canEnter, episodeOf, firstOpenStep } from "./episodeSteps";
-import type { EpisodeProject, Step } from "./episodeTypes";
+import { STEPS, canEnter, episodeOf, firstOpenStep, stepLabel } from "./episodeSteps";
+import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step } from "./episodeTypes";
+import SeriesSettings from "./SeriesSettings";
+import { activeSeries, seriesOf } from "./seriesRules";
 import StepView from "./StepView";
 
 export type EpisodeContext = {
@@ -21,13 +23,28 @@ export type EpisodeContext = {
   openSettings: (then?: () => void) => void;
   /** A step with unsaved edits asks before the user leaves it; the guard resolves true to go on. */
   setLeaveGuard: (guard: (() => Promise<boolean>) | null) => void;
+  /** Every series and the one in use. */
+  series: SeriesState;
+  /** The open episode's series, or the series in use when no episode is open. */
+  currentSeries: Series | null;
+  /** Use another series; an open episode of a different series is put away (it stays in its own list). */
+  switchSeries: (id: string) => Promise<void>;
+  /** Open the series dialog: null makes a new series, a series edits it. */
+  editSeries: (series: Series | null) => void;
+  /** Changes whenever a series may have changed, so screens read /api/series again. */
+  seriesVersion: number;
 };
+
+const NO_SERIES: SeriesState = { activeId: null, defaultId: null, items: [] };
 
 export default function EpisodeApp() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [project, setProject] = useState<EpisodeProject | null>(null);
   const [step, setStep] = useState<Step>("series");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [seriesState, setSeriesState] = useState<SeriesState>(NO_SERIES);
+  const [seriesVersion, setSeriesVersion] = useState(0);
+  const [seriesDialog, setSeriesDialog] = useState<{ series: Series | null } | null>(null);
   const [error, setError] = useState("");
 
   const open = useCallback(async (id: string) => {
@@ -36,15 +53,32 @@ export default function EpisodeApp() {
     return loaded;
   }, []);
 
+  const keep = (overview: SeriesState) => {
+    setSeriesState({ activeId: overview.activeId, defaultId: overview.defaultId, items: overview.items });
+    setSeriesVersion((v) => v + 1);
+  };
+  /** The series in use follows the episode being worked on, so new episodes land in the same series. */
+  const follow = useCallback(async (state: SeriesState, loaded: EpisodeProject) => {
+    const own = seriesOf(state, loaded.seriesId);
+    if (own && own.id !== activeSeries(state)?.id)
+      keep(await api<SeriesOverview>(`/api/series/${encodeURIComponent(own.id)}/activate`, "POST", {}));
+  }, []);
+
   useEffect(() => {
     api<Bootstrap>("/api/bootstrap")
       .then(async (b) => {
         setBoot(b);
+        const state = b.series ?? NO_SERIES;
+        setSeriesState(state);
         const last = b.settings.lastProjectId && b.projects.find((p) => p.id === b.settings.lastProjectId);
-        if (last) setStep(firstOpenStep(await open(last.id)));
+        if (last) {
+          const loaded = await open(last.id);
+          await follow(state, loaded);
+          setStep(firstOpenStep(loaded));
+        }
       })
       .catch((e) => setError((e as Error).message));
-  }, [open]);
+  }, [open, follow]);
 
   const leaveGuard = useRef<(() => Promise<boolean>) | null>(null);
   const afterSettings = useRef<(() => void) | null>(null);
@@ -65,7 +99,9 @@ export default function EpisodeApp() {
 
   async function createProject() {
     if (!boot) return;
-    const made = await api<EpisodeProject>("/api/projects", "POST", { title: "새 편", mode: "script" });
+    const series = activeSeries(seriesState);
+    if (!series) return setSeriesDialog({ series: null });
+    const made = await api<EpisodeProject>("/api/projects", "POST", { title: "새 편", mode: "script", seriesId: series.id });
     const settings = await api<EpisodeSettings>("/api/settings", "PUT", { provider: boot.settings.provider, lastProjectId: made.id });
     setBoot({ ...boot, settings });
     setProject(made);
@@ -77,11 +113,22 @@ export default function EpisodeApp() {
     const loaded = await open(id);
     const settings = await api<EpisodeSettings>("/api/settings", "PUT", { provider: boot.settings.provider, lastProjectId: id });
     setBoot({ ...boot, settings });
+    await follow(seriesState, loaded);
     setStep(firstOpenStep(loaded));
+  }
+
+  async function switchSeries(id: string) {
+    const ok = leaveGuard.current ? await leaveGuard.current() : true;
+    if (!ok) return;
+    keep(await api<SeriesOverview>(`/api/series/${encodeURIComponent(id)}/activate`, "POST", {}));
+    if (project && seriesOf(seriesState, project.seriesId)?.id !== id) setProject(null);
+    setStep("series");
   }
 
   if (!boot) return <div className="ep-app"><p className="ep-muted">{error || "불러오는 중이에요…"}</p></div>;
   const settings = boot.settings as EpisodeSettings;
+  const currentSeries = project ? seriesOf(seriesState, project.seriesId) : activeSeries(seriesState);
+  const gameMode = !!currentSeries?.gameProjectPath;
   const context: EpisodeContext = {
     project, settings, setProject, reload, createProject, openProject,
     go: (s, latest) => {
@@ -97,6 +144,8 @@ export default function EpisodeApp() {
     setLeaveGuard: (guard) => {
       leaveGuard.current = guard;
     },
+    series: seriesState, currentSeries, switchSeries, seriesVersion,
+    editSeries: (series) => setSeriesDialog({ series }),
   };
   // The old screens are a full page load: unsaved edits get the same question first.
   const openLegacy = () => {
@@ -111,7 +160,7 @@ export default function EpisodeApp() {
       <header className="ep-header">
         <div className="ep-logo">AION</div>
         <div className="ep-title">
-          <small>모버지 하이작 · 소울라이크 시리즈</small>
+          <small>{currentSeries ? `${gameMode ? "🎮" : "🎬"} ${currentSeries.name}` : "시리즈를 만들어 주세요"}</small>
           <strong>{topic?.title ?? project?.title ?? "다음 편 준비"}</strong>
         </div>
         <nav className="ep-steps" aria-label="제작 단계">
@@ -121,7 +170,7 @@ export default function EpisodeApp() {
             return (
               <button key={s.id} className={`ep-step${here ? " now" : passed ? " ok" : ""}`} disabled={!canEnter(s.id, project)}
                 aria-current={here ? "step" : undefined} onClick={() => context.go(s.id)}>
-                {here ? "● " : passed ? "✓ " : ""}{s.label}
+                {here ? "● " : passed ? "✓ " : ""}{stepLabel(s, gameMode)}
               </button>
             );
           })}
@@ -133,6 +182,19 @@ export default function EpisodeApp() {
       {settingsOpen && (
         <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
           onSaved={(s) => { setBoot({ ...boot, settings: s }); closeSettings(); }} />
+      )}
+      {seriesDialog && (
+        <SeriesSettings series={seriesDialog.series} defaultCreator={currentSeries?.creatorName}
+          onClose={() => setSeriesDialog(null)}
+          onSaved={(overview) => {
+            keep(overview);
+            setSeriesDialog(null);
+            // A new series is the one in use: an episode of another series is put away.
+            if (!seriesDialog.series && project && seriesOf(overview, project.seriesId)?.id !== overview.activeId) {
+              setProject(null);
+              setStep("series");
+            }
+          }} />
       )}
     </div>
   );

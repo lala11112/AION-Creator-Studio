@@ -1,4 +1,5 @@
 import copy
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -11,7 +12,7 @@ from studio.media import MediaEngine
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
 
-FFMPEG = Path(r'C:\ffmpeg\bin\ffmpeg.exe')
+FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
 
 
 class FakeAI:

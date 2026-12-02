@@ -1,4 +1,41 @@
 import type { Summary } from "../types";
+import type { MaterialsSummary, Series, SeriesState } from "./episodeTypes";
+
+/** The series an episode belongs to: its own, or the default series for one made before series existed. */
+export function seriesOf(state: SeriesState, seriesId?: string | null): Series | null {
+  const id = seriesId ?? state.defaultId;
+  return state.items.find((s) => s.id === id) ?? null;
+}
+
+/** The series in use (the first one if the stored choice is gone). */
+export const activeSeries = (state: SeriesState): Series | null =>
+  state.items.find((s) => s.id === state.activeId) ?? state.items[0] ?? null;
+
+/** Episodes of one series; one without a series id belongs to the default series. */
+export function episodesOf<T extends { seriesId?: string | null }>(items: T[], state: SeriesState, seriesId: string): T[] {
+  return items.filter((p) => (p.seriesId ?? state.defaultId) === seriesId);
+}
+
+/** One line about the materials folder for the series card, or "" when the series has none. */
+export function materialsLine(m?: MaterialsSummary | null): string {
+  if (!m || !m.connected) return "";
+  if (!m.available) return m.error ?? "자료 폴더를 찾지 못했어요.";
+  if (!m.total) return "자료 폴더가 비어 있어요. 다른 컴퓨터에서 찍은 파일을 넣어 주세요.";
+  const c = m.counts ?? { video: 0, image: 0, audio: 0 };
+  return `자료 ${m.total}개 · 영상 ${c.video} · 사진 ${c.image} · 녹음 ${c.audio}`;
+}
+
+/** The shot list as plain text, to send to the computer or phone that records it. */
+export function shotListText(seriesName: string, title: string,
+  cuts: { code?: string; label: string; scene: string; content?: string }[], lines: { code?: string | null; text: string }[]) {
+  const out = [`[${seriesName}] ${title} · 촬영 목록`, "파일 이름을 아래 번호로 시작해서 자료 폴더에 넣어 주세요. 예: S1-C1 화면.mp4", ""];
+  for (const c of cuts) out.push(`${c.code ?? "-"} · ${c.label} · ${c.scene}${c.content ? ` — ${c.content}` : ""}`);
+  if (lines.length) {
+    out.push("", "내 대사 녹음");
+    for (const l of lines) out.push(`${l.code ?? "-"} · ${l.text}`);
+  }
+  return out.join("\n");
+}
 
 /** Where one episode stands, in the series screen's episode list. */
 export function episodeStage(summary: Summary): { label: string; finished: boolean } {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canEnter, firstOpenStep } from "./episodeSteps";
+import { STEPS, canEnter, firstOpenStep, stepLabel } from "./episodeSteps";
 import type { EpisodeProject } from "./episodeTypes";
 
 const project = (episode: Partial<EpisodeProject["episode"]> = {}, scenes = 0): EpisodeProject => ({
@@ -44,5 +44,14 @@ describe("canEnter", () => {
     expect(firstOpenStep(project({ topic, recipe }))).toBe("script");
     // A confirmed episode reopens on the board; voice and finish are chosen from the chips.
     expect(firstOpenStep(project({ topic, recipe, confirmedAt: "x" }, 1))).toBe("board");
+  });
+});
+
+describe("stepLabel", () => {
+  it("calls the board a shot list when the series has no game", () => {
+    const board = STEPS.find((s) => s.id === "board")!;
+    expect(stepLabel(board, true)).toBe("제작");
+    expect(stepLabel(board, false)).toBe("촬영 목록");
+    expect(stepLabel(STEPS[0], false)).toBe("시리즈");
   });
 });

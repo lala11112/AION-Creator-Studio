@@ -1,6 +1,7 @@
 import copy
 import io
 import math
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -17,7 +18,7 @@ from studio.server import Studio
 from studio.store import DEFAULT_SCENE, now
 from studio.voice import voice_lines
 
-FFMPEG = Path(r'C:\ffmpeg\bin\ffmpeg.exe')
+FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
 PRETENDARD = BUNDLED / 'Pretendard-Regular.ttf'
 # The longest direction in the 11/3 demo episode; drawn on one line it ran off both edges of the frame.
 DIRECTION = ('선택한 설정에서 같은 시작 조건으로 공격만 하기와 회피 후 반격을 각각 승리 또는 사망까지 직접 마친다. '

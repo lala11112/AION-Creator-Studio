@@ -1,4 +1,5 @@
 import copy
+import shutil
 import subprocess
 import tempfile
 import time
@@ -12,7 +13,7 @@ from studio.store import DEFAULT_SCENE, Invalid
 from studio.tts import TtsService, estimate, payload
 from studio.voice import voice_lines
 
-FFMPEG = Path(r'C:\ffmpeg\bin\ffmpeg.exe')
+FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
 MINIMAX = 'fal-ai/minimax/speech-2.8-hd'
 ELEVEN = 'elevenlabs/tts/eleven-v4'
 

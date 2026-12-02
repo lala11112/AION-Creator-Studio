@@ -1,4 +1,8 @@
-"""What the series looks like now: the game's status document, recent commits, and the channel style guide."""
+"""What a series looks like now: its own description, the channel style guide, the materials folder and, for a
+series built around a game, the game's status document and recent commits.
+
+Nothing here is required: a series without a game project or a style guide simply has less context.
+"""
 import subprocess
 from pathlib import Path
 
@@ -24,11 +28,12 @@ def _read(path, limit):
 
 
 def series_context(game_path, style_path, limit=6000):
+    """The game (only when a game folder is set) and the style guide (only when one is set), with what is wrong."""
     warnings = []
     game = {'path': game_path or '', 'status': '', 'recentCommits': [], 'dirty': None, 'isGit': False}
-    if not game_path or not Path(game_path).is_dir():
-        warnings.append('게임 프로젝트 폴더를 고급 설정에서 지정해 주세요.')
-    else:
+    if game_path and not Path(game_path).is_dir():
+        warnings.append('게임 프로젝트 폴더를 찾지 못했어요. 시리즈 설정에서 위치를 확인해 주세요.')
+    elif game_path:
         game['status'] = _read(Path(game_path) / 'Docs' / 'PROJECT_STATUS.md', limit)
         if not game['status']:
             warnings.append('게임 프로젝트에서 Docs/PROJECT_STATUS.md를 찾지 못했어요.')
@@ -41,8 +46,20 @@ def series_context(game_path, style_path, limit=6000):
             game.update(isGit=True, recentCommits=[line for line in log.splitlines() if line.strip()],
                         dirty=bool(status.strip()))
     style = ''
-    if not style_path or not Path(style_path).is_file():
-        warnings.append('채널 스타일 문서를 고급 설정에서 지정해 주세요.')
-    else:
+    if style_path and not Path(style_path).is_file():
+        warnings.append('채널 스타일 문서를 찾지 못했어요. 시리즈 설정에서 위치를 확인해 주세요.')
+    elif style_path:
         style = _read(style_path, limit)
     return {'game': game, 'style': style, 'warnings': warnings}
+
+
+def describe(series, materials=None, episodes=(), limit=6000):
+    """Everything the series screen and the AI prompts know about one series."""
+    context = series_context(series.get('gameProjectPath'), series.get('styleDocPath'), limit)
+    context['series'] = {key: series.get(key) or '' for key in ('id', 'name', 'description', 'creatorName')}
+    context['series']['gameMode'] = bool(series.get('gameProjectPath'))
+    context['materials'] = materials or {'path': '', 'connected': False, 'available': False, 'total': 0}
+    if context['materials'].get('error'):
+        context['warnings'].append(context['materials']['error'])
+    context['episodes'] = [title for title in episodes if title][:12]
+    return context

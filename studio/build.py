@@ -69,11 +69,15 @@ class BuildService:
     def settings(self):
         return self.studio.settings
 
-    def _game(self):
-        game = self.settings.get('gameProjectPath')
+    def _game(self, project):
+        """The game folder of this episode's series (a series without one has no game work to do)."""
+        game = self.studio.series_setting(project, 'gameProjectPath')
         if not game or not Path(game).is_dir():
-            raise Invalid('고급 설정에서 게임 프로젝트 폴더를 지정해 주세요.')
+            raise Invalid('이 시리즈에는 게임 프로젝트가 연결돼 있지 않아요. 게임 컷을 쓰려면 시리즈 설정에서 게임 프로젝트 폴더를 정해 주세요.')
         return Path(game)
+
+    def _media_root(self, project):
+        return Path(self.studio.series_setting(project, 'mediaRoot') or self.studio.root / 'media')
 
     def active_job(self, project_id):
         """The production run in progress for this project, so a reopened board can follow it again."""
@@ -98,7 +102,8 @@ class BuildService:
             raise Invalid('대본·화면을 확정해야 제작을 시작할 수 있어요.')
         if self._busy():
             raise Invalid('제작이 이미 진행 중이에요. 다른 편의 제작이라도 끝난 뒤에 시작해 주세요.')
-        game = self._game()
+        game = self._game(project)
+        obs_scene = self.studio.series_setting(project, 'obsScene')
         # Only scenes that still exist: a record left by a scene a redraft removed has no decision card to clear it.
         current = {s['id'] for s in project['scenes']}
         records = {sid: r for sid, r in production_of(project)['scenes'].items() if sid in current}
@@ -130,8 +135,8 @@ class BuildService:
             raise Invalid('Claude Code를 설치하고 로그인해 주세요. 게임을 고치는 AI예요.')
         if any(has_dev(s) for s in targets):
             # Recording "whatever scene is live" put another game from the screen into the dev cut (real run 11/4).
-            if not self.settings.get('obsScene'):
-                raise Invalid('개발 과정 녹화용 OBS 장면을 고급 설정에서 골라 주세요. 유니티 창과 게임 소리만 담긴 장면이어야 해요.')
+            if not obs_scene:
+                raise Invalid('개발 과정 녹화용 OBS 장면을 시리즈 설정에서 골라 주세요. 유니티 창과 게임 소리만 담긴 장면이어야 해요.')
             try:
                 self.tools.obs('').check()
             except ObsAuthError:
@@ -174,7 +179,7 @@ class BuildService:
                 stream.write(json.dumps({'at': at, 'kind': kind, 'text': text}, ensure_ascii=False) + '\n')
             progress(.5, f'{label} · {text}')
 
-        recorder = self.tools.obs(self.settings.get('obsScene') or '') if has_dev(scene) else None
+        recorder = self.tools.obs(self.studio.series_setting(project, 'obsScene')) if has_dev(scene) else None
         started, result, tests, error, failure = None, None, None, None, ''
         git_config = config_fingerprint(game)  # compared before AION commits the agent's work
         try:
@@ -185,7 +190,7 @@ class BuildService:
                 on_event(time.time(), 'record', 'OBS 녹화를 시작했어요')
             config = self.studio.root / 'production' / 'unity-mcp.json'
             atomic_json(config, self.tools.mcp_config(str(game)))
-            context = series_context(str(game), self.settings.get('styleDocPath'))
+            context = series_context(str(game), self.studio.series_setting(project, 'styleDocPath'))
             for attempt in (1, 2):
                 self._put(project_id, scene_id, attempts=attempt)
                 result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure), game,
@@ -236,14 +241,14 @@ class BuildService:
         if commit and self.settings.get('previewCheck', True):
             fields['status'] = 'preview'
             try:
-                fields['previewAssetId'] = self._preview(project_id, game, index, result.get('demoMenu'), cancel)['id']
+                fields['previewAssetId'] = self._preview(project_id, self._media_root(project), game, index,
+                                                         result.get('demoMenu'), cancel)['id']
             except (AIError, Invalid, RuntimeError, OSError) as exc:
                 fields['previewError'] = str(exc)  # the commit stands; the user can still accept or undo it
         self._put(project_id, scene_id, **fields, finishedAt=now())
         return fields['status']
 
-    def _preview(self, project_id, game, index, demo_menu, cancel):
-        root = Path(self.settings.get('mediaRoot') or self.studio.root / 'media')
+    def _preview(self, project_id, root, game, index, demo_menu, cancel):
         folder = root / 'Sources' / f'{datetime.now():%Y-%m-%d}-aion-{project_id[:8]}'
         output = folder / f'scene-{index + 1}-preview-{datetime.now():%H%M%S}.mp4'
         folder.mkdir(parents=True, exist_ok=True)
@@ -260,7 +265,8 @@ class BuildService:
             raise Invalid('다시 만들기 요청은 300자 안으로 써 주세요.')
         if self._busy():
             raise Invalid('제작이 진행 중이에요. 끝난 뒤에 정해 주세요.')
-        record = production_of(self.studio.store.get(project_id))['scenes'].get(scene_id)
+        project = self.studio.store.get(project_id)
+        record = production_of(project)['scenes'].get(scene_id)
         if not record:
             raise Invalid('장면을 찾지 못했어요.')
         if decision == 'accept':
@@ -271,7 +277,7 @@ class BuildService:
             raise Invalid('이 장면은 지금 되돌릴 수 없어요.')
         undo = None
         if record.get('commit'):
-            game = self._game()
+            game = self._game(project)
             # Later scenes build on this one, so only the latest change can be undone cleanly.
             if head(game) != record['commit']:
                 raise Invalid('뒤 장면이 이미 게임을 바꿨어요. 가장 최근 장면부터 되돌려 주세요.')

@@ -21,6 +21,12 @@ app.setName('AION Creator Studio');
 app.setAppUserModelId('kr.aion.creatorstudio');
 
 const EXTERNAL_HOSTS = new Set(['fal.ai', 'console.cloud.google.com', 'developers.google.com', 'studio.youtube.com', 'www.youtube.com']);
+// Files the screens may ask for: footage for a cut, a voice take for a line, a style guide for a series.
+const FILE_KINDS = {
+  media: {title:'컷에 쓸 영상·사진 선택', filters:[{name:'영상·사진', extensions:['mp4','mov','mkv','webm','avi','m4v','png','jpg','jpeg','webp']}]},
+  audio: {title:'대사 녹음 파일 선택', filters:[{name:'녹음', extensions:['wav','mp3','m4a','aac','flac','ogg','mp4','mov','webm']}]},
+  document: {title:'채널 스타일 문서 선택', filters:[{name:'문서', extensions:['md','txt']}]},
+};
 let window, backend, launch, closing = false, dirty = false;
 const sessionPath = path.join(profile, `backend-${crypto.randomUUID()}.json`);
 const ownerToken = crypto.randomBytes(32).toString('hex');
@@ -90,13 +96,17 @@ async function createWindow() {
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,
       partition:'persist:aion',spellcheck:false}});
   Menu.setApplicationMenu(null);
-  // Only the app's own page may use the microphone (line recording); camera, screen and everything else stay denied.
+  // Only the app's own page may use the microphone (line recording) and write to the clipboard (copying the shot
+  // list); camera, screen, clipboard reading and everything else stay denied.
   const micOnly = (permission, details, requestingOrigin) => permission === 'media' && requestingOrigin === origin
     && (!details || !details.mediaTypes || details.mediaTypes.every(type => type === 'audio'));
+  const allowed = (permission, details, requestingOrigin) => micOnly(permission, details, requestingOrigin)
+    || (permission === 'clipboard-sanitized-write' && requestingOrigin === origin);
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(micOnly(permission, details, new URL(details.requestingUrl || contents.getURL()).origin)));
+    callback(allowed(permission, details, new URL(details.requestingUrl || contents.getURL()).origin)));
   window.webContents.session.setPermissionCheckHandler((_, permission, requestingOrigin, details) =>
-    permission === 'media' && requestingOrigin === origin && (!details || details.mediaType !== 'video'));
+    requestingOrigin === origin && ((permission === 'media' && (!details || details.mediaType !== 'video'))
+      || permission === 'clipboard-sanitized-write'));
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   window.webContents.on('will-navigate', (event, url) => {if (new URL(url).origin !== origin) event.preventDefault();});
   window.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -106,10 +116,18 @@ async function createWindow() {
     item.setSaveDialogOptions({title:'영상 저장',defaultPath:path.join(app.getPath('videos'),item.getFilename())});
   });
   ipcMain.on('aion:dirty', (event,value) => {if (ownsSender(event)) dirty = !!value;});
-  ipcMain.handle('aion:choose-folder', async (event) => {
+  ipcMain.handle('aion:choose-folder', async (event, title) => {
     // Read-only selection: the app scans the chosen folder and never writes into it.
     if (!ownsSender(event)) throw Error('허용되지 않은 폴더 선택 요청입니다.');
-    const result = await dialog.showOpenDialog(window, {title:'기획 폴더 선택', properties:['openDirectory']});
+    const caption = typeof title === 'string' && title.length <= 40 ? title : '기획 폴더 선택';
+    const result = await dialog.showOpenDialog(window, {title:caption, properties:['openDirectory']});
+    return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+  });
+  ipcMain.handle('aion:choose-file', async (event, kind) => {
+    // Read-only selection of one file of a fixed kind; the backend checks it again before using it.
+    if (!ownsSender(event) || !Object.hasOwn(FILE_KINDS, kind)) throw Error('허용되지 않은 파일 선택 요청입니다.');
+    const {title, filters} = FILE_KINDS[kind];
+    const result = await dialog.showOpenDialog(window, {title, properties:['openFile'], filters});
     return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
   });
   ipcMain.handle('aion:choose-video', async (event) => {

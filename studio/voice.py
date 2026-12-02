@@ -10,8 +10,9 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from .materials import line_code
 from .production import CREATOR, SPEAKER
-from .store import Invalid, now
+from .store import EXTENSIONS, Invalid, now
 
 MIN_SECONDS, MAX_SECONDS = .3, 600
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -33,16 +34,21 @@ def line_key(scene_id, speaker, text, occurrence):
     return hashlib.sha1('\x1f'.join((scene_id, speaker, text, str(occurrence))).encode('utf-8')).hexdigest()[:16]
 
 
-def voice_lines(project):
+def voice_lines(project, creator=CREATOR):
+    """Every spoken line; my lines (the series' creator speaks them) carry a shot-list code like S2-L3 for
+    takes recorded elsewhere and dropped into the materials folder."""
     voices = ((project.get('voice') or {}).get('lines')) or {}
     out = []
-    for scene in project.get('scenes', []):
-        seen = {}
+    for scene_no, scene in enumerate(project.get('scenes', []), 1):
+        seen, mine = {}, 0
         for index, (speaker, text) in enumerate(split_lines(scene.get('script'))):
             occurrence = seen[(speaker, text)] = seen.get((speaker, text), -1) + 1
             key = line_key(scene['id'], speaker, text, occurrence)
+            own = speaker == creator
+            mine += own
             out.append({'key': key, 'sceneId': scene['id'], 'index': index, 'speaker': speaker, 'text': text,
-                        'mine': speaker == CREATOR, 'voice': voices.get(key)})
+                        'mine': own, 'voice': voices.get(key), 'sceneNo': scene_no,
+                        'lineNo': mine if own else None, 'code': line_code(scene_no, mine) if own else None})
     return out
 
 
@@ -58,11 +64,14 @@ class VoiceService:
     def __init__(self, studio):
         self.studio = studio
 
+    def _lines(self, project):
+        return voice_lines(project, self.studio.creator_of(project))
+
     def lines(self, project_id):
-        return {'lines': voice_lines(self.studio.store.get(project_id))}
+        return {'lines': self._lines(self.studio.store.get(project_id))}
 
     def _line(self, project_id, key):
-        line = next((l for l in voice_lines(self.studio.store.get(project_id)) if l['key'] == key), None)
+        line = next((l for l in self._lines(self.studio.store.get(project_id)) if l['key'] == key), None)
         if not line:
             raise Invalid('이 대사는 대본에서 바뀌었거나 없어요. 화면을 새로 고쳐 주세요.')
         return line
@@ -92,6 +101,19 @@ class VoiceService:
         def apply(project):
             project.setdefault('voice', {}).setdefault('lines', {})[key] = record
         return self.studio.store.mutate(project_id, apply)
+
+    def attach_file(self, project_id, data):
+        """A take recorded anywhere (another PC, a phone) for one line: converted and kept in the project, so the
+        line keeps its voice even if the materials folder changes later."""
+        raw = data.get('path') or ''
+        if not isinstance(raw, str) or raw.startswith(('\\\\', '//')):
+            raise Invalid('이 PC에 있는 녹음 파일을 골라 주세요. 다른 PC의 파일은 자료 폴더(동기화 폴더·USB)로 가져와요.')
+        path = Path(raw)
+        if not path.is_absolute() or not path.is_file():
+            raise Invalid('녹음 파일을 찾지 못했어요. 파일 위치를 다시 골라 주세요.')
+        if path.suffix.lower() not in EXTENSIONS['audio'] | EXTENSIONS['video']:
+            raise Invalid('녹음 파일(wav·mp3·m4a·aac·flac·ogg)을 골라 주세요. 소리가 든 영상도 돼요.')
+        return self.attach(project_id, data.get('key'), path, 'file', {'file': path.name})
 
     def record(self, project_id, key, stream, length):
         """A take from the prompter (any container the browser recorded)."""

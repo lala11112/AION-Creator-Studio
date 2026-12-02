@@ -53,7 +53,7 @@ class TtsService:
 
     def quote(self, project_id):
         project = self.studio.store.get(project_id)
-        todo = [l for l in voice_lines(project) if not l['mine'] and not l['voice']]
+        todo = [l for l in voice_lines(project, self.studio.creator_of(project)) if not l['mine'] and not l['voice']]
         stored = ((project.get('voice') or {}).get('lines')) or {}
         records = stored.values()
         voices = self.studio.settings.get('ttsVoices') or {}
@@ -89,7 +89,8 @@ class TtsService:
             client = self.client()
             for i, key in enumerate(keys):
                 self.studio.check_cancel(cancel)
-                line = next((l for l in voice_lines(self.studio.store.get(project_id)) if l['key'] == key), None)
+                current = self.studio.store.get(project_id)
+                line = next((l for l in voice_lines(current, self.studio.creator_of(current)) if l['key'] == key), None)
                 if not line:
                     continue  # rewritten while waiting; never pay for a line that no longer exists
                 progress((i + .2) / len(keys), f'캐릭터 대사 {i + 1}/{len(keys)} 만드는 중')

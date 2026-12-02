@@ -1,5 +1,6 @@
 import copy
 import io
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid
 from studio.voice import line_key, voice_lines
 
-FFMPEG = Path(r'C:\ffmpeg\bin\ffmpeg.exe')
+FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
 SCRIPT = '[하이작]\n기둥 뒤는 안전하겠죠\n이번엔 진짜예요\n[Claude]\n기둥을 세웠어요'
 
 

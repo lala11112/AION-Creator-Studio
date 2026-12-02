@@ -6,6 +6,7 @@ export const EXPECTED: Record<string, { seconds: number; label: string; title: s
   "voice-tts": { seconds: 15, label: "줄마다 10초 안팎", title: "캐릭터 대사를 만드는 중이에요" },
   "voice-tts-fetch": { seconds: 10, label: "10초 안팎", title: "TTS 결과를 가져오는 중이에요" },
   "footage-capture": { seconds: 30, label: "컷마다 20초 안팎", title: "유니티에서 촬영하는 중이에요" },
+  "materials-match": { seconds: 8, label: "몇 초", title: "자료 폴더에서 번호가 맞는 파일을 붙이는 중이에요" },
   "episode-render": { seconds: 60, label: "1분 안팎", title: "MP4를 만드는 중이에요" },
   "production-start": { seconds: 240, label: "장면마다 3~5분", title: "AI가 게임을 고치는 중이에요" }, // measured 170–226 s
 };

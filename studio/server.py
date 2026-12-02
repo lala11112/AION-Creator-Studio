@@ -31,6 +31,9 @@ from .episode import ACTIONS as EPISODE_ACTIONS, JOBS as EPISODE_JOBS, EpisodeSe
 from .tts import MODELS as TTS_MODELS, TtsService
 from .assemble import EpisodeAssembler
 from .footage import FootageService
+from .materials import MaterialsService
+from .production import CREATOR
+from .series_store import SeriesStore
 from .voice import VoiceService
 from .obs import ObsPassword
 
@@ -51,6 +54,9 @@ class Studio:
         self.jobs = JobManager(root)
         self.settings_path = self.root / 'settings.json'
         self.settings = json.loads(self.settings_path.read_text(encoding='utf-8')) if self.settings_path.exists() else {'provider': 'codex'}
+        # Earlier game settings and episodes become the first series on the first run with series.
+        self.series = SeriesStore(self.root, self.settings,
+                                  has_projects=lambda: any(True for _ in (self.root / 'projects').glob('*/project.json')))
         self.ai = ai or AIService(self.settings, self.root / 'ai')
         self.media = media or MediaEngine(config_path=media_config)
         self.youtube = youtube or YouTubeService(self.root)
@@ -68,7 +74,23 @@ class Studio:
         self.voice = VoiceService(self)
         self.tts = TtsService(self)
         self.footage = FootageService(self)
+        self.materials = MaterialsService(self)
         self.assembly = EpisodeAssembler(self)
+
+    def series_setting(self, project, key):
+        """The episode's series value; with no series at all (episodes from before series), the old global setting."""
+        series = self.series.of_project(project)
+        if series is None:
+            return self.settings.get(key) or ''
+        return series.get(key) or ''
+
+    def creator_of(self, project):
+        """The speaker whose lines are mine (recorded, not TTS): the series' creator name."""
+        return (self.series.of_project(project) or {}).get('creatorName') or CREATOR
+
+    def series_overview(self):
+        state = self.series.state()
+        return {**state, 'context': self.episode.context() if state['activeId'] else None}
 
     def public_settings(self):
         return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey')),
@@ -127,7 +149,7 @@ class Studio:
         return {'projects': self.store.list(), 'styles': self.store.styles(), 'settings': self.public_settings(),
                 'capabilities': {**ai.get('capabilities', {}), 'ai': ai, 'media': media,
                                  'video': {'available': fal['connected'], 'message': 'fal.ai 키가 연결되어 있어요.' if fal['connected'] else 'fal.ai 키를 연결하면 콘티 이미지로 영상을 만들 수 있어요.'}},
-                'youtube': self.youtube.status(), 'fal': fal, 'channel': self.active_channel()}
+                'youtube': self.youtube.status(), 'fal': fal, 'channel': self.active_channel(), 'series': self.series.state()}
 
     def fal_status(self):
         """Key state plus the app's own estimate: requests that reached fal, or uncertain ones, count (dismissed ones too)."""
@@ -151,8 +173,12 @@ class Studio:
         return {'id': profile['id'], 'name': profile['review']['name'], 'version': profile['version'],
                 'structureCount': len(profile['review']['structure']), 'styleId': profile.get('appliedStyleId')}
 
-    def new_project(self, title, mode):
-        project = self.store.create(title, mode)
+    def new_project(self, title, mode, series_id=None):
+        if series_id is not None:
+            self.series.get(identifier(series_id))
+        elif mode == 'script':
+            series_id = self.series.state()['activeId']
+        project = self.store.create(title, mode, series_id)
         profile = self.active_profile()
         if mode != 'script' or not self.settings.get('channelTemplateEnabled', True) or not profile:
             return project
@@ -644,8 +670,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if method == 'GET' and parts == ['api', 'episode', 'library']:
                 return self.json(app.episode.library())
-            if method == 'GET' and parts == ['api', 'series']:
-                return self.json(app.episode.context())
+            if parts[:2] == ['api', 'series']:
+                if method == 'GET' and len(parts) == 2:
+                    return self.json(app.series_overview())
+                if method == 'POST' and len(parts) == 2:
+                    app.series.create(self.data())
+                    return self.json(app.series_overview())
+                if method == 'PUT' and len(parts) == 3:
+                    app.series.update(parts[2], self.data())
+                    return self.json(app.series_overview())
+                if method == 'POST' and len(parts) == 4 and parts[3] == 'activate':
+                    self.data()
+                    app.series.activate(parts[2])
+                    return self.json(app.series_overview())
+                if method == 'GET' and len(parts) == 4 and parts[3] == 'materials':
+                    return self.json(app.materials.series_items(identifier(parts[2])))
             if method == 'GET' and parts == ['api', 'fonts']:
                 return self.json({'fonts':font_catalog()})
             if method == 'GET' and parts == ['api', 'connections']:
@@ -695,7 +734,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json({'projects': store.list()})
             if parts == ['api', 'projects'] and method == 'POST':
                 data = self.data()
-                return self.json(app.new_project(data.get('title', ''), data.get('mode')))
+                return self.json(app.new_project(data.get('title', ''), data.get('mode'), data.get('seriesId')))
             if len(parts) >= 3 and parts[:2] == ['api', 'projects']:
                 pid = parts[2]
                 if len(parts) == 4 and parts[3] == 'planning' and method == 'GET':
@@ -778,6 +817,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json({'job': app.footage.capture(pid, data)}, 202)
                     if action == 'footage-attach':
                         return self.json(app.footage.attach(pid, data))
+                    if action == 'footage-clear':
+                        return self.json(app.footage.clear(pid, data))
+                    if action == 'voice-attach':
+                        return self.json(app.voice.attach_file(pid, data))
+                    if action == 'materials-match':
+                        return self.json({'job': app.materials.match(pid)}, 202)
                     if action == 'episode-render':
                         return self.json({'job': app.assembly.start(pid, data)}, 202)
                     if action in ('style-extract', 'scene-plan', 'scene-split', 'storyboard', 'transcribe', 'highlights', 'render', 'upload', 'preview'):

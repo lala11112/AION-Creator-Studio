@@ -27,7 +27,7 @@ export function redraftLoss(project: EpisodeProject) {
   const built = Object.entries(project.production?.scenes ?? {})
     .filter(([id, record]) => current.has(id) && ["done", "preview", "needs_check"].includes(record.status));
   return {
-    takes: voice.filter((v) => v.source === "record" && v.assetId).length,
+    takes: voice.filter((v) => (v.source === "record" || v.source === "file") && v.assetId).length,
     tts: voice.filter((v) => v.source === "tts" && v.assetId).length,
     built: built.length,
     captures: Object.keys(((project.footage as { cuts?: Record<string, unknown> } | undefined)?.cuts) ?? {}).length,

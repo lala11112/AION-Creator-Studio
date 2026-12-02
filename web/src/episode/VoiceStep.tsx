@@ -4,6 +4,7 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, TtsQuote, VoiceLine } from "./episodeTypes";
 import JobProgress from "./JobProgress";
 import Mascot from "./Mascot";
+import MaterialPicker from "./MaterialPicker";
 import { recordOf } from "./productionRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { formatUsd, isVoiced, nextToRecord, voiceProgress } from "./voiceRules";
@@ -24,7 +25,9 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const [recording, setRecording] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
+  const series = context.currentSeries;
   const recorder = useRef<MediaRecorder | null>(null);
   const starting = useRef(false);
   const leaving = useRef(false);
@@ -94,6 +97,15 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
       setUploading(false);
     }
   }
+  /** A take recorded on another computer or a phone: converted and kept in the project (the original stays). */
+  async function attach(path: string | null) {
+    if (!line || !path) return;
+    await job.act("voice-attach", { key: line.key, path });
+  }
+  async function chooseFile() {
+    const desktop = window.aionDesktop;
+    await attach(desktop?.chooseFile ? await desktop.chooseFile("audio") : window.prompt("녹음 파일 경로를 붙여 넣어 주세요"));
+  }
   async function makeTts() {
     setConfirming(false);
     if (quote) await job.start("voice-tts", { confirmUsd: quote.usd });
@@ -120,7 +132,10 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
       <section className="ep-voice-body">
         {line && line.mine ? (
           <div className="ep-card ep-prompter">
-            <small className="ep-muted">장면 {project.scenes.findIndex((s) => s.id === line.sceneId) + 1} · {scene?.title}</small>
+            <small className="ep-muted">
+              장면 {project.scenes.findIndex((s) => s.id === line.sceneId) + 1} · {scene?.title}
+              {line.code ? <> · 다른 곳에서 녹음하면 파일 이름을 <b>{line.code}</b>로 시작해 주세요</> : null}
+            </small>
             {preview ? <video className="ep-prompter-video" src={mediaUrl(project.id, preview)} autoPlay muted loop playsInline />
               : <div className="ep-prompter-video ep-muted">이 장면 영상은 아직 없어요. 대사만 보고 녹음해요.</div>}
             <div className="ep-prompter-lines">
@@ -133,6 +148,10 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                 ? <button className="ep-btn big rec" onClick={stopRecording}>■ 정지</button>
                 : <button className="ep-btn big" disabled={uploading} onClick={startRecording}>● {isVoiced(line) ? "다시 녹음" : "녹음 시작"}</button>}
               {isVoiced(line) && !recording && <audio controls src={mediaUrl(project.id, line.voice!.assetId!)} />}
+              {!recording && series?.materialsPath && (
+                <button className="ep-btn ghost" disabled={uploading || !!job.busy} onClick={() => setPicking(true)}>자료에서 고르기</button>
+              )}
+              {!recording && <button className="ep-btn ghost" disabled={uploading || !!job.busy} onClick={() => void chooseFile()}>파일 고르기</button>}
               <span className="ep-spacer" />
               <button className="ep-btn ghost" disabled={recording || uploading} onClick={() => setCurrent(nextToRecord(lines, line.key)?.key ?? line.key)}>다음 줄 →</button>
             </div>
@@ -191,9 +210,9 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                   <button key={l.key} className={`ep-line${l.key === current ? " sel" : ""}`} disabled={!l.mine || recording}
                     onClick={() => setCurrent(l.key)}>
                     <span>{l.mine ? "🎙" : "🤖"}</span>
-                    <span className="ep-line-text">{l.mine ? "" : `${l.speaker}: `}{l.text}</span>
+                    <span className="ep-line-text">{l.mine ? (l.code ? `${l.code} · ` : "") : `${l.speaker}: `}{l.text}</span>
                     <span className={`ep-chip${isVoiced(l) ? " on" : ""}`}>
-                      {isVoiced(l) ? (l.mine ? "녹음됨" : "TTS 완료") : l.voice?.source === "tts_pending" ? "결과 기다림"
+                      {isVoiced(l) ? (l.voice?.source === "file" ? "파일 연결됨" : l.mine ? "녹음됨" : "TTS 완료") : l.voice?.source === "tts_pending" ? "결과 기다림"
                         : l.voice?.source === "tts_submitting" ? "접수 확인 필요" : l.voice?.source === "tts_failed" ? "TTS 실패"
                         : l.mine ? "녹음 전" : "TTS 전"}
                     </span>
@@ -204,6 +223,12 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
           })}
         </aside>
       </section>
+      {picking && series && line && (
+        <MaterialPicker seriesId={series.id} kinds={["audio"]} title={`${line.code ?? "이 줄"}에 붙일 녹음`}
+          note="녹음은 프로젝트에 복사해서 써요. 자료 폴더의 원본은 그대로예요."
+          onPick={(m) => { setPicking(false); void attach(m.path); }} onClose={() => setPicking(false)}
+          onOpenSeries={() => { setPicking(false); context.editSeries(series); }} />
+      )}
     </main>
   );
 }

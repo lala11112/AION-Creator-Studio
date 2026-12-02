@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('aionDesktop', {
   isDesktop: true,
   login: provider => ipcRenderer.invoke('aion:login', provider),
-  chooseFolder: () => ipcRenderer.invoke('aion:choose-folder'),
+  chooseFolder: title => ipcRenderer.invoke('aion:choose-folder', title === undefined ? undefined : String(title)),
+  chooseFile: kind => ipcRenderer.invoke('aion:choose-file', String(kind)),
   chooseVideo: () => ipcRenderer.invoke('aion:choose-video'),
   chooseOAuthClient: () => ipcRenderer.invoke('aion:choose-oauth-client'),
   openExternal: url => ipcRenderer.invoke('aion:open-external', String(url)),

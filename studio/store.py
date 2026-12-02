@@ -48,7 +48,10 @@ DEFAULT_STYLE = {'fontFamily': 'Pretendard', 'fontSize': 48, 'captionColor': '#f
                  'captionPosition': 'bottom', 'stroke': 3, 'voiceVolume': 1,
                  'originalVolume': 0.3, 'bgmVolume': 0.16}
 FUN_IDS = ('laugh', 'tension', 'achieve', 'empathy', 'learn')
-CUT_SOURCES = ('dev', 'demo', 'camera', 'screen', 'manual', 'concept')
+# dev/demo/camera need a connected game project; screen/manual/image are files recorded anywhere and brought in.
+CUT_SOURCES = ('dev', 'demo', 'camera', 'screen', 'manual', 'image', 'concept')
+GAME_SOURCES = ('dev', 'demo', 'camera')
+FILE_SOURCES = ('screen', 'manual', 'image')
 CUT_CAMERAS = ('game', 'side', 'top', 'diagonal', 'closeup', 'orbit')
 DEFAULT_EPISODE = {'topic': None, 'topicCandidates': [], 'recipe': None, 'recipeSuggestion': None, 'flow': [],
                    'confirmedAt': None}
@@ -106,7 +109,7 @@ class ProjectStore:
             raise Invalid('프로젝트 경로를 확인해 주세요.')
         return path
 
-    def create(self, title, mode):
+    def create(self, title, mode, series_id=None):
         if mode not in ('script', 'highlight'):
             raise Invalid('제작 방식을 선택해 주세요.')
         stamp = now()
@@ -114,6 +117,8 @@ class ProjectStore:
                    'mode': mode, 'revision': 1, 'createdAt': stamp, 'updatedAt': stamp,
                    'style': copy.deepcopy(DEFAULT_STYLE), 'scenes': [], 'assets': [],
                    'bgmAssetId': None, 'highlights': [], 'exports': [], 'episode': copy.deepcopy(DEFAULT_EPISODE)}
+        if series_id:
+            project['seriesId'] = identifier(series_id)
         with self.lock:
             atomic_json(self.project_dir(project['id']) / 'project.json', project)
         return project
@@ -153,7 +158,8 @@ class ProjectStore:
                 project = self.get(path.parent.name)
                 episode = project.get('episode') or {}
                 result.append({k: project[k] for k in ('id', 'title', 'mode', 'revision', 'updatedAt')}
-                              | {'sceneCount': len(project['scenes']), 'exportCount': len(project['exports']),
+                              | {'seriesId': project.get('seriesId'),
+                                 'sceneCount': len(project['scenes']), 'exportCount': len(project['exports']),
                                  # Where the episode flow stands, for the series screen's episode list.
                                  'episode': {'topic': (episode.get('topic') or {}).get('title'), 'recipe': bool(episode.get('recipe')),
                                              'confirmed': bool(episode.get('confirmedAt'))}})
@@ -233,7 +239,7 @@ class ProjectStore:
                 raise Conflict('다른 창이나 작업에서 변경했습니다. 다시 불러온 뒤 변경해 주세요.')
             value = copy.deepcopy(value)
             # Public project edits cannot change file locations, provenance or completed exports.
-            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage'):
+            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage', 'seriesId'):
                 if key in current:
                     value[key] = copy.deepcopy(current[key])
                 else:

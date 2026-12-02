@@ -1,6 +1,60 @@
 import { describe, expect, it } from "vitest";
 import type { Summary } from "../types";
-import { episodeStage, seriesSummary } from "./seriesRules";
+import type { Series, SeriesState } from "./episodeTypes";
+import { activeSeries, episodeStage, episodesOf, materialsLine, seriesOf, seriesSummary, shotListText } from "./seriesRules";
+
+const series = (id: string, name: string, game = ""): Series => ({
+  id, name, description: "", creatorName: "하이작", gameProjectPath: game, styleDocPath: "", materialsPath: "", mediaRoot: "", obsScene: "",
+});
+const state: SeriesState = { activeId: "b", defaultId: "a", items: [series("a", "소울라이크 시리즈", "C:/game"), series("b", "수업 기록")] };
+
+describe("series lookup", () => {
+  it("finds an episode's own series, or the default one for episodes from before series", () => {
+    expect(seriesOf(state, "b")?.name).toBe("수업 기록");
+    expect(seriesOf(state, null)?.name).toBe("소울라이크 시리즈");
+    expect(seriesOf(state, "gone")).toBeNull();
+    expect(seriesOf({ activeId: null, defaultId: null, items: [] }, null)).toBeNull();
+  });
+  it("uses the stored choice, else the first series", () => {
+    expect(activeSeries(state)?.id).toBe("b");
+    expect(activeSeries({ ...state, activeId: "gone" })?.id).toBe("a");
+    expect(activeSeries({ activeId: null, defaultId: null, items: [] })).toBeNull();
+  });
+  it("lists only one series' episodes", () => {
+    const items = [{ id: "1", seriesId: "b" }, { id: "2", seriesId: null }, { id: "3" }, { id: "4", seriesId: "a" }];
+    expect(episodesOf(items, state, "b").map((p) => p.id)).toEqual(["1"]);
+    expect(episodesOf(items, state, "a").map((p) => p.id)).toEqual(["2", "3", "4"]);
+  });
+});
+
+describe("materialsLine", () => {
+  it("says nothing without a folder and explains a missing or empty one", () => {
+    expect(materialsLine(undefined)).toBe("");
+    expect(materialsLine({ path: "", connected: false, available: false, total: 0 })).toBe("");
+    expect(materialsLine({ path: "D:/x", connected: true, available: false, total: 0, error: "USB가 빠졌어요" })).toBe("USB가 빠졌어요");
+    expect(materialsLine({ path: "D:/x", connected: true, available: true, total: 0 })).toContain("비어 있어요");
+    expect(materialsLine({ path: "D:/x", connected: true, available: true, total: 6, counts: { video: 3, image: 2, audio: 1 } }))
+      .toBe("자료 6개 · 영상 3 · 사진 2 · 녹음 1");
+  });
+});
+
+describe("shotListText", () => {
+  it("lists codes, what to record and my lines to send to another computer", () => {
+    const text = shotListText("수업 기록", "엑셀 첫걸음",
+      [{ code: "S1-C1", label: "화면 녹화", scene: "1. 시작", content: "엑셀 화면" }, { code: "S1-C2", label: "사진·스크린샷", scene: "1. 시작" }],
+      [{ code: "S1-L1", text: "안녕하세요" }]);
+    expect(text.split("\n")).toEqual([
+      "[수업 기록] 엑셀 첫걸음 · 촬영 목록",
+      "파일 이름을 아래 번호로 시작해서 자료 폴더에 넣어 주세요. 예: S1-C1 화면.mp4",
+      "",
+      "S1-C1 · 화면 녹화 · 1. 시작 — 엑셀 화면",
+      "S1-C2 · 사진·스크린샷 · 1. 시작",
+      "",
+      "내 대사 녹음",
+      "S1-L1 · 안녕하세요",
+    ]);
+  });
+});
 
 describe("episodeStage", () => {
   const base: Summary = { id: "p", title: "새 편", mode: "script", updatedAt: "2026-11-26T00:00:00Z" };

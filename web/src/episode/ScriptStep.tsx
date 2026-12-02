@@ -10,14 +10,24 @@ import { actualMix, mixGap } from "./recipeRules";
 import { redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
-export const SOURCES: { id: CutSource; icon: string; label: string }[] = [
-  { id: "dev", icon: "🛠", label: "개발 과정" },
-  { id: "demo", icon: "🎮", label: "자동 시연" },
-  { id: "camera", icon: "🎥", label: "연출 카메라" },
+export const SOURCES: { id: CutSource; icon: string; label: string; game?: boolean }[] = [
+  { id: "dev", icon: "🛠", label: "개발 과정", game: true },
+  { id: "demo", icon: "🎮", label: "자동 시연", game: true },
+  { id: "camera", icon: "🎥", label: "연출 카메라", game: true },
   { id: "screen", icon: "🖥", label: "화면 녹화" },
-  { id: "manual", icon: "🙋", label: "직접 시연" },
+  { id: "manual", icon: "🙋", label: "직접 촬영" },
+  { id: "image", icon: "📷", label: "사진·스크린샷" },
   { id: "concept", icon: "🖼", label: "AI 콘티" },
 ];
+export const sourceLabel = (id: string) => SOURCES.find((s) => s.id === id)?.label ?? id;
+
+/** A series without a game offers only files recorded anywhere (a cut already set to a game source still shows it). */
+export const sourcesFor = (gameMode: boolean, current?: CutSource) =>
+  SOURCES.filter((s) => gameMode || !s.game || s.id === current);
+
+/** A new cut starts as what this series can actually produce. */
+export const newCut = (id: string, gameMode: boolean): Cut =>
+  gameMode ? { id, source: "demo", content: "", camera: "game", effects: [] } : { id, source: "screen", content: "", camera: null, effects: [] };
 const CAMERAS: { id: CameraPreset; label: string }[] = [
   { id: "game", label: "게임 카메라" }, { id: "side", label: "측면" }, { id: "top", label: "위쪽" },
   { id: "diagonal", label: "사선" }, { id: "closeup", label: "클로즈업" }, { id: "orbit", label: "회전" },
@@ -57,6 +67,8 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
     return () => context.setLeaveGuard(null);
   }, []);
   if (!edit) return null;
+  const gameMode = !!context.currentSeries?.gameProjectPath;
+  const creator = context.currentSeries?.creatorName || "하이작";
   const episode = episodeOf(edit);
   const scenes = edit.scenes;
   const scene = scenes[Math.min(selected, scenes.length - 1)];
@@ -146,7 +158,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
             </button>
           ))}
           <button className="ep-btn ghost" onClick={() => {
-            const added: EpisodeScene = { id: newId(), title: "새 장면", script: "[하이작]\n", duration: 6, mainFun: null, techniques: [], cuts: [{ id: newId(), source: "demo", content: "", camera: "game", effects: [] }] };
+            const added: EpisodeScene = { id: newId(), title: "새 장면", script: `[${creator}]\n`, duration: 6, mainFun: null, techniques: [], cuts: [newCut(newId(), gameMode)] };
             setEdit({ ...edit, scenes: [...scenes, added] });
             setSelected(scenes.length);
             setDirty(true);
@@ -155,7 +167,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
         <div className="ep-card ep-editor">
           <input className="ep-scene-title" aria-label="장면 이름" value={scene.title} onChange={(e) => change({ ...scene, title: e.target.value })} />
           <label className="ep-field">
-            장면 전체 대본 <small>[하이작] 다음 줄부터 내 대사, [Claude] 같은 다른 화자는 TTS로 만들어요 · 대사 {lines.length}줄</small>
+            장면 전체 대본 <small>[{creator}] 다음 줄부터 내 대사, {gameMode ? "[Claude] 같은 " : ""}다른 화자는 TTS로 만들어요 · 대사 {lines.length}줄</small>
             <textarea className="ep-script-text" value={scene.script} onChange={(e) => change({ ...scene, script: e.target.value })} />
           </label>
           <details>
@@ -179,8 +191,8 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
           <h2>컷 {(scene.cuts ?? []).length}개</h2>
           {(scene.cuts ?? []).map((cut, i) => (
             <div key={cut.id} className="ep-cut">
-              <div className="ep-row"><b>{i + 1}</b>
-                {SOURCES.map((s) => (
+              <div className="ep-row"><b title={`촬영 번호 S${scenes.indexOf(scene) + 1}-C${i + 1}`}>{i + 1}</b>
+                {sourcesFor(gameMode, cut.source).map((s) => (
                   <button key={s.id} className={`ep-chip${cut.source === s.id ? " on" : ""}`} aria-pressed={cut.source === s.id}
                     onClick={() => changeCut({ ...cut, source: s.id, camera: s.id === "demo" || s.id === "camera" ? cut.camera ?? "game" : null })}>
                     {s.icon} {s.label}
@@ -199,7 +211,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
               {cut.effects.length ? <small className="ep-muted">화면 효과: {cut.effects.join(" · ")}</small> : null}
             </div>
           ))}
-          <button className="ep-btn ghost" onClick={() => change({ ...scene, cuts: [...(scene.cuts ?? []), { id: newId(), source: "demo", content: "", camera: "game", effects: [] }] })}>+ 컷 추가</button>
+          <button className="ep-btn ghost" onClick={() => change({ ...scene, cuts: [...(scene.cuts ?? []), newCut(newId(), gameMode)] })}>+ 컷 추가</button>
         </div>
       </fieldset>
       {leaving && (

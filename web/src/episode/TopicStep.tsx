@@ -47,7 +47,8 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
       <section className="ep-card ep-row">
         <label className="ep-field" style={{ flex: 1 }}>
           직접 쓰기
-          <input value={custom} maxLength={120} placeholder="예: 기둥 때문에 공격이 안 보여서 맞는 편"
+          <input value={custom} maxLength={120}
+            placeholder={context.currentSeries?.gameProjectPath ? "예: 기둥 때문에 공격이 안 보여서 맞는 편" : "예: 노트북으로 녹화한 엑셀 수업을 5분으로 정리하는 편"}
             onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => e.key === "Enter" && custom.trim() && choose({ custom })} />
         </label>
         <button className="ep-btn ghost" disabled={!custom.trim() || !!job.busy} onClick={() => choose({ custom })}>이 주제로</button>

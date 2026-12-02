@@ -86,6 +86,31 @@ body {
 .ep-episode { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 14px; background: var(--soft); }
 .ep-episode-title { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .ep-warning { background: #fff; border: 2px dashed var(--ink); border-radius: 12px; padding: 8px 12px; font-weight: 700; }
+.ep-series-tabs { display: flex; flex-wrap: wrap; gap: 8px; max-width: 980px; margin: 18px auto 0; }
+.ep-series-tabs .ep-chip { font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; color: var(--ink); transform: none; }
+.ep-series-tabs .ep-chip.on { background: var(--accent); color: #fff; }
+.ep-series-tabs + .ep-series-card { margin-top: 12px; }
+.ep-series-desc { margin: 0 0 10px; font-weight: 700; line-height: 1.55; }
+.ep-field textarea { font: inherit; font-weight: 600; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; resize: vertical; }
+.ep-dialog h3 { font-size: 16px; font-weight: 900; }
+
+/* Materials picker */
+.ep-picker { width: min(760px, 94vw) !important; }
+.ep-picker-list { display: grid; gap: 6px; max-height: 52vh; overflow-y: auto; padding-right: 4px; }
+.ep-picker-row { font: inherit; color: inherit; text-align: left; display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; cursor: pointer; }
+.ep-picker-row:hover, .ep-picker-row:focus-visible { background: var(--hero); }
+
+/* Shot list (files recorded on other computers) */
+.ep-shots { display: grid; gap: 14px; }
+.ep-shots-head { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; }
+.ep-shots-intro { display: grid; gap: 10px; }
+.ep-shots-intro h1 { margin: 0; font-size: 26px; font-weight: 900; }
+.ep-shot-list { display: grid; gap: 8px; }
+.ep-shot { display: grid; grid-template-columns: 76px auto 1fr auto; gap: 10px; align-items: center; padding: 8px 12px; background: #fff; border: 2px solid var(--ink); border-radius: 14px; }
+.ep-shot-text { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.ep-code { font-weight: 900; font-variant-numeric: tabular-nums; background: var(--accent-soft); color: #4a3bc7; border: 2px solid var(--ink); border-radius: 10px; padding: 4px 8px; text-align: center; }
+.ep-copy { min-height: 160px; font: inherit; font-size: 13px; font-weight: 600; padding: 10px; border: 2px solid var(--ink); border-radius: 12px; }
+.ep-footage .ep-row { gap: 6px; justify-content: flex-end; }
 .ep-link { font: inherit; font-weight: 800; color: #4a3bc7; background: none; border: none; text-decoration: underline; cursor: pointer; }
 
 /* Topic */

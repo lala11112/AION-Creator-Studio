@@ -2,12 +2,13 @@
 import copy
 import json
 
-from .episode_prompts import (draft_prompt, recipe_prompt, topic_prompt, validated_draft,
+from .episode_prompts import (draft_prompt, recipe_prompt, sources_for, topic_prompt, validated_draft,
                               validated_recipe_suggestion, validated_topics)
 from .capture import unity_project_open, unity_root
-from .production import build_board, process_running, readiness
+from .materials import for_prompt
+from .production import build_board, needs_game, process_running, readiness
 from .recipe import load_library, validate_recipe
-from .series import series_context
+from .series import describe, series_context
 from .store import DEFAULT_EPISODE, DEFAULT_SCENE, Conflict, Invalid, now, uid
 from .subscriptions import CLAUDE_EXE
 
@@ -16,6 +17,7 @@ JOBS = ('topic-suggest', 'recipe-suggest', 'episode-draft')
 # and 34 s at medium with cards of the same quality; the draft is the creative work, so it keeps more thinking.
 EFFORT = {'topic-suggest': 'medium', 'recipe-suggest': 'medium', 'episode-draft': 'high'}
 ACTIONS = ('topic-apply', 'recipe-apply', 'episode-confirm')
+TOPIC_MATERIALS = 20
 
 
 def episode_of(project):
@@ -33,19 +35,34 @@ class EpisodeService:
     def library(self):
         return load_library()
 
-    def context(self):
-        settings = self.studio.settings
-        return series_context(settings.get('gameProjectPath'), settings.get('styleDocPath'))
+    def _episodes(self, series, skip=None):
+        """Topics of this series' other episodes, newest first, so the AI does not suggest them again."""
+        default = self.studio.series.state()['defaultId']
+        return [p['episode']['topic'] for p in self.studio.store.list()
+                if (p.get('seriesId') or default) == series['id'] and p['id'] != skip and (p.get('episode') or {}).get('topic')]
+
+    def context(self, project=None):
+        """The series of this episode (or the active series): description, style, materials and, for a game series,
+        the game. Before any series exists, the old global settings stand in (episodes made before series)."""
+        series = self.studio.series.of_project(project) if project is not None else self.studio.series.active()
+        if series is None:
+            settings = self.studio.settings
+            return series_context(settings.get('gameProjectPath'), settings.get('styleDocPath'))
+        return describe(series, self.studio.materials.summary(series), self._episodes(series, (project or {}).get('id')))
 
     def production(self, project_id):
         project = self.studio.store.get(project_id)
         if not episode_of(project)['confirmedAt']:
             raise Invalid('대본·화면을 확정하면 제작 보드가 열려요.')
-        game = self.studio.settings.get('gameProjectPath')
-        editor_open = bool(game) and unity_project_open(unity_root(game))
-        return {'board': build_board(project),
-                'readiness': readiness(CLAUDE_EXE.is_file(), editor_open,
-                                       process_running('obs64.exe'), self.context()),
+        series = self.studio.series.of_project(project)
+        game = self.studio.series_setting(project, 'gameProjectPath')
+        rows = []
+        # Readiness of Unity, OBS, Claude Code and git only matters to a series built around a game.
+        if game or any(needs_game(s) for s in project['scenes']):
+            editor_open = bool(game) and unity_project_open(unity_root(game))
+            rows = readiness(CLAUDE_EXE.is_file(), editor_open, process_running('obs64.exe'), self.context(project))
+        return {'board': build_board(project, self.studio.creator_of(project)), 'readiness': rows,
+                'gameMode': bool(game), 'materials': self.studio.materials.summary(series),
                 'job': self.studio.build.active_job(project_id)}
 
     def _set(self, project_id, change):
@@ -54,6 +71,17 @@ class EpisodeService:
             change(project, episode)
             project['episode'] = episode
         return self.studio.store.mutate(project_id, apply)
+
+    def _materials(self, project, limit=None):
+        """The series' newest materials (video and photo lengths probed) for a prompt; [] without a folder."""
+        series = self.studio.series.of_project(project)
+        if not self.studio.materials.folder_of(series):
+            return []
+        try:
+            items = self.studio.materials.items(series)['items']
+        except Invalid:
+            return []  # an unplugged USB stick must not stop the AI; the series screen shows the warning
+        return items[:limit] if limit else items
 
     def start(self, project_id, action, data):
         if action not in JOBS:
@@ -76,11 +104,12 @@ class EpisodeService:
                        for sid, r in records.items() if any(s['id'] == sid for s in snapshot['scenes'])):
                     raise Invalid('제작 보드에서 미리보기를 먼저 정해 주세요([이대로 찍기]·[다시 만들기]·[되돌리기]). '
                                   '새 초안으로 바꾸면 그 게임 변경을 정할 곳이 없어져요.')
-        ai, library, context = self.studio.ai, self.library(), self.context()
+        ai, library, context = self.studio.ai, self.library(), self.context(snapshot)
 
         def run(progress, cancel):
             if action == 'topic-suggest':
-                topics = validated_topics(ai.structured(topic_prompt(context), progress, cancel, EFFORT[action]))
+                recent = [{'name': m['relative'], 'kind': m['kind']} for m in self._materials(snapshot, TOPIC_MATERIALS)]
+                topics = validated_topics(ai.structured(topic_prompt(context, materials=recent), progress, cancel, EFFORT[action]))
                 self.studio.check_cancel(cancel)
                 self._set(project_id, lambda project, ep: ep.update(topicCandidates=topics))
                 return {'count': len(topics)}
@@ -93,7 +122,9 @@ class EpisodeService:
                     ep['recipeSuggestion'] = suggestion
                 self._set(project_id, keep)
                 return {'recipe': suggestion}
-            draft = validated_draft(ai.structured(draft_prompt(episode['topic'], episode['recipe'], library, context), progress, cancel, EFFORT[action]))
+            listed, ids = for_prompt(self._materials(snapshot))
+            prompt = draft_prompt(episode['topic'], episode['recipe'], library, context, listed)
+            draft = validated_draft(ai.structured(prompt, progress, cancel, EFFORT[action]), sources_for(context), ids)
             self.studio.check_cancel(cancel)
             scenes = [{**copy.deepcopy(DEFAULT_SCENE), **scene} for scene in draft['scenes']]
             def replace(project, ep):
@@ -101,9 +132,14 @@ class EpisodeService:
                         or not _same(project['scenes'], snapshot['scenes']):
                     raise Conflict('초안을 만드는 동안 주제·레시피·장면이 바뀌었어요. 다시 초안을 받아 주세요.')
                 project['scenes'] = scenes
+                # Files the AI matched from the materials folder start on their cuts (new ids: nothing to overwrite).
+                cuts = project.setdefault('footage', {}).setdefault('cuts', {})
+                for cut_id, material in draft['materials'].items():
+                    cuts[cut_id] = {'source': 'file', 'path': material['path'], 'media': material['kind'],
+                                    'duration': material.get('duration'), 'via': 'ai', 'at': now()}
                 ep.update(flow=draft['flow'], confirmedAt=None)
             self._set(project_id, replace)
-            return {'scenes': len(scenes)}
+            return {'scenes': len(scenes), 'materials': len(draft['materials'])}
 
         return self.studio.jobs.submit(action, run, project_id, 'episode')
 

@@ -163,6 +163,8 @@ export type Summary = {
   updatedAt: string;
   sceneCount?: number;
   exportCount?: number;
+  /** studio/store.py list(): the series it belongs to (none: the default series, made before series existed). */
+  seriesId?: string | null;
   /** studio/store.py list(): where the episode flow stands. */
   episode?: { topic: string | null; recipe: boolean; confirmed: boolean };
 };
@@ -266,7 +268,9 @@ export type DesktopBridge = {
   isDesktop: boolean;
   login: (provider: "codex" | "claude" | "gemini") => Promise<string>;
   setDirty: (dirty: boolean) => void;
-  chooseFolder?: () => Promise<string | null>;
+  chooseFolder?: (title?: string) => Promise<string | null>;
+  /** One file of a fixed kind: footage (video or photo), a voice take, or a style guide document. */
+  chooseFile?: (kind: "media" | "audio" | "document") => Promise<string | null>;
   chooseVideo?: () => Promise<string | null>;
   chooseOAuthClient?: () => Promise<string | null>;
   openExternal?: (url: string) => Promise<void>;
@@ -284,6 +288,8 @@ export type Bootstrap = {
   youtube: YouTube;
   fal?: FalStatus;
   channel?: ChannelSummary | null;
+  /** studio/series_store.py state(): every series and the one in use. */
+  series?: { activeId: string | null; defaultId: string | null; items: import("./episode/episodeTypes").Series[] };
 };
 export type Metadata = {
   title: string;

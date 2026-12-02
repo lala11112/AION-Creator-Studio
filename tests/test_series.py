@@ -53,11 +53,18 @@ class SeriesContextTest(unittest.TestCase):
         (self.game / 'a.txt').write_text('changed', encoding='utf-8')
         self.assertIs(series_context(str(self.game), str(self.style))['game']['dirty'], True)
 
-    def test_missing_paths_warn(self):
+    def test_unset_paths_are_optional(self):
+        # A series without a game or a style guide is a normal series, not a broken one.
         context = series_context(None, None)
-        self.assertEqual(len(context['warnings']), 2)
+        self.assertEqual(context['warnings'], [])
         self.assertEqual(context['style'], '')
         self.assertIsNone(context['game']['dirty'])
+
+    def test_set_but_missing_paths_warn(self):
+        gone = Path(self.temp.name) / 'gone'
+        context = series_context(str(gone), str(gone / 'style.md'))
+        self.assertEqual(len(context['warnings']), 2)
+        self.assertTrue(all('시리즈 설정' in w for w in context['warnings']))
 
     def test_not_git_warns(self):
         plain = Path(self.temp.name) / 'plain'

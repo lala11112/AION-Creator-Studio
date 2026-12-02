@@ -3,21 +3,14 @@ import { api } from "../api";
 import type { Settings } from "../types";
 import type { VoiceLine } from "./episodeTypes";
 
-type Paths = { gameProjectPath: string; styleDocPath: string; mediaRoot: string; obsScene: string };
-export type EpisodeSettings = Settings & Partial<Paths> & {
+// Folders, the style guide and the OBS scene belong to each series now (SeriesSettings); these are app-wide.
+export type EpisodeSettings = Settings & {
   previewCheck?: boolean; ttsModel?: string; ttsVoices?: Record<string, string>; obsPasswordSet?: boolean;
 };
 
 const TTS_MODELS = [
   { id: "fal-ai/minimax/speech-2.8-hd", label: "MiniMax Speech 2.8 HD · 1000자당 $0.10", hint: "예: Patient_Man, Calm_Woman" },
   { id: "elevenlabs/tts/eleven-v4", label: "ElevenLabs v4 · 1000자당 $0.08", hint: "예: Brian, Liam, Charlotte" },
-];
-
-const FIELDS: { key: keyof Paths; label: string; hint: string; example: string }[] = [
-  { key: "gameProjectPath", label: "게임 프로젝트 폴더", hint: "Docs/PROJECT_STATUS.md가 있는 시리즈 게임 폴더", example: "C:\\Users\\a0102\\Documents\\Haijak\\Projects\\HaijakSoulslikeHome" },
-  { key: "styleDocPath", label: "채널 스타일 문서", hint: "AI가 대본을 쓸 때 지키는 채널 기준", example: "C:\\Users\\a0102\\Documents\\Haijak\\Projects\\HaijakYoutube\\docs\\HAIJAK_VIDEO_STYLE_LEARNING.md" },
-  { key: "mediaRoot", label: "미디어 폴더", hint: "녹화·녹음·완성 영상을 두는 곳", example: "D:\\HaijakMedia\\Projects\\HaijakSoulslikeHome" },
-  { key: "obsScene", label: "개발 과정 녹화용 OBS 장면", hint: "AI가 게임을 고칠 때 이 장면으로 바꿔 녹화하고 끝나면 원래 장면으로 돌려요. 개발 과정 컷이 있으면 꼭 정해야 해요", example: "AION 개발 녹화" },
 ];
 
 type FalKey = { connected: boolean; last4?: string };
@@ -27,12 +20,6 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   settings: EpisodeSettings; projectId?: string | null; onClose: () => void; onSaved: (s: EpisodeSettings) => void;
   onOpenLegacy?: () => void;
 }) {
-  const [paths, setPaths] = useState<Paths>({
-    gameProjectPath: settings.gameProjectPath ?? "",
-    styleDocPath: settings.styleDocPath ?? "",
-    mediaRoot: settings.mediaRoot ?? "",
-    obsScene: settings.obsScene ?? "",
-  });
   const [previewCheck, setPreviewCheck] = useState(settings.previewCheck !== false);
   const [ttsModel, setTtsModel] = useState(settings.ttsModel ?? TTS_MODELS[0].id);
   // One voice per character speaker: the open episode's speakers (the server's rule) plus any saved before.
@@ -50,9 +37,9 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       .then((v) => setSpeakers((known) => [...new Set([...v.lines.filter((l) => !l.mine).map((l) => l.speaker), ...known])]))
       .catch(() => undefined);
   }, [projectId]);
-  const shownSpeakers = speakers.length ? speakers : ["Claude"];
+  const shownSpeakers = speakers;
   const modelChanged = ttsModel !== (settings.ttsModel ?? TTS_MODELS[0].id) && Object.values(voices).some((v) => v.trim());
-  const first = useRef<HTMLInputElement>(null);
+  const first = useRef<HTMLSelectElement>(null);
   // The parent passes a new onClose on every render; keyed on it, a background reload would pull focus back here.
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -67,7 +54,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   async function save() {
     try {
       const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));
-      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, ...paths, previewCheck, ttsModel, ttsVoices }));
+      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, previewCheck, ttsModel, ttsVoices }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -94,14 +81,38 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
     <div className="ep-dialog" role="dialog" aria-modal="true" aria-label="고급 설정">
       <div className="ep-card">
         <h2 style={{ margin: 0 }}>고급 설정</h2>
-        <p className="ep-muted" style={{ margin: 0 }}>처음 한 번만 정하면 돼요. 비워 두면 그 기능만 쉬어요.</p>
-        {FIELDS.map((f, i) => (
-          <label className="ep-field" key={f.key}>
-            {f.label}
-            <input ref={i === 0 ? first : undefined} value={paths[f.key]} placeholder={f.example} onChange={(e) => setPaths({ ...paths, [f.key]: e.target.value })} />
-            <small>{f.hint}</small>
-          </label>
-        ))}
+        <p className="ep-muted" style={{ margin: 0 }}>
+          모든 시리즈에 함께 쓰는 설정이에요. 자료 폴더·스타일 문서·게임 연결은 시리즈 화면의 [시리즈 설정]에서 시리즈마다 정해요.
+        </p>
+        <label className="ep-field">
+          캐릭터 TTS 모델
+          <select ref={first} value={ttsModel} onChange={(e) => setTtsModel(e.target.value)}>
+            {TTS_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+          {modelChanged && <small className="ep-warn">목소리 이름은 모델마다 달라요. 아래 이름이 바꾼 모델의 목소리인지 확인해 주세요.</small>}
+        </label>
+        {shownSpeakers.length ? (
+          <div className="ep-voices">
+            {shownSpeakers.map((s) => (
+              <label className="ep-field" key={s}>
+                {s} 목소리
+                <input value={voices[s] ?? ""} placeholder={TTS_MODELS.find((m) => m.id === ttsModel)?.hint}
+                  onChange={(e) => setVoices({ ...voices, [s]: e.target.value })} />
+              </label>
+            ))}
+          </div>
+        ) : <small className="ep-muted">대본에 내가 아닌 화자([해설] 같은)가 생기면 여기서 목소리를 골라요.</small>}
+        <div className="ep-field">
+          <label htmlFor="ep-fal-key">fal.ai 키 (캐릭터 TTS·AI 영상)</label>
+          <div className="ep-row">
+            <input id="ep-fal-key" type="password" autoComplete="off" style={{ flex: 1 }} value={falKey}
+              placeholder={fal?.connected ? `연결됨 · 끝자리 ${fal.last4 ?? ""}` : "fal.ai 대시보드에서 만든 API 키"}
+              onChange={(e) => setFalKey(e.target.value)} />
+            <button className="ep-btn ghost" disabled={!falKey.trim()} onClick={saveKey}>키 저장</button>
+          </div>
+          <small>키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
+        </div>
+        <h3 style={{ margin: "6px 0 0" }}>게임 시리즈 전용</h3>
         <div className="ep-field">
           <label htmlFor="ep-obs-password">OBS 웹소켓 비밀번호</label>
           <div className="ep-row">
@@ -116,32 +127,6 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
           <input type="checkbox" checked={previewCheck} onChange={(e) => setPreviewCheck(e.target.checked)} />
           장면마다 6초 미리보기를 보고 정하기
         </label>
-        <label className="ep-field">
-          캐릭터 TTS 모델
-          <select value={ttsModel} onChange={(e) => setTtsModel(e.target.value)}>
-            {TTS_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-          </select>
-          {modelChanged && <small className="ep-warn">목소리 이름은 모델마다 달라요. 아래 이름이 바꾼 모델의 목소리인지 확인해 주세요.</small>}
-        </label>
-        <div className="ep-voices">
-          {shownSpeakers.map((s) => (
-            <label className="ep-field" key={s}>
-              {s} 목소리
-              <input value={voices[s] ?? ""} placeholder={TTS_MODELS.find((m) => m.id === ttsModel)?.hint}
-                onChange={(e) => setVoices({ ...voices, [s]: e.target.value })} />
-            </label>
-          ))}
-        </div>
-        <div className="ep-field">
-          <label htmlFor="ep-fal-key">fal.ai 키 (캐릭터 TTS·AI 영상)</label>
-          <div className="ep-row">
-            <input id="ep-fal-key" type="password" autoComplete="off" style={{ flex: 1 }} value={falKey}
-              placeholder={fal?.connected ? `연결됨 · 끝자리 ${fal.last4 ?? ""}` : "fal.ai 대시보드에서 만든 API 키"}
-              onChange={(e) => setFalKey(e.target.value)} />
-            <button className="ep-btn ghost" disabled={!falKey.trim()} onClick={saveKey}>키 저장</button>
-          </div>
-          <small>키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
-        </div>
         {error && <div className="ep-error" role="alert">{error}</div>}
         <div className="ep-row">
           <a href="?legacy=1" className="ep-muted" onClick={(e) => {

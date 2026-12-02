@@ -237,7 +237,8 @@ class EpisodeFlowTest(unittest.TestCase):
 
     def test_library_and_series_available(self):
         self.assertEqual(self.studio.episode.library()['presets'][0]['id'], 'variety')
-        self.assertEqual(len(self.studio.episode.context()['warnings']), 2)
+        # A game folder and a style guide are optional now: leaving them out is not a warning.
+        self.assertEqual(self.studio.episode.context()['warnings'], [])
 
 
 if __name__ == '__main__':

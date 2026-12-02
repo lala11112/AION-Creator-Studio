@@ -30,7 +30,8 @@ export type TopicCandidate = {
   custom?: boolean;
 };
 
-export type CutSource = "dev" | "demo" | "camera" | "screen" | "manual" | "concept";
+/** dev/demo/camera need a series with a game project; screen/manual/image are files recorded anywhere. */
+export type CutSource = "dev" | "demo" | "camera" | "screen" | "manual" | "image" | "concept";
 export type CameraPreset = "game" | "side" | "top" | "diagonal" | "closeup" | "orbit";
 export type Cut = { id: string; source: CutSource; content: string; camera: CameraPreset | null; effects: string[] };
 
@@ -72,25 +73,77 @@ export type EpisodeProject = {
   id: string;
   title: string;
   revision: number;
+  /** The series it belongs to; none means the default series (episodes from before series existed). */
+  seriesId?: string | null;
   scenes: EpisodeScene[];
   episode?: EpisodeState;
   production?: { scenes: Record<string, SceneBuild> };
   [key: string]: unknown;
 };
 
-export type BoardTask = { id: string; kind: string; cutId: string | null; label: string; status: string };
+/** A file to record for a cut carries its shot-list code (S2-C1) and what to record. */
+export type BoardTask = { id: string; kind: string; cutId: string | null; label: string; status: string; code?: string; content?: string };
 export type Production = {
   board: { scenes: { sceneId: string; title: string; tasks: BoardTask[] }[]; mine: BoardTask[] };
+  /** Unity, OBS, Claude Code and git: only for a series with a game project (or an episode with game cuts). */
   readiness: { id: string; ok: boolean; message: string }[];
+  gameMode?: boolean;
+  materials?: MaterialsSummary;
   /** The production run in progress, so a reopened board follows it again. */
   job: { id: string; status: string; message: string } | null;
 };
 
+/** studio/series_store.py: what a run of episodes is about and where its files live. */
+export type Series = {
+  id: string;
+  name: string;
+  description: string;
+  /** The speaker whose lines I record myself ([하이작]); every other speaker is TTS. */
+  creatorName: string;
+  /** Empty: no game. Set: AI game work, automatic capture and OBS for this series. */
+  gameProjectPath: string;
+  styleDocPath: string;
+  /** Where files recorded on other computers arrive (a synced cloud folder or a USB stick). */
+  materialsPath: string;
+  mediaRoot: string;
+  obsScene: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+export type SeriesState = { activeId: string | null; defaultId: string | null; items: Series[] };
+
+export type MaterialKind = "video" | "image" | "audio";
+/** studio/materials.py summary(): counts only, cheap enough for the series screen. */
+export type MaterialsSummary = {
+  path: string;
+  connected: boolean;
+  available: boolean;
+  counts?: Record<MaterialKind, number>;
+  total: number;
+  latest?: string | null;
+  error?: string | null;
+};
+/** studio/materials.py items(): one file in the materials folder (newest first). */
+export type Material = {
+  path: string;
+  name: string;
+  relative: string;
+  kind: MaterialKind;
+  size: number;
+  modified: string;
+  duration: number | null;
+};
+
 export type SeriesContext = {
+  series?: { id: string; name: string; description: string; creatorName: string; gameMode: boolean };
   game: { path: string; status: string; recentCommits: string[]; dirty: boolean | null; isGit: boolean };
   style: string;
   warnings: string[];
+  materials?: MaterialsSummary;
+  episodes?: string[];
 };
+/** GET /api/series: every series, the one in use, and what it looks like now. */
+export type SeriesOverview = SeriesState & { context: SeriesContext | null };
 
 export type Step = "series" | "topic" | "recipe" | "script" | "board" | "voice" | "final";
 
@@ -102,7 +155,14 @@ export type VoiceLine = {
   speaker: string;
   text: string;
   mine: boolean;
-  voice: { source: "record" | "tts" | "tts_pending" | "tts_submitting" | "tts_failed"; assetId?: string; duration?: number; error?: string | null } | null;
+  sceneNo?: number;
+  /** My lines only: the shot-list code (S2-L3) a take recorded elsewhere is named after. */
+  lineNo?: number | null;
+  code?: string | null;
+  voice: {
+    source: "record" | "file" | "tts" | "tts_pending" | "tts_submitting" | "tts_failed";
+    assetId?: string; duration?: number; error?: string | null; file?: string;
+  } | null;
 };
 /** studio/tts.py quote: a stored line the user must look at (it may have been billed), even if rewritten since. */
 export type TtsAttention = { key: string; speaker: string; text: string; state: "tts_submitting" | "tts_failed"; error?: string | null };
@@ -116,6 +176,14 @@ export type FootageCut = {
   sceneId: string;
   source: string;
   kind: "capture" | "recording" | "file" | "skip";
+  sceneNo?: number;
+  cutNo?: number;
+  /** S2-C1: the name a file recorded elsewhere starts with to land on this cut. */
+  code?: string;
   content: string;
-  footage: { source: string; path: string; duration?: number } | null;
+  footage: {
+    source: string; path: string; duration?: number | null; media?: "video" | "image";
+    /** How it got here: picked by me, suggested by the AI draft, or found by its code. */
+    via?: "pick" | "ai" | "code";
+  } | null;
 };

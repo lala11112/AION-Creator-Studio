@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -12,8 +13,8 @@ try:
 except ImportError:
     MediaEngine = None
 
-FFMPEG = Path(r"C:\ffmpeg\bin\ffmpeg.exe")
-FFPROBE = Path(r"C:\ffmpeg\bin\ffprobe.exe")
+FFMPEG = Path(shutil.which("ffmpeg") or r"C:\ffmpeg\bin\ffmpeg.exe")
+FFPROBE = Path(shutil.which("ffprobe") or r"C:\ffmpeg\bin\ffprobe.exe")
 
 
 @unittest.skipUnless(FFMPEG.is_file(), "real FFmpeg is required")

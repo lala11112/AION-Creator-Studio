@@ -1,10 +1,19 @@
-"""Production board: the work each confirmed cut needs, and whether this PC is ready to do it."""
+"""Production board: the work each confirmed cut needs, and whether this PC is ready to do it.
+
+Game cuts (dev, demo, camera) are built and filmed here by AION. Screen recordings, camera footage and photos are
+the creator's to record on any computer; each gets a shot-list code (S2-C1) to name the file after.
+"""
 import re
 import subprocess
+
+from .materials import cut_code
+from .store import GAME_SOURCES
 
 CREATOR = '하이작'
 SPEAKER = re.compile(r'^\[([^\]\n]{1,20})\]\s*$')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+FILE_TASKS = {'screen': '화면 녹화', 'manual': '직접 촬영', 'image': '사진·스크린샷'}
+MINE = ('record', 'manual', 'screen', 'image')
 
 
 def speaker_lines(script):
@@ -19,35 +28,38 @@ def speaker_lines(script):
     return counts
 
 
+def needs_game(scene):
+    return any(c.get('source') in GAME_SOURCES for c in scene.get('cuts') or [])
+
+
 def _task(scene, kind, label, cut_id=None):
     return {'id': f"{scene['id']}-{kind}-{cut_id or 'scene'}", 'kind': kind, 'cutId': cut_id, 'label': label,
             'status': 'waiting'}
 
 
-def build_board(project):
+def build_board(project, creator=CREATOR):
     scenes, mine = [], []
-    for scene in project.get('scenes', []):
+    for scene_no, scene in enumerate(project.get('scenes', []), 1):
         cuts = scene.get('cuts') or []
         tasks = []
-        if any(c['source'] in ('dev', 'demo', 'camera') for c in cuts):
+        if needs_game(scene):
             tasks.append(_task(scene, 'implement', 'AI가 게임 고치기'))
-        for cut in cuts:
+        for cut_no, cut in enumerate(cuts, 1):
             source = cut['source']
             if source == 'dev':
                 tasks.append(_task(scene, 'dev_record', '개발 과정 녹화', cut['id']))
             elif source in ('demo', 'camera'):
                 tasks.append(_task(scene, 'capture', '자동 촬영', cut['id']))
-            elif source == 'screen':
-                tasks.append(_task(scene, 'screen', '화면 녹화', cut['id']))
-            elif source == 'manual':
-                tasks.append(_task(scene, 'manual', '직접 시연', cut['id']))
+            elif source in FILE_TASKS:
+                tasks.append({**_task(scene, source, FILE_TASKS[source], cut['id']),
+                              'code': cut_code(scene_no, cut_no), 'content': cut.get('content', '')})
         lines = speaker_lines(scene.get('script'))
-        if lines.get(CREATOR):
-            tasks.append(_task(scene, 'record', f'내 대사 녹음 {lines[CREATOR]}줄'))
-        others = sum(n for name, n in lines.items() if name != CREATOR)
+        if lines.get(creator):
+            tasks.append(_task(scene, 'record', f'내 대사 녹음 {lines[creator]}줄'))
+        others = sum(n for name, n in lines.items() if name != creator)
         if others:
             tasks.append(_task(scene, 'tts', f'캐릭터 TTS {others}줄'))
-        mine += [t for t in tasks if t['kind'] in ('record', 'manual')]
+        mine += [t for t in tasks if t['kind'] in MINE]
         scenes.append({'sceneId': scene['id'], 'title': scene.get('title', ''), 'tasks': tasks})
     return {'scenes': scenes, 'mine': mine}
 
@@ -65,7 +77,7 @@ def process_running(name):
 def readiness(claude_ready, unity_running, obs_running, context):
     game = context.get('game') or {}
     if not game.get('path'):
-        git = (False, '고급 설정에서 게임 프로젝트 폴더를 지정해 주세요.')
+        git = (False, '시리즈 설정에서 게임 프로젝트 폴더를 지정해 주세요. 게임 컷은 게임이 연결된 시리즈에서만 만들어요.')
     elif not game.get('isGit'):
         git = (False, '게임 프로젝트가 git 저장소가 아니에요. 되돌리기를 쓰려면 git이 필요해요.')
     elif game.get('dirty'):

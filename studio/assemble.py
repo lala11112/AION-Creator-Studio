@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from .footage import cut_plan
+from .footage import cut_plan, media_kind
 from .fonts import prepare_render_font
 from .store import Invalid
 from .voice import voice_lines
@@ -24,7 +24,8 @@ CHARS_PER_SECOND = 7
 EMPTY_SCENE = 3.0
 MAX_SPEEDUP = 16
 WIDTH, HEIGHT, FPS = 1920, 1080, 30
-CARD_LABELS = {'capture': '자동 촬영', 'recording': '개발 과정', 'file': '직접 고를 영상'}
+CARD_LABELS = {'capture': '자동 촬영', 'recording': '개발 과정', 'file': '직접 고를 영상',
+               'screen': '화면 녹화', 'manual': '직접 촬영', 'image': '사진·스크린샷'}
 CARD_FONT_SIZE, CARD_LINES = 56, 5
 CARD_MARGIN = round(HEIGHT * .063)  # the captions' side margin (media._write_ass)
 CARD_WIDTH = WIDTH - 2 * CARD_MARGIN
@@ -103,7 +104,7 @@ class EpisodeAssembler:
     def _run(self, project_id, progress, cancel):
         store, media = self.studio.store, self.studio.media
         project = store.get(project_id)
-        lines, plan = voice_lines(project), cut_plan(project)
+        lines, plan = voice_lines(project, self.studio.creator_of(project)), cut_plan(project)
         exports = store.project_dir(project_id) / 'exports'
         work = exports / ('assemble-' + uuid.uuid4().hex)
         work.mkdir(parents=True)
@@ -173,7 +174,10 @@ class EpisodeAssembler:
         footage = cut and cut['footage'] if cut else None
         if not footage or not Path(footage['path']).is_file():
             card = work / f'{target.stem}.txt'
-            label = CARD_LABELS.get(cut['kind'], '화면') if cut else '화면'
+            label = (CARD_LABELS.get(cut.get('source')) or CARD_LABELS.get(cut['kind'], '화면')) if cut else '화면'
+            # A file still to record shows its shot-list code, the name to give it in the materials folder.
+            if cut and cut['kind'] == 'file' and cut.get('code'):
+                label += f' · {cut["code"]}'
             direction = wrap_text((cut or {}).get('content', ''), font, CARD_FONT_SIZE, CARD_WIDTH, CARD_LINES)
             card.write_text('\n'.join([f'준비 중 · {label}', *direction]), encoding='utf-8')
             # expansion=none: the card prints the cut text as written ("체력 50%" would otherwise fail the render).
@@ -183,6 +187,11 @@ class EpisodeAssembler:
                           '-vf', text, '-map', '0:v', '-map', '1:a', *out], work, cancel)
             return
         source = footage['path']
+        if footage.get('media') == 'image' or media_kind(source) == 'image':
+            # A photo or screenshot holds for the whole slot, under the scene's voice.
+            self._ffmpeg(['-loop', '1', '-framerate', str(FPS), '-i', source, *silence, '-vf', size,
+                          '-map', '0:v', '-map', '1:a', *out], work, cancel)
+            return
         info = self.studio.media.probe(Path(source))
         if cut['kind'] == 'recording':
             # The build recording is minutes long: fast-forward it into the slot, keeping its end.

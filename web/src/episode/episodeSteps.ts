@@ -10,6 +10,10 @@ export const STEPS: { id: Step; label: string }[] = [
   { id: "final", label: "완성" },
 ];
 
+/** Without a game the board is the list of what to record elsewhere, so its step says so. */
+export const stepLabel = (step: { id: Step; label: string }, gameMode: boolean) =>
+  step.id === "board" && !gameMode ? "촬영 목록" : step.label;
+
 const EMPTY: EpisodeState = { topic: null, topicCandidates: [], recipe: null, recipeSuggestion: null, flow: [], confirmedAt: null };
 export const episodeOf = (project: EpisodeProject | null): EpisodeState => ({ ...EMPTY, ...(project?.episode ?? {}) });
 
