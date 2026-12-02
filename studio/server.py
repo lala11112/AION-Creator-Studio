@@ -100,7 +100,7 @@ class Studio:
         with self.settings_lock:
             allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel', 'uiFontFamily', 'chatProvider',
                        'activeChannelProfileId', 'lastProjectId', 'gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene', 'ttsModel'}
-            flags = {'channelTemplateEnabled', 'previewCheck'}
+            flags = {'channelTemplateEnabled', 'previewCheck', 'expertMode'}
             maps = {'ttsVoices'}
             updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed | flags | maps}}
             if updated.get('provider') not in ('codex', 'api'):
@@ -112,6 +112,8 @@ class Studio:
                 raise Invalid('채널 템플릿 설정을 확인해 주세요.')
             if 'previewCheck' in updated and not isinstance(updated['previewCheck'], bool):
                 raise Invalid('미리보기 확인 설정을 확인해 주세요.')
+            if 'expertMode' in updated and not isinstance(updated['expertMode'], bool):
+                raise Invalid('세부 조정 표시 설정을 확인해 주세요.')
             if updated.get('ttsModel') and updated['ttsModel'] not in TTS_MODELS:
                 raise Invalid('TTS 모델을 다시 골라 주세요.')
             voices = updated.get('ttsVoices', {})

@@ -2,11 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Bootstrap } from "../types";
 import AdvancedSettings, { type EpisodeSettings } from "./AdvancedSettings";
-import { STEPS, canEnter, episodeOf, firstOpenStep, stepLabel } from "./episodeSteps";
+import { canEnter, episodeOf, firstOpenStep } from "./episodeSteps";
 import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step } from "./episodeTypes";
+import Mascot, { Face } from "./Mascot";
+import SeriesMenu, { seriesIcon } from "./SeriesMenu";
 import SeriesSettings from "./SeriesSettings";
 import { activeSeries, seriesOf } from "./seriesRules";
+import SetupWizard from "./SetupWizard";
+import Stepper from "./Stepper";
 import StepView from "./StepView";
+import Backdrop from "./ui/Backdrop";
+import Confetti, { celebrate } from "./ui/Confetti";
+import Welcome from "./Welcome";
 
 export type EpisodeContext = {
   project: EpisodeProject | null;
@@ -29,13 +36,19 @@ export type EpisodeContext = {
   currentSeries: Series | null;
   /** Use another series; an open episode of a different series is put away (it stays in its own list). */
   switchSeries: (id: string) => Promise<void>;
-  /** Open the series dialog: null makes a new series, a series edits it. */
+  /** A series opens its settings; null starts the guided setup of a new one. */
   editSeries: (series: Series | null) => void;
   /** Changes whenever a series may have changed, so screens read /api/series again. */
   seriesVersion: number;
+  /** Detail folds start open (advanced settings › 세부 조정 항상 펼치기). */
+  expert: boolean;
+  /** What the mascot says on the home screen right after something good happened (a new series). */
+  flash: string | null;
 };
 
 const NO_SERIES: SeriesState = { activeId: null, defaultId: null, items: [] };
+/** The colour of each step: its hero, the blobs behind it and its sparkles. */
+const TONE: Record<Step, string> = { series: "sun", topic: "teal", recipe: "pink", script: "mint", board: "sky", voice: "violet", final: "sun" };
 
 export default function EpisodeApp() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -44,7 +57,9 @@ export default function EpisodeApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [seriesState, setSeriesState] = useState<SeriesState>(NO_SERIES);
   const [seriesVersion, setSeriesVersion] = useState(0);
-  const [seriesDialog, setSeriesDialog] = useState<{ series: Series | null } | null>(null);
+  const [editing, setEditing] = useState<Series | null>(null);
+  const [wizard, setWizard] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const open = useCallback(async (id: string) => {
@@ -96,16 +111,20 @@ export default function EpisodeApp() {
     const target = id ?? current.current;
     return target && target === current.current ? open(target) : null;
   }, [open]);
+  const enter = (next: Step) => {
+    if (next !== "series") setFlash(null);
+    setStep(next);
+  };
 
   async function createProject() {
     if (!boot) return;
     const series = activeSeries(seriesState);
-    if (!series) return setSeriesDialog({ series: null });
+    if (!series) return setWizard(true);
     const made = await api<EpisodeProject>("/api/projects", "POST", { title: "새 편", mode: "script", seriesId: series.id });
     const settings = await api<EpisodeSettings>("/api/settings", "PUT", { provider: boot.settings.provider, lastProjectId: made.id });
     setBoot({ ...boot, settings });
     setProject(made);
-    setStep("topic");
+    enter("topic");
   }
 
   async function openProject(id: string) {
@@ -114,29 +133,44 @@ export default function EpisodeApp() {
     const settings = await api<EpisodeSettings>("/api/settings", "PUT", { provider: boot.settings.provider, lastProjectId: id });
     setBoot({ ...boot, settings });
     await follow(seriesState, loaded);
-    setStep(firstOpenStep(loaded));
+    enter(firstOpenStep(loaded));
   }
 
   async function switchSeries(id: string) {
     const ok = leaveGuard.current ? await leaveGuard.current() : true;
     if (!ok) return;
-    keep(await api<SeriesOverview>(`/api/series/${encodeURIComponent(id)}/activate`, "POST", {}));
-    if (project && seriesOf(seriesState, project.seriesId)?.id !== id) setProject(null);
-    setStep("series");
+    try {
+      keep(await api<SeriesOverview>(`/api/series/${encodeURIComponent(id)}/activate`, "POST", {}));
+      if (project && seriesOf(seriesState, project.seriesId)?.id !== id) setProject(null);
+      setFlash(null);
+      setError("");
+      setStep("series");
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
 
-  if (!boot) return <div className="ep-app"><p className="ep-muted">{error || "불러오는 중이에요…"}</p></div>;
+  if (!boot) {
+    return (
+      <div className="ep-splash">
+        <Mascot mood={error ? "sorry" : "run"} size={130} />
+        <div className="ep-logo">AION</div>
+        {error ? <div className="ep-error" role="alert">{error}</div> : <span className="ep-dots3" aria-hidden><i /><i /><i /></span>}
+        {!error && <p className="ep-muted">작업실을 여는 중이에요…</p>}
+      </div>
+    );
+  }
   const settings = boot.settings as EpisodeSettings;
   const currentSeries = project ? seriesOf(seriesState, project.seriesId) : activeSeries(seriesState);
   const gameMode = !!currentSeries?.gameProjectPath;
+  const go = (s: Step, latest?: EpisodeProject | null) => {
+    if (!canEnter(s, latest === undefined ? project : latest)) return;
+    const guard = leaveGuard.current;
+    if (!guard || s === step) return enter(s);
+    void guard().then((ok) => ok && enter(s));
+  };
   const context: EpisodeContext = {
-    project, settings, setProject, reload, createProject, openProject,
-    go: (s, latest) => {
-      if (!canEnter(s, latest === undefined ? project : latest)) return;
-      const guard = leaveGuard.current;
-      if (!guard || s === step) return setStep(s);
-      void guard().then((ok) => ok && setStep(s));
-    },
+    project, settings, setProject, reload, createProject, openProject, go,
     openSettings: (then) => {
       afterSettings.current = then ?? null;
       setSettingsOpen(true);
@@ -145,7 +179,8 @@ export default function EpisodeApp() {
       leaveGuard.current = guard;
     },
     series: seriesState, currentSeries, switchSeries, seriesVersion,
-    editSeries: (series) => setSeriesDialog({ series }),
+    editSeries: (series) => (series ? setEditing(series) : setWizard(true)),
+    expert: !!settings.expertMode, flash,
   };
   // The old screens are a full page load: unsaved edits get the same question first.
   const openLegacy = () => {
@@ -154,46 +189,53 @@ export default function EpisodeApp() {
       if (ok) window.location.href = "?legacy=1";
     });
   };
+  const hasSeries = seriesState.items.length > 0;
+  const setup = wizard || !hasSeries;
+  const inEpisode = !setup && step !== "series" && !!project;
   const topic = episodeOf(project).topic;
+  const home = () => {
+    if (wizard) return setWizard(false);
+    go("series");
+  };
   return (
-    <div className="ep-app">
+    <div className="ep-app" data-tone={setup ? "sun" : TONE[step]}>
+      <Backdrop calm={inEpisode} />
+      <Confetti />
       <header className="ep-header">
-        <div className="ep-logo">AION</div>
-        <div className="ep-title">
-          <small>{currentSeries ? `${gameMode ? "🎮" : "🎬"} ${currentSeries.name}` : "시리즈를 만들어 주세요"}</small>
-          <strong>{topic?.title ?? project?.title ?? "다음 편 준비"}</strong>
-        </div>
-        <nav className="ep-steps" aria-label="제작 단계">
-          {STEPS.map((s) => {
-            const here = s.id === step;
-            const passed = STEPS.findIndex((x) => x.id === s.id) < STEPS.findIndex((x) => x.id === step);
-            return (
-              <button key={s.id} className={`ep-step${here ? " now" : passed ? " ok" : ""}`} disabled={!canEnter(s.id, project)}
-                aria-current={here ? "step" : undefined} onClick={() => context.go(s.id)}>
-                {here ? "● " : passed ? "✓ " : ""}{stepLabel(s, gameMode)}
-              </button>
-            );
-          })}
-        </nav>
-        <button className="ep-btn ghost" onClick={() => setSettingsOpen(true)}>고급 설정</button>
+        <button className="ep-logo" aria-label="AION 홈" title="홈으로" onClick={home}><Face size={26} />AION</button>
+        {inEpisode ? (
+          <div className="ep-title">
+            <small>{currentSeries ? `${seriesIcon(currentSeries)} ${currentSeries.name}` : ""}</small>
+            <strong>{topic?.title ?? project?.title}</strong>
+          </div>
+        ) : !setup && <SeriesMenu context={context} />}
+        {inEpisode ? <Stepper step={step} project={project} gameMode={gameMode} go={go} /> : <span className="ep-spacer" />}
+        <button className="ep-btn ghost" onClick={() => setSettingsOpen(true)}><span aria-hidden>⚙</span> 설정</button>
       </header>
-      {error && <div className="ep-error" role="alert">{error}</div>}
-      <StepView step={step} context={context} />
+      <div className="ep-stage" key={wizard ? "wizard" : !hasSeries ? "welcome" : step}>
+        {error && <div className="ep-page"><div className="ep-error" role="alert">{error}</div></div>}
+        {wizard ? (
+          <SetupWizard first={!hasSeries} defaultCreator={currentSeries?.creatorName} onClose={() => setWizard(false)}
+            onCreated={(overview, name) => {
+              keep(overview);
+              setWizard(false);
+              // A new series is the one in use: an episode of another series is put away.
+              if (project && seriesOf(overview, project.seriesId)?.id !== overview.activeId) setProject(null);
+              setStep("series");
+              setFlash(`«${name}» 시리즈가 생겼어요! 첫 편을 만들어 볼까요?`);
+              celebrate("tada");
+            }} />
+        ) : !hasSeries ? <Welcome onStart={() => setWizard(true)} /> : <StepView step={step} context={context} />}
+      </div>
       {settingsOpen && (
         <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
           onSaved={(s) => { setBoot({ ...boot, settings: s }); closeSettings(); }} />
       )}
-      {seriesDialog && (
-        <SeriesSettings series={seriesDialog.series} defaultCreator={currentSeries?.creatorName}
-          onClose={() => setSeriesDialog(null)}
+      {editing && (
+        <SeriesSettings series={editing} onClose={() => setEditing(null)}
           onSaved={(overview) => {
             keep(overview);
-            setSeriesDialog(null);
-            // A new series is the one in use: an episode of another series is put away.
-            if (!seriesDialog.series && project && seriesOf(overview, project.seriesId)?.id !== overview.activeId) {
-              setProject(null);
-              setStep("series");
-            }
+            setEditing(null);
           }} />
       )}
     </div>

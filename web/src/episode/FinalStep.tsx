@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, exportUrl } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { FootageCut, Material, VoiceLine } from "./episodeTypes";
 import JobProgress from "./JobProgress";
-import Mascot from "./Mascot";
 import MaterialPicker, { seconds } from "./MaterialPicker";
 import { SOURCES } from "./ScriptStep";
+import { celebrate } from "./ui/Confetti";
+import Disclosure from "./ui/Disclosure";
+import StepHero, { Arrow, Mini } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { isVoiced } from "./voiceRules";
 
@@ -17,14 +19,17 @@ const label = (c: FootageCut) => {
   return c.kind === "file" && source ? `${source.icon} ${source.label}` : KIND[c.kind];
 };
 
-/** Finish: footage for every cut, then one MP4 (missing pieces show as "준비 중" cards rather than blocking). */
+/** Finish: one button makes the MP4 (a missing piece shows as a "준비 중" card rather than blocking). The list of
+ *  what each cut shows is open when something is missing, and folded away when every cut already has its footage. */
 export default function FinalStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const series = context.currentSeries;
   const job = useEpisodeJob(context);
-  const [cuts, setCuts] = useState<FootageCut[]>([]);
+  const [cuts, setCuts] = useState<FootageCut[] | null>(null);
   const [lines, setLines] = useState<VoiceLine[]>([]);
   const [picking, setPicking] = useState<FootageCut | null>(null);
+  // Decided once, when the screen opens: the list stays open while you fill it in, instead of folding under your hand.
+  const [listOpen, setListOpen] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const path = (part: string) => `/api/projects/${encodeURIComponent(project.id)}/${part}`;
 
@@ -33,9 +38,19 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
       .then(([f, v]) => {
         setCuts(f.cuts);
         setLines(v.lines);
+        setListOpen((was) => was ?? f.cuts.some((c) => (c.kind === "file" || c.kind === "capture") && !c.footage));
       })
       .catch((e) => setError((e as Error).message));
   }, [project.revision]);
+
+  const exports = (project.exports as { id: string; createdAt: string; duration: number }[] | undefined) ?? [];
+  const latest = exports[exports.length - 1];
+  // A new MP4 since this screen opened: the mascot cheers.
+  const seen = useRef(exports.length);
+  useEffect(() => {
+    if (exports.length > seen.current) celebrate("trophy");
+    seen.current = exports.length;
+  }, [exports.length]);
 
   async function chooseFile(cut: FootageCut) {
     const desktop = window.aionDesktop;
@@ -49,88 +64,102 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
     if (cut) await job.act("footage-attach", { cutId: cut.cutId, path: material.path, via: "pick" });
   }
 
-  const toCapture = cuts.filter((c) => c.kind === "capture" && !c.footage).length;
-  const emptyCuts = cuts.filter((c) => c.kind !== "skip" && !c.footage).length;
-  const emptyFiles = cuts.filter((c) => c.kind === "file" && !c.footage).length;
+  const all = cuts ?? [];
+  const toCapture = all.filter((c) => c.kind === "capture" && !c.footage).length;
+  const emptyCuts = all.filter((c) => c.kind !== "skip" && !c.footage).length;
+  const emptyFiles = all.filter((c) => c.kind === "file" && !c.footage).length;
   const silent = lines.filter((l) => !isVoiced(l)).length;
   const silentMine = lines.filter((l) => l.mine && !isVoiced(l)).length;
-  const exports = (project.exports as { id: string; createdAt: string; duration: number }[] | undefined) ?? [];
-  const latest = exports[exports.length - 1];
   const rendering = job.busy === "episode-render";
-  return (
-    <main className="ep-final">
-      <section className="ep-card ep-hero ep-final-head">
-        <Mascot mood={rendering ? "filming" : latest ? "celebrate" : "check"} size={130} />
-        <div>
-          <h1>{rendering ? "MP4를 만들고 있어요" : latest ? "첫 MP4가 나왔어요" : "컷 소재를 모으고 MP4를 만들어요"}</h1>
-          <p className="ep-muted">
-            {emptyCuts || silent ? `소재 없는 컷 ${emptyCuts}개 · 목소리 없는 줄 ${silent}개는 "준비 중" 카드와 무음으로 들어가요.` : "모든 컷과 대사가 준비됐어요."}
-          </p>
-          <div className="ep-row">
-            {series?.materialsPath && (emptyFiles > 0 || silentMine > 0) && (
-              <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("materials-match")}>
-                {job.busy === "materials-match" ? "찾는 중…" : "자료 폴더에서 찾기"}
-              </button>
-            )}
-            {toCapture > 0 && (
-              <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("footage-capture")}>
-                {job.busy === "footage-capture" ? "촬영 중…" : `자동 촬영 ${toCapture}컷 찍기`}
-              </button>
-            )}
-            <button className="ep-btn big" disabled={!!job.busy} onClick={() => job.start("episode-render")}>{rendering ? "만드는 중…" : "MP4 만들기"}</button>
-          </div>
-          {job.view && <JobProgress job={job.view} />}
-          {(error || job.error) && <div className="ep-error" role="alert">{error || job.error}</div>}
+  const failed = error || job.error;
+  const missing = emptyCuts || silent;
+  const say = rendering ? "화면과 목소리를 이어 붙이고 자막을 넣는 중이에요."
+    : latest ? "완성했어요! 아래에서 바로 볼 수 있어요. 고친 뒤에 다시 만들어도 돼요."
+    : missing ? `아직 빈 화면 ${emptyCuts}개, 목소리 없는 줄 ${silent}개가 있어요. 그대로 만들면 '준비 중' 카드와 무음으로 들어가요.`
+    : "모든 화면과 대사가 준비됐어요. 버튼 하나면 MP4가 나와요!";
+  const list = (
+    <div className="ep-cuts-list">
+      {project.scenes.map((s, i) => (
+        <div key={s.id} className="ep-line-group">
+          <h3>{i + 1}. {s.title}</h3>
+          {all.filter((c) => c.sceneId === s.id).map((c) => (
+            <div key={c.cutId} className="ep-footage">
+              <span className="ep-chip quiet">{c.kind === "file" && c.code ? `${c.code} · ` : ""}{label(c)}</span>
+              <span className="ep-line-text" title={c.content}>{c.content}</span>
+              {c.kind === "skip" ? <span className="ep-muted">최종 영상에 쓰지 않아요</span>
+                : c.footage ? (
+                  <span className="ep-row">
+                    <span className="ep-chip on" title={c.footage.path}>
+                      {c.kind === "recording" ? "AI 작업 녹화 연결됨" : `${c.footage.media === "image" ? "📷" : "🎬"} ${fileName(c.footage.path)}`}
+                      {c.footage.duration ? ` · ${seconds(c.footage.duration)}` : ""}
+                    </span>
+                    {c.footage.via && VIA[c.footage.via] && <small className="ep-muted">{VIA[c.footage.via]}</small>}
+                    {c.kind === "file" && c.footage.source === "file" && (
+                      <button className="ep-btn soft" disabled={!!job.busy} onClick={() => job.act("footage-clear", { cutId: c.cutId })}>빼기</button>
+                    )}
+                  </span>
+                )
+                : c.kind === "file" ? (
+                  <span className="ep-row">
+                    {series?.materialsPath && <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => setPicking(c)}>자료에서 고르기</button>}
+                    <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => chooseFile(c)}>파일 고르기</button>
+                  </span>
+                )
+                : <span className="ep-chip bad">{c.kind === "capture" ? "아직 안 찍음" : "녹화 없음 · 카드로 들어가요"}</span>}
+            </div>
+          ))}
         </div>
-      </section>
+      ))}
+    </div>
+  );
+  return (
+    <main className="ep-page">
+      <StepHero mood={failed ? "sorry" : rendering ? "laptop" : latest ? "trophy" : missing ? "play" : "thumbsup"}
+        title={rendering ? "MP4를 만들고 있어요" : latest ? "한 편이 완성됐어요!" : "이제 MP4로 만들어요"} say={say}>
+        {job.view && <JobProgress job={job.view} />}
+        {failed && <div className="ep-error" role="alert">{failed}</div>}
+        <div className="ep-row">
+          <button className={`ep-btn big${latest ? " ghost" : " cta"}`} disabled={!!job.busy} onClick={() => job.start("episode-render")}>
+            {rendering ? "만드는 중…" : latest ? "↻ 다시 만들기" : <>🎬 MP4 만들기 <Arrow /></>}
+          </button>
+          {series?.materialsPath && (emptyFiles > 0 || silentMine > 0) && (
+            <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("materials-match")}>
+              {job.busy === "materials-match" ? "찾는 중…" : "📁 자료 폴더에서 찾기"}
+            </button>
+          )}
+          {toCapture > 0 && (
+            <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("footage-capture")}>
+              {job.busy === "footage-capture" ? "촬영 중…" : `🎮 자동 촬영 ${toCapture}컷 찍기`}
+            </button>
+          )}
+        </div>
+      </StepHero>
 
       {latest && (
         <section className="ep-card ep-result">
+          <span className="ep-result-peek" aria-hidden><Mini mood="popcorn" height={120} /></span>
           <video className="ep-preview" src={exportUrl(project.id, latest.id)} controls playsInline />
           <div className="ep-row">
             <span className="ep-muted">{latest.duration.toFixed(1)}초 · {new Date(latest.createdAt).toLocaleString("ko-KR")}</span>
             <span className="ep-spacer" />
-            <a className="ep-btn ghost" href={exportUrl(project.id, latest.id, true)}>파일로 저장</a>
+            <a className="ep-btn" href={exportUrl(project.id, latest.id, true)}>⬇ 파일로 저장</a>
+            <button className="ep-btn ghost" onClick={() => context.go("series")}>홈으로</button>
           </div>
         </section>
       )}
 
-      <section className="ep-card ep-cuts-list">
-        <h2>컷 소재</h2>
-        {project.scenes.map((s, i) => (
-          <div key={s.id} className="ep-line-group">
-            <h3>{i + 1}. {s.title}</h3>
-            {cuts.filter((c) => c.sceneId === s.id).map((c) => (
-              <div key={c.cutId} className="ep-footage">
-                <span className="ep-chip">{c.kind === "file" && c.code ? `${c.code} · ` : ""}{label(c)}</span>
-                <span className="ep-line-text" title={c.content}>{c.content}</span>
-                {c.kind === "skip" ? <span className="ep-muted">최종 영상에 쓰지 않아요</span>
-                  : c.footage ? (
-                    <span className="ep-row">
-                      <span className="ep-chip on" title={c.footage.path}>
-                        {c.kind === "recording" ? "AI 작업 녹화 연결됨" : `${c.footage.media === "image" ? "📷" : "🎬"} ${fileName(c.footage.path)}`}
-                        {c.footage.duration ? ` · ${seconds(c.footage.duration)}` : ""}
-                      </span>
-                      {c.footage.via && VIA[c.footage.via] && <small className="ep-muted">{VIA[c.footage.via]}</small>}
-                      {c.kind === "file" && c.footage.source === "file" && (
-                        <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.act("footage-clear", { cutId: c.cutId })}>빼기</button>
-                      )}
-                    </span>
-                  )
-                  : c.kind === "file" ? (
-                    <span className="ep-row">
-                      {series?.materialsPath && <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => setPicking(c)}>자료에서 고르기</button>}
-                      <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => chooseFile(c)}>파일 고르기</button>
-                    </span>
-                  )
-                  : <span className="ep-chip bad">{c.kind === "capture" ? "아직 안 찍음" : "녹화 없음 · 카드로 들어가요"}</span>}
-              </div>
-            ))}
-          </div>
-        ))}
-      </section>
+      {cuts !== null && (listOpen ? (
+        <section className="ep-panel">
+          <h2 className="ep-panel-title">🎞 화면 소재 <small className="ep-muted">비어 있는 화면에 파일을 골라 주세요</small></h2>
+          {list}
+        </section>
+      ) : (
+        <Disclosure title="화면 소재 보기" hint={`${all.filter((c) => c.kind !== "skip").length}개 · 다른 파일로 바꿀 수 있어요`} open={context.expert}>
+          {list}
+        </Disclosure>
+      ))}
       {picking && series && (
-        <MaterialPicker seriesId={series.id} kinds={["video", "image"]} title={`${picking.code ?? ""} 컷에 붙일 자료`}
+        <MaterialPicker seriesId={series.id} kinds={["video", "image"]} title={`${picking.code ?? ""} 화면에 붙일 자료`}
           onPick={(m) => void pick(m)} onClose={() => setPicking(null)} onOpenSeries={() => { setPicking(null); context.editSeries(series); }} />
       )}
     </main>

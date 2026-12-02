@@ -3,8 +3,8 @@ import type { EpisodeProject, EpisodeState, Step } from "./episodeTypes";
 export const STEPS: { id: Step; label: string }[] = [
   { id: "series", label: "시리즈" },
   { id: "topic", label: "주제" },
-  { id: "recipe", label: "레시피" },
-  { id: "script", label: "대본·화면" },
+  { id: "recipe", label: "분위기" },
+  { id: "script", label: "대본" },
   { id: "board", label: "제작" },
   { id: "voice", label: "목소리" },
   { id: "final", label: "완성" },

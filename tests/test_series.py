@@ -87,6 +87,11 @@ class SeriesContextTest(unittest.TestCase):
         self.assertEqual((settings['obsScene'], settings['previewCheck']), ('AION 개발 녹화', False))
         with self.assertRaises(Invalid):
             studio.set_settings({'provider': 'codex', 'previewCheck': 'no'})
+        # Detail folds start open only when the user asks for it (advanced settings).
+        self.assertNotIn('expertMode', studio.public_settings())
+        self.assertIs(studio.set_settings({'provider': 'codex', 'expertMode': True})['expertMode'], True)
+        with self.assertRaises(Invalid):
+            studio.set_settings({'provider': 'codex', 'expertMode': 'yes'})
         self.assertTrue(hasattr(studio, 'build'))
         self.assertEqual(studio.public_settings()['mediaRoot'], 'D:/HaijakMedia')
 

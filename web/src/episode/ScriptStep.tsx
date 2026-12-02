@@ -4,10 +4,12 @@ import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import type { CameraPreset, Cut, CutSource, EpisodeProject, EpisodeScene, FunId, RecipeLibrary } from "./episodeTypes";
 import JobProgress from "./JobProgress";
-import Mascot from "./Mascot";
 import { FunBar } from "./RecipeStep";
 import { actualMix, mixGap } from "./recipeRules";
 import { redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+import Dialog from "./ui/Dialog";
+import Disclosure from "./ui/Disclosure";
+import StepHero, { Arrow, Mini } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 export const SOURCES: { id: CutSource; icon: string; label: string; game?: boolean }[] = [
@@ -28,13 +30,15 @@ export const sourcesFor = (gameMode: boolean, current?: CutSource) =>
 /** A new cut starts as what this series can actually produce. */
 export const newCut = (id: string, gameMode: boolean): Cut =>
   gameMode ? { id, source: "demo", content: "", camera: "game", effects: [] } : { id, source: "screen", content: "", camera: null, effects: [] };
+
 const CAMERAS: { id: CameraPreset; label: string }[] = [
   { id: "game", label: "게임 카메라" }, { id: "side", label: "측면" }, { id: "top", label: "위쪽" },
   { id: "diagonal", label: "사선" }, { id: "closeup", label: "클로즈업" }, { id: "orbit", label: "회전" },
 ];
 const newId = () => Math.random().toString(16).slice(2) + Date.now().toString(16);
 
-/** Script and screens: scene list, one full script per scene, cuts set by buttons; details folded. */
+/** Script and screens: pick a scene, read and fix its lines, and say what each cut shows. The numbers behind the
+ *  story (main fun, length, how the draft compares with the mood) wait in a fold. */
 export default function ScriptStep({ context }: { context: EpisodeContext }) {
   const job = useEpisodeJob(context);
   const [edit, setEdit] = useState<EpisodeProject | null>(context.project);
@@ -71,7 +75,8 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
   const creator = context.currentSeries?.creatorName || "하이작";
   const episode = episodeOf(edit);
   const scenes = edit.scenes;
-  const scene = scenes[Math.min(selected, scenes.length - 1)];
+  const at = Math.min(selected, scenes.length - 1);
+  const scene = scenes[at];
   const drafting = job.busy === "episode-draft";
   // Editing is locked while a job or save is in flight, so its result never overwrites newer typing.
   const locked = !!job.busy || saving;
@@ -82,6 +87,12 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
   }
   function changeCut(cut: Cut) {
     change({ ...scene, cuts: (scene.cuts ?? []).map((c) => (c.id === cut.id ? cut : c)) });
+  }
+  function removeScene() {
+    if (scenes.length < 2 || !window.confirm(`«${scene.title}» 장면을 지울까요? 저장하기 전에는 되돌릴 수 있어요(버리고 이동).`)) return;
+    setEdit({ ...edit!, scenes: scenes.filter((s) => s.id !== scene.id) });
+    setSelected(Math.max(0, at - 1));
+    setDirty(true);
   }
   async function save(): Promise<EpisodeProject | null> {
     if (!dirty) return edit;
@@ -116,14 +127,15 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
 
   if (!scenes.length) {
     return (
-      <main className="ep-card ep-hero ep-empty">
-        <Mascot mood={drafting ? "thinking" : "hello"} size={150} />
-        <div>
-          <h1>대본과 화면 초안을 받아요</h1>
-          <p className="ep-muted">{drafting ? "레시피대로 장면을 나누고 대사와 화면을 쓰는 중이에요." : "주제와 레시피로 장면별 대본·화면 내용·화면 효과 초안을 만들어요."}</p>
-          {job.view && <JobProgress job={job.view} />}
+      <main className="ep-page">
+        <StepHero mood={job.error ? "sorry" : drafting ? "laptop" : "writing"} title="대본과 화면 초안을 받아요"
+          say={drafting ? "장면을 나누고 대사와 화면을 쓰는 중이에요. 2~4분쯤 걸려요." : "주제와 분위기에 맞춰 장면별 대사와 화면을 써 드릴게요. 받은 뒤에 마음껏 고칠 수 있어요."}>
+          {job.view ? <JobProgress job={job.view} />
+            : <button className="ep-btn big cta" disabled={!!job.busy} onClick={redraft}>✍️ 대본·화면 초안 받기 <Arrow /></button>}
           {job.error && <div className="ep-error" role="alert">{job.error}</div>}
-          <button className="ep-btn big" disabled={!!job.busy} onClick={redraft}>대본·화면 초안 받기</button>
+        </StepHero>
+        <div className="ep-row">
+          <button className="ep-btn soft" onClick={() => context.go("recipe")}>← 분위기 다시 고르기</button>
         </div>
       </main>
     );
@@ -132,46 +144,81 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
   const actual = actualMix(scenes);
   const target = episode.recipe?.fun;
   const lines = speakerLines(scene.script);
+  const cuts = scene.cuts ?? [];
   return (
-    <main className="ep-script">
-      <section className="ep-card ep-script-top">
-        {library && target && (
-          <div className="ep-check">
-            <span className="ep-muted">레시피 목표</span><FunBar fun={target} library={library} slim />
-            <span className="ep-muted">지금 대본</span><FunBar fun={actual} library={library} slim />
-            <span className={`ep-chip${mixGap(target, actual) <= 15 ? " on" : ""}`}>차이 {mixGap(target, actual)}</span>
-          </div>
-        )}
+    <main className="ep-page wide">
+      <section className="ep-card ep-scriptbar">
+        <Mini mood={job.error ? "sorry" : drafting ? "laptop" : "writing"} height={76} />
+        <div>
+          <h1>대본을 읽고, 내 말로 고쳐요</h1>
+          <p className="ep-muted">장면을 하나씩 눌러 대사와 화면을 확인해요. 다 됐으면 확정!</p>
+        </div>
         <span className="ep-spacer" />
-        <button className="ep-btn ghost" disabled={locked} onClick={redraft}>{drafting ? "초안 쓰는 중…" : "초안 다시 받기"}</button>
-        <button className="ep-btn ghost" disabled={!dirty || locked} onClick={save}>{saving ? "저장 중…" : dirty ? "저장" : "저장됨"}</button>
-        <button className="ep-btn" disabled={locked} onClick={confirm}>대본·화면 확정 →</button>
+        <button className="ep-btn soft" disabled={locked} onClick={redraft}>{drafting ? "초안 쓰는 중…" : "↻ 초안 다시 받기"}</button>
+        <button className="ep-btn ghost" disabled={!dirty || locked} onClick={save}>{saving ? "저장 중…" : dirty ? "저장" : "저장됨 ✓"}</button>
+        <button className="ep-btn cta" disabled={locked} onClick={confirm}>확정하고 다음 <Arrow /></button>
       </section>
       {job.view && <JobProgress job={job.view} />}
       {job.error && <div className="ep-error" role="alert">{job.error}</div>}
       <fieldset className="ep-script-body" disabled={locked}>
-        <nav className="ep-card ep-scenes" aria-label="장면 목록">
+        <nav className="ep-panel ep-scenes" aria-label="장면 목록">
           {scenes.map((s, i) => (
-            <button key={s.id} className={`ep-scene${s.id === scene.id ? " sel" : ""}`} onClick={() => setSelected(i)}>
+            <button key={s.id} className={`ep-scene${s.id === scene.id ? " sel" : ""}`} aria-current={s.id === scene.id ? "true" : undefined} onClick={() => setSelected(i)}>
               <span className="ep-num">{i + 1}</span>
-              <span><strong>{s.title}</strong><small>{s.mainFun && library ? library.fun.find((f) => f.id === s.mainFun)?.emoji + " " : ""}{(s.cuts ?? []).length}컷</small></span>
+              <span><strong>{s.title}</strong><small>{s.mainFun && library ? library.fun.find((f) => f.id === s.mainFun)?.emoji + " " : ""}화면 {(s.cuts ?? []).length}개</small></span>
             </button>
           ))}
-          <button className="ep-btn ghost" onClick={() => {
+          <button className="ep-btn soft" onClick={() => {
             const added: EpisodeScene = { id: newId(), title: "새 장면", script: `[${creator}]\n`, duration: 6, mainFun: null, techniques: [], cuts: [newCut(newId(), gameMode)] };
             setEdit({ ...edit, scenes: [...scenes, added] });
             setSelected(scenes.length);
             setDirty(true);
-          }}>+ 장면 추가</button>
+          }}>＋ 장면 추가</button>
         </nav>
-        <div className="ep-card ep-editor">
-          <input className="ep-scene-title" aria-label="장면 이름" value={scene.title} onChange={(e) => change({ ...scene, title: e.target.value })} />
-          <label className="ep-field">
-            장면 전체 대본 <small>[{creator}] 다음 줄부터 내 대사, {gameMode ? "[Claude] 같은 " : ""}다른 화자는 TTS로 만들어요 · 대사 {lines.length}줄</small>
-            <textarea className="ep-script-text" value={scene.script} onChange={(e) => change({ ...scene, script: e.target.value })} />
-          </label>
-          <details>
-            <summary>자세히 조정</summary>
+        <div className="ep-card ep-editor" key={scene.id}>
+          <div className="ep-editor-head">
+            <span className="ep-num">{at + 1}</span>
+            <input className="ep-scene-title" aria-label="장면 이름" value={scene.title} onChange={(e) => change({ ...scene, title: e.target.value })} />
+            <button className="ep-x" type="button" aria-label="이 장면 지우기" title="이 장면 지우기" disabled={scenes.length < 2} onClick={removeScene}>🗑️</button>
+          </div>
+          <div className="ep-editor-grid">
+            <label className="ep-field">
+              🗣 대사 <small>[{creator}] 아래 줄은 내가 말해요. {gameMode ? "[Claude] 같은 " : ""}다른 이름은 AI 목소리가 읽어요 · {lines.length}줄</small>
+              <textarea className="ep-script-text" value={scene.script} onChange={(e) => change({ ...scene, script: e.target.value })} />
+            </label>
+            <div className="ep-cuts">
+              <h2>🎞 화면 <small>이 장면에서 보여 줄 것 · {cuts.length}개</small></h2>
+              {cuts.map((cut, i) => (
+                <div key={cut.id} className="ep-cut">
+                  <div className="ep-cut-head">
+                    <span className="ep-code" title="촬영 번호: 이 번호로 파일 이름을 시작하면 자동으로 붙어요">S{at + 1}-C{i + 1}</span>
+                    <div className="ep-cut-kinds" role="group" aria-label={`화면 ${i + 1} 종류`}>
+                      {sourcesFor(gameMode, cut.source).map((s) => (
+                        <button key={s.id} className={`ep-chip${cut.source === s.id ? " on" : ""}`} aria-pressed={cut.source === s.id}
+                          onClick={() => changeCut({ ...cut, source: s.id, camera: s.id === "demo" || s.id === "camera" ? cut.camera ?? "game" : null })}>
+                          {s.icon} {s.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button className="ep-x" type="button" aria-label={`화면 ${i + 1} 지우기`} title="이 화면 지우기" disabled={cuts.length < 2}
+                      onClick={() => change({ ...scene, cuts: cuts.filter((c) => c.id !== cut.id) })}>✕</button>
+                  </div>
+                  <textarea aria-label={`컷 ${i + 1} 화면 내용`} placeholder="무엇이 보이는지 적어요. 예: 엑셀을 처음 여는 화면" value={cut.content} onChange={(e) => changeCut({ ...cut, content: e.target.value })} />
+                  {(cut.source === "demo" || cut.source === "camera") && (
+                    <div className="ep-cut-kinds">
+                      {CAMERAS.map((c) => (
+                        <button key={c.id} className={`ep-chip${cut.camera === c.id ? " on" : ""}`} aria-pressed={cut.camera === c.id}
+                          onClick={() => changeCut({ ...cut, camera: c.id })}>{c.label}</button>
+                      ))}
+                    </div>
+                  )}
+                  {cut.effects.length ? <small className="ep-muted">화면 효과: {cut.effects.join(" · ")}</small> : null}
+                </div>
+              ))}
+              <button className="ep-btn soft" onClick={() => change({ ...scene, cuts: [...cuts, newCut(newId(), gameMode)] })}>＋ 화면 추가</button>
+            </div>
+          </div>
+          <Disclosure title="자세히 조정" hint="주된 재미 · 예상 길이 · 분위기와 비교" open={context.expert}>
             <div className="ep-row">
               <label className="ep-field">주된 재미
                 <select value={scene.mainFun ?? ""} onChange={(e) => change({ ...scene, mainFun: (e.target.value || null) as FunId | null })}>
@@ -183,54 +230,33 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
                 <input type="number" min={1} max={600} value={scene.duration} onChange={(e) => change({ ...scene, duration: Math.max(1, Number(e.target.value) || 1) })} />
               </label>
             </div>
+            {library && target && (
+              <div className="ep-check">
+                <span className="ep-muted">고른 분위기</span><FunBar fun={target} library={library} slim /><span />
+                <span className="ep-muted">지금 대본</span><FunBar fun={actual} library={library} slim />
+                <span className={`ep-chip${mixGap(target, actual) <= 15 ? " on" : ""}`}>차이 {mixGap(target, actual)}</span>
+              </div>
+            )}
             {scene.techniques?.length ? <p className="ep-muted">쓰인 기법: {scene.techniques.join(" · ")}</p> : null}
             {episode.flow.length ? <p className="ep-muted">영상 전체 흐름: {episode.flow.join(" → ")}</p> : null}
-          </details>
-        </div>
-        <div className="ep-card ep-cuts">
-          <h2>컷 {(scene.cuts ?? []).length}개</h2>
-          {(scene.cuts ?? []).map((cut, i) => (
-            <div key={cut.id} className="ep-cut">
-              <div className="ep-row"><b title={`촬영 번호 S${scenes.indexOf(scene) + 1}-C${i + 1}`}>{i + 1}</b>
-                {sourcesFor(gameMode, cut.source).map((s) => (
-                  <button key={s.id} className={`ep-chip${cut.source === s.id ? " on" : ""}`} aria-pressed={cut.source === s.id}
-                    onClick={() => changeCut({ ...cut, source: s.id, camera: s.id === "demo" || s.id === "camera" ? cut.camera ?? "game" : null })}>
-                    {s.icon} {s.label}
-                  </button>
-                ))}
-              </div>
-              <textarea aria-label={`컷 ${i + 1} 화면 내용`} value={cut.content} onChange={(e) => changeCut({ ...cut, content: e.target.value })} />
-              {(cut.source === "demo" || cut.source === "camera") && (
-                <div className="ep-row">
-                  {CAMERAS.map((c) => (
-                    <button key={c.id} className={`ep-chip${cut.camera === c.id ? " on" : ""}`} aria-pressed={cut.camera === c.id}
-                      onClick={() => changeCut({ ...cut, camera: c.id })}>{c.label}</button>
-                  ))}
-                </div>
-              )}
-              {cut.effects.length ? <small className="ep-muted">화면 효과: {cut.effects.join(" · ")}</small> : null}
-            </div>
-          ))}
-          <button className="ep-btn ghost" onClick={() => change({ ...scene, cuts: [...(scene.cuts ?? []), newCut(newId(), gameMode)] })}>+ 컷 추가</button>
+          </Disclosure>
         </div>
       </fieldset>
       {leaving && (
-        <div className="ep-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ep-leave-title">
-          <div className="ep-card">
-            <h2 id="ep-leave-title" style={{ margin: 0 }}>저장하지 않은 대본이 있어요</h2>
-            <p className="ep-muted" style={{ margin: 0 }}>그냥 옮기면 고친 대사와 컷이 사라져요.</p>
-            <div className="ep-row">
-              <span className="ep-spacer" />
-              <button className="ep-btn ghost" onClick={() => finishLeaving(false)}>취소</button>
-              <button className="ep-btn ghost" onClick={() => {
-                setDirty(false);
-                setEdit(context.project);
-                finishLeaving(true);
-              }}>버리고 이동</button>
-              <button className="ep-btn" autoFocus disabled={saving} onClick={async () => finishLeaving(!!(await save()))}>저장하고 이동</button>
-            </div>
+        <Dialog label="저장하지 않은 대본이 있어요" mood="question" alert>
+          <h2>저장하지 않은 대본이 있어요</h2>
+          <p className="ep-muted">그냥 옮기면 고친 대사와 화면이 사라져요.</p>
+          <div className="ep-row">
+            <span className="ep-spacer" />
+            <button className="ep-btn ghost" onClick={() => finishLeaving(false)}>취소</button>
+            <button className="ep-btn ghost" onClick={() => {
+              setDirty(false);
+              setEdit(context.project);
+              finishLeaving(true);
+            }}>버리고 이동</button>
+            <button className="ep-btn" autoFocus disabled={saving} onClick={async () => finishLeaving(!!(await save()))}>저장하고 이동</button>
           </div>
-        </div>
+        </Dialog>
       )}
     </main>
   );

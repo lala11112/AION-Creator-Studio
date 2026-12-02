@@ -1,5 +1,6 @@
 import type { Summary } from "../types";
 import type { MaterialsSummary, Series, SeriesState } from "./episodeTypes";
+import type { Mood } from "./Mascot";
 
 /** The series an episode belongs to: its own, or the default series for one made before series existed. */
 export function seriesOf(state: SeriesState, seriesId?: string | null): Series | null {
@@ -37,14 +38,14 @@ export function shotListText(seriesName: string, title: string,
   return out.join("\n");
 }
 
-/** Where one episode stands, in the series screen's episode list. */
-export function episodeStage(summary: Summary): { label: string; finished: boolean } {
+/** Where one episode stands, for its card on the home screen: a label, the mascot pose and how far along it is (0–1). */
+export function episodeStage(summary: Summary): { label: string; finished: boolean; mood: Mood; progress: number } {
   const episode = summary.episode;
-  if (summary.exportCount) return { label: `완성 영상 ${summary.exportCount}개`, finished: true };
-  if (!episode?.topic) return { label: "주제 고르는 중", finished: false };
-  if (!episode.recipe) return { label: "레시피 정하는 중", finished: false };
-  if (!episode.confirmed) return { label: "대본·화면 쓰는 중", finished: false };
-  return { label: "제작·목소리 단계", finished: false };
+  if (summary.exportCount) return { label: `완성 영상 ${summary.exportCount}개`, finished: true, mood: "trophy", progress: 1 };
+  if (!episode?.topic) return { label: "주제 고르는 중", finished: false, mood: "idea", progress: 0.1 };
+  if (!episode.recipe) return { label: "분위기 정하는 중", finished: false, mood: "mix", progress: 0.3 };
+  if (!episode.confirmed) return { label: "대본 쓰는 중", finished: false, mood: "writing", progress: 0.5 };
+  return { label: "촬영·목소리 단계", finished: false, mood: "clapper", progress: 0.75 };
 }
 
 /** First three readable lines of the game's status document for the series card. */

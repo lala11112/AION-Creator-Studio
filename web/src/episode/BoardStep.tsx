@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, mediaUrl } from "../api";
 import type { Job } from "../types";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
-import Mascot from "./Mascot";
 import { STATUS_LABEL, canStart, jobScene, needsBuild, pendingDecision, recordOf, statusOf } from "./productionRules";
 import { sourceLabel } from "./ScriptStep";
 import { materialsLine, shotListText } from "./seriesRules";
+import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { isVoiced } from "./voiceRules";
 
@@ -108,11 +108,17 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     if (job) await api(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, "POST", {}).catch(() => undefined);
   }
 
-  if (!production) return <main className="ep-card">{error ? <div className="ep-error" role="alert">{error}</div> : <p className="ep-muted">제작 보드를 준비하는 중이에요…</p>}</main>;
+  if (!production) {
+    return (
+      <main className="ep-page">
+        <section className="ep-panel">{error ? <div className="ep-error" role="alert">{error}</div> : <p className="ep-muted">촬영 목록을 준비하는 중이에요…</p>}</section>
+      </main>
+    );
+  }
   const buildScenes = project.scenes.filter(needsBuild);
   const gameWork = !!production.gameMode || buildScenes.length > 0;
   const shots = <ShotList context={context} cuts={cuts} lines={lines} production={production} primary={!gameWork} />;
-  if (!gameWork) return <main className="ep-board">{shots}</main>;
+  if (!gameWork) return <main className="ep-page">{shots}</main>;
 
   const ready = production.readiness.every((r) => r.ok);
   const running = !!job;
@@ -120,40 +126,33 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const allDone = buildScenes.length > 0 && buildScenes.every((s) => ["done", "reverted"].includes(statusOf(project, s.id)));
   const total = production.board.scenes.reduce((n, s) => n + s.tasks.length, 0);
   const index = (id: string) => project.scenes.findIndex((s) => s.id === id) + 1;
+  const title = running ? "AI가 게임을 고치고 있어요" : allDone ? "게임 작업이 다 끝났어요" : decision ? "확인할 장면이 있어요"
+    : !buildScenes.length ? "게임 작업이 없는 편이에요" : ready ? "제작 준비가 됐어요" : "시작 전에 확인할 게 있어요";
 
   return (
-    <main className="ep-board">
-      <section className="ep-card ep-hero ep-board-hero">
-        <Mascot mood={running ? "fixing" : decision?.record.status === "needs_check" ? "oops" : allDone ? "celebrate" : ready ? "thumbsup" : "check"} size={150} />
-        <div>
-          {running ? (
-            <>
-              <h1>AI가 게임을 고치고 있어요</h1>
-              <JobProgress job={job.view} />
-              <div className="ep-row">
-                <span className="ep-chip bad">제작 중에는 유니티를 만지지 마세요</span>
-                <span className="ep-spacer" />
-                <button className="ep-btn ghost" onClick={stop}>멈추기</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <h1>{allDone ? "게임 작업이 다 끝났어요" : decision ? "확인할 장면이 있어요" : !buildScenes.length ? "게임 작업이 없는 편이에요" : ready ? "제작 준비가 됐어요" : "시작 전에 확인할 게 있어요"}</h1>
-              <div className="ep-ready">
-                {production.readiness.map((r) => (
-                  <span key={r.id} className={`ep-chip${r.ok ? " on" : " bad"}`} title={r.message}>{r.ok ? "✓" : "!"} {r.message}</span>
-                ))}
-              </div>
-              <div className="ep-row">
-                <button className="ep-btn ghost" onClick={load}>다시 확인</button>
-                <button className="ep-btn big" disabled={busy || !canStart(project)} onClick={start}>제작 시작</button>
-                <span className="ep-muted">장면마다 체크포인트 → AI 구현 → 테스트 → 커밋 → 미리보기 순서로 진행해요.</span>
-              </div>
-            </>
-          )}
-          {error && <div className="ep-error" role="alert">{error}</div>}
-        </div>
-      </section>
+    <main className="ep-page">
+      <StepHero mood={error ? "sorry" : running ? "fixing" : decision?.record.status === "needs_check" ? "oops" : allDone ? "celebrate" : ready ? "thumbsup" : "check"} title={title}
+        say={running ? "제작 중에는 유니티를 만지지 말아 주세요." : "장면마다 체크포인트 → AI 구현 → 테스트 → 커밋 → 미리보기 순서로 진행해요."}>
+        {running ? (
+          <>
+            <JobProgress job={job.view} />
+            <button className="ep-btn ghost" onClick={stop}>■ 멈추기</button>
+          </>
+        ) : (
+          <>
+            <div className="ep-ready">
+              {production.readiness.map((r) => (
+                <span key={r.id} className={`ep-chip${r.ok ? " on" : " bad"}`} title={r.message}>{r.ok ? "✓" : "!"} {r.message}</span>
+              ))}
+            </div>
+            <div className="ep-row">
+              <button className="ep-btn big cta" disabled={busy || !canStart(project)} onClick={start}>제작 시작 <Arrow /></button>
+              <button className="ep-btn ghost" onClick={load}>↻ 다시 확인</button>
+            </div>
+          </>
+        )}
+        {error && <div className="ep-error" role="alert">{error}</div>}
+      </StepHero>
 
       {decision && (
         <section className="ep-card ep-decision">
@@ -190,7 +189,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       )}
 
       <section className="ep-board-body">
-        <div className="ep-card ep-board-list">
+        <div className="ep-panel ep-board-list">
           <h2>제작 보드 <small className="ep-muted">장면 {production.board.scenes.length}개 · 할 일 {total}개</small></h2>
           {production.board.scenes.map((s, i) => {
             const scene = project.scenes.find((x) => x.id === s.sceneId);
@@ -203,7 +202,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
                 <div className="ep-row">{s.tasks.map((t) => <span key={t.id} className={`ep-chip${["record", "manual", "screen", "image"].includes(t.kind) ? " mine" : ""}`}>{KIND[t.kind]} {t.code ? `${t.code} ` : ""}{t.label}</span>)}</div>
                 {scene && needsBuild(scene)
                   ? <span className={`ep-chip status-${status}`} title={record?.summary || record?.error || ""}>{STATUS_LABEL[status]}</span>
-                  : <span className="ep-chip">게임 작업 없음</span>}
+                  : <span className="ep-chip quiet">게임 작업 없음</span>}
               </div>
             );
           })}
@@ -221,7 +220,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
 }
 
 /** What to record elsewhere: every file cut and my lines, with their codes, what is already attached, and the
- *  materials-folder match that attaches files named after the codes. */
+ *  materials-folder search that attaches files named after the codes. */
 function ShotList({ context, cuts, lines, production, primary }: {
   context: EpisodeContext; cuts: FootageCut[]; lines: VoiceLine[]; production: Production; primary: boolean;
 }) {
@@ -236,7 +235,10 @@ function ShotList({ context, cuts, lines, production, primary }: {
   const sceneTitle = (id: string) => project.scenes.find((s) => s.id === id)?.title ?? "";
   const emptyCuts = files.filter((c) => !c.footage).length;
   const silent = mine.filter((l) => !isVoiced(l)).length;
+  const total = files.length + mine.length;
+  const left = emptyCuts + silent;
   const materials = production.materials;
+  const searching = job.busy === "materials-match";
   async function copy() {
     const text = shotListText(series?.name ?? "", project.title,
       files.map((c) => ({ code: c.code, label: sourceLabel(c.source), scene: `${c.sceneNo ?? ""}. ${sceneTitle(c.sceneId)}`, content: c.content })),
@@ -244,70 +246,86 @@ function ShotList({ context, cuts, lines, production, primary }: {
     try {
       await navigator.clipboard.writeText(text);
       setFallback("");
-      setCopied("복사했어요. 메신저나 메모에 붙여 넣어 녹화할 컴퓨터·휴대폰으로 보내세요.");
+      setCopied("복사했어요. 메신저나 메모에 붙여 넣어 찍을 컴퓨터·휴대폰으로 보내세요.");
     } catch {
       setCopied("");
       setFallback(text);  // the text box below: select all and copy by hand
     }
   }
-  return (
-    <section className={`ep-card ep-shots${primary ? " ep-hero" : ""}`} aria-label="촬영 목록">
-      <div className="ep-shots-head">
-        {primary && <Mascot mood={emptyCuts || silent ? "check" : "celebrate"} size={130} />}
-        <div className="ep-shots-intro">
-          <h1>{primary ? (emptyCuts || silent ? "다른 컴퓨터·휴대폰에서 찍을 것" : "자료가 다 모였어요") : "📋 촬영 목록"}</h1>
-          <p className="ep-muted">
-            파일 이름을 번호로 시작해서(예: <b>S1-C1 화면.mp4</b>, <b>S1-L1.m4a</b>) 자료 폴더에 넣고 [자료 폴더에서 찾기]를 누르면 한 번에 붙어요.
-            직접 고르려면 완성 단계에서 골라요.
-          </p>
-          <div className="ep-row">
-            <span className={`ep-chip${emptyCuts ? " bad" : " on"}`}>🎬 빈 컷 {emptyCuts}/{files.length}</span>
-            <span className={`ep-chip${silent ? " bad" : " on"}`}>🎙 녹음 전 {silent}/{mine.length}</span>
-            {series?.materialsPath
-              ? <span className={`ep-chip${materials?.available ? "" : " bad"}`} title={series.materialsPath}>📁 {materials?.available ? materialsLine(materials) : materials?.error ?? "자료 폴더 확인 중"}</span>
-              : <button className="ep-link" onClick={() => series && context.editSeries(series)}>자료 폴더 정하기</button>}
-          </div>
-          <div className="ep-row">
-            <button className="ep-btn" disabled={!!job.busy || !series?.materialsPath || (!emptyCuts && !silent)} onClick={() => job.start("materials-match")}>
-              {job.busy === "materials-match" ? "찾는 중…" : "자료 폴더에서 찾기"}
-            </button>
-            <button className="ep-btn ghost" disabled={!files.length && !mine.length} onClick={copy}>목록 복사</button>
-            {!primary ? null : <button className="ep-btn ghost" onClick={() => context.go("voice")}>목소리 단계로 →</button>}
-          </div>
-          {job.view && <JobProgress job={job.view} />}
-          {job.error && <div className="ep-error" role="alert">{job.error}</div>}
-          {copied && <p className="ep-muted" role="status">{copied}</p>}
-          {fallback && (
-            <label className="ep-field">
-              자동 복사가 막혔어요. 아래를 모두 선택해서 복사해 주세요.
-              <textarea className="ep-copy" readOnly value={fallback} onFocus={(e) => e.currentTarget.select()} autoFocus />
-            </label>
-          )}
+  const actions = (
+    <>
+      {job.view && <JobProgress job={job.view} />}
+      {job.error && <div className="ep-error" role="alert">{job.error}</div>}
+      <div className="ep-row">
+        {left > 0 || !primary ? (
+          <button className={`ep-btn${primary ? " big cta" : ""}`} disabled={!!job.busy || !series?.materialsPath || !left} onClick={() => job.start("materials-match")}>
+            {searching ? "찾는 중…" : "📁 자료 폴더에서 찾기"}
+          </button>
+        ) : <button className="ep-btn big cta" onClick={() => context.go("voice")}>목소리 넣으러 가기 <Arrow /></button>}
+        <button className="ep-btn ghost" disabled={!total} onClick={copy}>📋 목록 복사</button>
+        {primary && left > 0 && <button className="ep-btn soft" onClick={() => context.go("voice")}>목소리 단계로 →</button>}
+        {!series?.materialsPath && <button className="ep-link" onClick={() => series && context.editSeries(series)}>자료 폴더 정하기</button>}
+        {materials?.available && <span className="ep-chip quiet" title={`${series?.materialsPath}\n${materialsLine(materials)}`}>📁 자료 {materials.total}개</span>}
+        {series?.materialsPath && materials && !materials.available && <span className="ep-chip bad">{materials.error ?? "자료 폴더를 찾지 못했어요"}</span>}
+      </div>
+      {copied && <p className="ep-muted" role="status">{copied}</p>}
+      {fallback && (
+        <label className="ep-field ep-wide">
+          자동 복사가 막혔어요. 아래를 모두 선택해서 복사해 주세요.
+          <textarea className="ep-copy" readOnly value={fallback} onFocus={(e) => e.currentTarget.select()} autoFocus />
+        </label>
+      )}
+    </>
+  );
+  const rows = (
+    <div className="ep-shot-list">
+      {files.map((c, i) => (
+        <div key={c.cutId} className={`ep-shot${c.footage ? " ok" : ""}`} style={{ "--i": i } as CSSProperties}>
+          <span className="ep-code">{c.code}</span>
+          <span className="ep-chip quiet">{sourceLabel(c.source)}</span>
+          <span className="ep-shot-text"><strong>{c.sceneNo}. {sceneTitle(c.sceneId)}</strong> {c.content}</span>
+          {c.footage
+            ? <span className="ep-chip on" title={c.footage.path}>✓ {fileName(c.footage.path)}</span>
+            : <span className="ep-chip bad">아직 없음</span>}
         </div>
-      </div>
-      <div className="ep-shot-list">
-        {files.map((c) => (
-          <div key={c.cutId} className="ep-shot">
-            <span className="ep-code">{c.code}</span>
-            <span className="ep-chip">{sourceLabel(c.source)}</span>
-            <span className="ep-shot-text"><strong>{c.sceneNo}. {sceneTitle(c.sceneId)}</strong> {c.content}</span>
-            {c.footage
-              ? <span className="ep-chip on" title={c.footage.path}>✓ {fileName(c.footage.path)}</span>
-              : <span className="ep-chip bad">아직 없음</span>}
-          </div>
-        ))}
-        {mine.map((l) => (
-          <div key={l.key} className="ep-shot">
-            <span className="ep-code">{l.code}</span>
-            <span className="ep-chip">내 대사</span>
-            <span className="ep-shot-text">{l.text}</span>
-            {isVoiced(l)
-              ? <span className="ep-chip on">✓ {l.voice?.source === "file" ? l.voice.file ?? "파일" : "녹음됨"}</span>
-              : <span className="ep-chip bad">녹음 전</span>}
-          </div>
-        ))}
-        {!files.length && !mine.length && <p className="ep-muted">이 편에는 따로 찍을 컷이나 녹음할 대사가 없어요.</p>}
-      </div>
-    </section>
+      ))}
+      {mine.map((l, i) => (
+        <div key={l.key} className={`ep-shot${isVoiced(l) ? " ok" : ""}`} style={{ "--i": files.length + i } as CSSProperties}>
+          <span className="ep-code">{l.code}</span>
+          <span className="ep-chip quiet">내 대사</span>
+          <span className="ep-shot-text">{l.text}</span>
+          {isVoiced(l)
+            ? <span className="ep-chip on">✓ {l.voice?.source === "file" ? l.voice.file ?? "파일" : "녹음됨"}</span>
+            : <span className="ep-chip bad">녹음 전</span>}
+        </div>
+      ))}
+      {!total && <p className="ep-muted">이 편에는 따로 찍을 화면이나 녹음할 대사가 없어요.</p>}
+    </div>
+  );
+  if (!primary) {
+    return (
+      <section className="ep-panel ep-shots" aria-label="촬영 목록">
+        <h2>📋 촬영 목록 <small className="ep-muted">직접 찍어 올 것 · {total - left}/{total} 준비됨</small></h2>
+        {actions}
+        {rows}
+      </section>
+    );
+  }
+  return (
+    <>
+      <StepHero mood={job.error ? "sorry" : searching ? "search" : left ? "clapper" : "celebrate"} title={left ? "찍어 온 파일을 모아요" : "자료가 다 모였어요!"}
+        say={left ? "파일 이름을 아래 번호로 시작해서(예: S1-C1 화면.mp4) 자료 폴더에 넣어 주세요. 제가 찾아서 붙일게요."
+          : "화면과 대사가 모두 준비됐어요. 이제 목소리를 확인하러 가요."}>
+        <div className="ep-count" role="status">
+          <span className="ep-meter"><span style={{ width: `${total ? Math.round(((total - left) / total) * 100) : 100}%` }} /></span>
+          <span>{total - left}/{total} 준비됨</span>
+        </div>
+        {actions}
+      </StepHero>
+      <section className="ep-panel ep-shots" aria-label="촬영 목록">
+        <h2>📋 촬영 목록 <small className="ep-muted">화면 {files.length}개 · 내 대사 {mine.length}줄</small></h2>
+        {rows}
+      </section>
+    </>
   );
 }

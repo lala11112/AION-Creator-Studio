@@ -16,7 +16,7 @@
     {"id": "tension", "name": "긴장", "emoji": "😰", "examples": "위기, 체력·시간 압박, \"거의 이겼는데…\", 열린 질문"},
     {"id": "achieve", "name": "성취", "emoji": "🛠", "examples": "만드는 과정, 전후 비교, 숫자로 보이는 개선, 처음 작동하는 순간"},
     {"id": "empathy", "name": "공감", "emoji": "🫶", "examples": "불완전함 고백, 실패 인정, 시청자와 같은 편 되기"},
-    {"id": "learn", "name": "알아가기", "emoji": "💡", "examples": "왜 그렇게 만드는지 짧게, 소울라이크 장르 관습 소개"}
+    {"id": "learn", "name": "알아가기", "emoji": "💡", "examples": "왜 그렇게 하는지 짧게, 배경 지식 한 토막"}
   ],
   "techniques": [
     {"id": "cold_open", "name": "콜드 오픈", "summary": "가장 센 순간을 맨 앞에 2~5초"},
@@ -28,6 +28,8 @@
   "presets": [
     {"id": "variety", "name": "예능형", "skeleton": "try_fail", "fun": {"laugh": 50, "tension": 25, "achieve": 15, "empathy": 10, "learn": 0}},
     {"id": "achievement", "name": "개발 성취형", "skeleton": "three_act", "fun": {"laugh": 25, "tension": 15, "achieve": 40, "empathy": 5, "learn": 15}},
-    {"id": "tension", "name": "긴장형", "skeleton": "three_act", "fun": {"laugh": 25, "tension": 40, "achieve": 20, "empathy": 15, "learn": 0}}
+    {"id": "tension", "name": "긴장형", "skeleton": "three_act", "fun": {"laugh": 25, "tension": 40, "achieve": 20, "empathy": 15, "learn": 0}},
+    {"id": "explain", "name": "설명형", "skeleton": "three_act", "fun": {"laugh": 15, "tension": 5, "achieve": 25, "empathy": 15, "learn": 40}},
+    {"id": "everyday", "name": "일상 공감형", "skeleton": "kishotenketsu", "fun": {"laugh": 30, "tension": 5, "achieve": 10, "empathy": 40, "learn": 15}}
   ]
 }

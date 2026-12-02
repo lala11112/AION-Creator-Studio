@@ -24,7 +24,9 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual([t['id'] for t in self.lib['techniques']],
                          ['cold_open', 'pattern_break', 'split_compare', 'silence_cut', 'reaction_cut'])
         self.assertEqual({p['id']: p['skeleton'] for p in self.lib['presets']},
-                         {'variety': 'try_fail', 'achievement': 'three_act', 'tension': 'three_act'})
+                         {'variety': 'try_fail', 'achievement': 'three_act', 'tension': 'three_act',
+                          # two moods for footage that is not a game: teaching something, everyday stories
+                          'explain': 'three_act', 'everyday': 'kishotenketsu'})
         for preset in self.lib['presets']:
             self.assertEqual(sum(preset['fun'].values()), 100)
         self.assertEqual(self.lib['presets'][0]['fun'], {'laugh': 50, 'tension': 25, 'achieve': 15, 'empathy': 10, 'learn': 0})
