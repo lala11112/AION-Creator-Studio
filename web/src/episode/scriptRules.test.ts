@@ -24,11 +24,16 @@ describe("redraft warning", () => {
 describe("redraftAsks", () => {
   const fresh = (episode: object = {}, extra: object = {}) => ({
     id: "p", title: "편", revision: 1, scenes: [{ id: "s1" }],
-    episode: { topic: null, topicCandidates: [], recipe: null, recipeSuggestion: null, flow: [], confirmedAt: null, ...episode }, ...extra,
+    episode: { topic: null, topicCandidates: [], recipe: null, recipeSuggestion: null, flow: [], confirmedAt: null, draftedAt: "2026-12-04", ...episode }, ...extra,
   }) as unknown as EpisodeProject;
   it("does not ask about an outline nobody touched", () => {
     expect(redraftAsks(fresh())).toBe(false);
     expect(redraftAsks({ ...fresh(), scenes: [] })).toBe(false);
+  });
+  it("asks about scenes that did not come from a draft of this flow", () => {
+    expect(redraftAsks(fresh({ draftedAt: null }))).toBe(true);                       // an episode from before the mark
+    expect(redraftAsks({ ...fresh(), episode: undefined })).toBe(true);               // a project of the old editor
+    expect(redraftAsks({ ...fresh({ draftedAt: null }), scenes: [] })).toBe(false);   // no scenes, nothing to lose
   });
   it("asks once there is something to lose", () => {
     expect(redraftAsks(fresh({ confirmedAt: "x" }))).toBe(true);

@@ -103,7 +103,7 @@ class ServerTests(unittest.TestCase):
         self.login()
         p = json.loads(self.request('POST', '/api/projects', {'title': '편', 'mode': 'script'})[2])
         status, _, body = self.request('GET', '/api/projects/' + p['id'] + '/draft')
-        self.assertEqual((status, json.loads(body)), (200, {'job': None, 'topic': None}))
+        self.assertEqual((status, json.loads(body)), (200, {'job': None, 'topic': None, 'error': None}))
 
     def test_home_connect_route_rejects_a_folder_that_is_not_a_unity_game(self):
         self.login()

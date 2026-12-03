@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, VoiceLine } from "./episodeTypes";
 import {
-  acceptedClip, allLines, canRemove, endAction, inverse, keyAction, nextSpeaker, previousInScene, speakerLabel, speakersOf,
+  acceptedClip, allLines, canRemove, endAction, inverse, keyAction, nextSpeaker, oneAtATime, previousInScene, speakerLabel, speakersOf,
   textProblem, voiceWarning, type ScriptLine,
 } from "./lineRules";
 
@@ -47,6 +47,27 @@ describe("lineRules", () => {
     expect(keyAction("edit", key("Escape"))).toBe("cancel");
     expect(keyAction("edit", key("ArrowRight"))).toBeNull();                     // the arrows move the caret
     expect(keyAction("edit", key("ArrowLeft"))).toBeNull();
+  });
+
+  it("sends one edit at a time: a second press before the answer sends nothing", async () => {
+    const flight = { current: false };
+    const waiting: ((ok: boolean) => void)[] = [];
+    const run = () => new Promise<boolean>((done) => { waiting.push(done); });
+    const first = oneAtATime(flight, run, false);
+    expect(await oneAtATime(flight, run, false)).toBe(false);
+    expect(waiting.length).toBe(1);
+    waiting[0](true);
+    expect(await first).toBe(true);
+    const next = oneAtATime(flight, run, false);            // once the answer is in, the next edit goes out
+    expect(waiting.length).toBe(2);
+    waiting[1](true);
+    expect(await next).toBe(true);
+  });
+
+  it("lets the next edit out after one that failed", async () => {
+    const flight = { current: false };
+    await expect(oneAtATime(flight, () => Promise.reject(new Error("꺼짐")), false)).rejects.toThrow("꺼짐");
+    expect(await oneAtATime(flight, () => Promise.resolve(true), false)).toBe(true);
   });
 
   it("does nothing for Enter on the end card", () => {

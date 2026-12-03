@@ -463,6 +463,25 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual((record['status'], record['recording']), ('preview', None))
         self.assertEqual(self.game.obs.calls, [])
 
+    def test_start_and_reshoot_are_refused_while_a_draft_is_on_its_way(self):
+        import threading
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        draft = self.studio.jobs.submit('episode-draft', lambda progress, cancel: gate.wait(5), self.pid, 'episode')
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        with self.assertRaises(Invalid) as caught:
+            self.service.start(self.pid, {})
+        self.assertIn('줄거리를 받는 중', str(caught.exception))
+        self.studio.store.mutate(self.pid, lambda p: p.setdefault('production', {}).setdefault('scenes', {})
+                                 .update({'s3': {'status': 'preview'}}))
+        with self.assertRaises(Invalid) as caught:
+            self.service.reshoot(self.pid, {'sceneId': 's3'})
+        self.assertIn('줄거리를 받는 중', str(caught.exception))
+        self.assertEqual((self.game.prompts, self.game.captures, head(self.repo)), ([], [], self.start))
+        gate.set()
+        self.run_job(draft)
+
     def test_refuses_to_start_when_not_ready(self):
         (self.repo / 'mine.txt').write_text('사용자 변경', encoding='utf-8')
         with self.assertRaises(Invalid):

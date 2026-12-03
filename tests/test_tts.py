@@ -103,6 +103,18 @@ class TtsTest(unittest.TestCase):
         self.assertEqual(quote['usd'], estimate(['기둥을 세웠어요', '그런데 기둥이 투명해요'], MINIMAX))
         self.assertEqual(quote['missingVoices'], [])
 
+    def test_nothing_is_paid_while_a_draft_is_on_its_way(self):
+        import threading
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        draft = self.studio.jobs.submit('episode-draft', lambda progress, cancel: gate.wait(5), self.pid, 'episode')
+        with self.assertRaises(Invalid) as caught:
+            self.service.start(self.pid, {'confirmUsd': self.service.quote(self.pid)['usd']})
+        self.assertIn('줄거리를 받는 중', str(caught.exception))
+        self.assertEqual(self.fal.submitted, [])
+        gate.set()
+        self.run_job(draft)
+
     def test_confirmed_amount_must_match_and_voices_must_exist(self):
         with self.assertRaises(Invalid):
             self.service.start(self.pid, {'confirmUsd': 999})

@@ -10,6 +10,7 @@ import time
 import uuid
 from decimal import Decimal
 
+from .episode import refuse_while_drafting
 from .fal import FalError
 from .store import Invalid, now
 from .voice import voice_lines
@@ -71,6 +72,7 @@ class TtsService:
                                'error': r.get('error')} for key, r in stored.items() if r.get('source') in ATTENTION]}
 
     def start(self, project_id, data):
+        refuse_while_drafting(self.studio.jobs, project_id)
         quote = self.quote(project_id)
         if quote['pending']:
             raise Invalid('결과를 기다리는 TTS가 있어요. [결과 가져오기]를 먼저 눌러 주세요.')

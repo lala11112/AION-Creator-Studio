@@ -9,7 +9,7 @@ import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 
-type DraftState = { job: Job | null; topic: { title: string } | null };
+type DraftState = { job: Job | null; topic: { title: string } | null; error: string | null };
 
 /** Outline: the episode as one line per scene, and one button. Everything else (asking again, the mood, the lines)
  *  is a quiet link under it. */
@@ -30,7 +30,11 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
     if (asked.current) return;
     asked.current = true;
     api<DraftState>(`/api/projects/${encodeURIComponent(project.id)}/draft`).then((draft) => {
-      if (!draft.job) return;
+      if (!draft.job) {
+        // A draft that failed while this screen was not watching (started on the topic screen, or left behind).
+        if (draft.error) job.setError(draft.error);
+        return;
+      }
       setIncoming(draft.topic?.title ?? null);
       void job.follow(draft.job);
     }).catch(() => undefined);

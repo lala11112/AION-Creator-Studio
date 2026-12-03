@@ -18,6 +18,14 @@ JOBS = ('topic-suggest', 'recipe-suggest', 'episode-draft')
 EFFORT = {'topic-suggest': 'medium', 'recipe-suggest': 'medium', 'episode-draft': 'high'}
 ACTIONS = ('topic-apply', 'recipe-apply', 'episode-confirm')
 TOPIC_MATERIALS = 20
+DRAFTING = '줄거리를 받는 중이에요. 끝난 뒤에 다시 해 주세요.'
+
+
+def refuse_while_drafting(jobs, project_id):
+    """A draft on its way replaces every scene when it arrives: game work, paid voices or a confirmation started now
+    would belong to scenes that are about to go."""
+    if any(j['kind'] == 'episode-draft' for j in jobs.active_in_project(project_id)):
+        raise Invalid(DRAFTING)
 
 
 def episode_of(project):
@@ -56,12 +64,17 @@ class EpisodeService:
         self._carry = {}
 
     def draft_state(self, project_id):
-        """The draft job running for this episode and the topic it will bring, for a screen that was opened later.
+        """The draft job running for this episode and the topic it will bring, for a screen that was opened later;
+        and why the last draft failed, for as long as that is news (no newer draft, the episode not changed since).
         Reading starts nothing."""
-        self.studio.store.get(project_id)
+        project = self.studio.store.get(project_id)
         job = next((j for j in self.studio.jobs.active_in_project(project_id) if j['kind'] == 'episode-draft'), None)
         topic = (self._carry.get(project_id) or {}).get('topic') if job else None
-        return {'job': job, 'topic': {'title': topic['title']} if topic else None}
+        last = None if job else self.studio.jobs.latest(project_id, 'episode-draft')
+        # Both times are UTC ISO strings written by store.now(), so they compare as text.
+        failed = last and last['status'] == 'failed' and last['updatedAt'] >= project['updatedAt']
+        return {'job': job, 'topic': {'title': topic['title']} if topic else None,
+                'error': (last.get('error') or None) if failed else None}
 
     def library(self):
         return load_library()
@@ -207,7 +220,8 @@ class EpisodeService:
                     ep.update(topic=copy.deepcopy(carry['topic']), recipeSuggestion=None)
                 if 'recipe' in carry:
                     ep['recipe'] = copy.deepcopy(carry['recipe'])
-                ep.update(flow=draft['flow'], confirmedAt=None)
+                # draftedAt: these scenes came from a draft, so an untouched outline may be replaced without asking.
+                ep.update(flow=draft['flow'], confirmedAt=None, draftedAt=now())
                 ep.pop('linesEditedAt', None)       # the edited lines went with the old scenes
             self._set(project_id, replace)
             return {'scenes': len(scenes), 'materials': len(draft['materials'])}
@@ -243,4 +257,5 @@ class EpisodeService:
             if missing:
                 raise Invalid('확정하려면 ' + ', '.join(missing) + '이(가) 필요해요.')
             ep['confirmedAt'] = now()
+        refuse_while_drafting(self.studio.jobs, project_id)
         return self._set(project_id, confirm)

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, VoiceLine } from "./episodeTypes";
-import { allLines, inverse, type LineOp, type ScriptLine } from "./lineRules";
+import { allLines, inverse, oneAtATime, type LineOp, type ScriptLine } from "./lineRules";
 
 const DONE = { change: "고쳤어요", remove: "한 줄 뺐어요", insert: "한 줄 넣었어요" } as const;
 type Answer = { project: EpisodeProject; key: string | null; lines: VoiceLine[] };
@@ -16,7 +16,10 @@ export function useLineEdits(context: EpisodeContext, lines: ScriptLine[], appli
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ text: string; undo: LineOp | null } | null>(null);
 
-  async function send(op: LineOp, undone = false) {
+  const flight = useRef(false);
+
+  /** A second Enter before the answer would insert the line twice, or edit with a key that is gone. */
+  const send = (op: LineOp, undone = false) => oneAtATime(flight, async () => {
     setBusy(true);
     setError("");
     try {
@@ -31,7 +34,7 @@ export function useLineEdits(context: EpisodeContext, lines: ScriptLine[], appli
     } finally {
       setBusy(false);
     }
-  }
+  }, false);
 
   return {
     busy, error, notice, send,

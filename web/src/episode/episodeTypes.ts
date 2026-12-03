@@ -46,6 +46,8 @@ export type EpisodeState = {
   confirmedAt: string | null;
   /** Set when a line was edited by hand, cleared when a new draft arrives: a redraft then asks first. */
   linesEditedAt?: string | null;
+  /** Set when the scenes arrived as a draft. Scenes without it (older episodes, the old editor) may be hand-made. */
+  draftedAt?: string | null;
 };
 
 export type EpisodeScene = {

@@ -114,6 +114,12 @@ class JobManager:
             return [copy.deepcopy(j) for j in self.jobs.values()
                     if j.get('projectId') == project_id and j['status'] in ('queued', 'running')]
 
+    def latest(self, project_id, kind):
+        """The newest job of one kind in a project, finished or not."""
+        with self.lock:
+            found = [j for j in self.jobs.values() if j.get('projectId') == project_id and j['kind'] == kind]
+            return copy.deepcopy(max(found, key=lambda j: j['createdAt'])) if found else None
+
     def cancel(self, job_id):
         with self.lock:
             job = self.get(job_id)

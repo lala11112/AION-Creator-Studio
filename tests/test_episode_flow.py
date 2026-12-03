@@ -318,7 +318,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.assertNotEqual(after['scenes'][0]['id'], before['scenes'][0]['id'])
         self.assertIsNone(after['episode']['confirmedAt'])
         self.assertIn('패링으로 반격하기', self.ai.prompts[-1])
-        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': None})
 
     def test_carried_topic_renames_an_episode_named_by_its_topic(self):
         pid = self.studio.new_project('새 편', 'script')['id']
@@ -332,7 +332,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.ai.broken = True
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '패링'}}), 'failed')
         self.assertEqual(self.kept(self.project()), self.kept(before))
-        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': 'AI가 답하지 못했어요.'})
 
     def test_carried_topic_dropped_when_cancelled(self):
         before = self.drafted()
@@ -343,7 +343,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.ai.gate.set()
         self.wait(job, 'cancelled')
         self.assertEqual(self.kept(self.project()), self.kept(before))
-        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': None})
 
     def test_carried_topic_dropped_when_refused(self):
         before = self.drafted()
@@ -354,7 +354,7 @@ class EpisodeFlowTest(unittest.TestCase):
         with self.assertRaises(Invalid):
             self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '패링'}})
         self.assertEqual(self.kept(self.project()), self.kept(before))
-        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': None})
 
     def test_carried_recipe_arrives_with_scenes(self):
         self.drafted()
@@ -376,12 +376,12 @@ class EpisodeFlowTest(unittest.TestCase):
             with self.assertRaises(Invalid):
                 self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, **bad})
         self.assertEqual(len(self.ai.prompts), calls)
-        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': None})
 
     def test_draft_state_follows_a_first_draft_and_starts_nothing(self):
         self.ready_to_draft()
         calls = len(self.ai.prompts)
-        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': None})
         self.assertEqual((len(self.ai.prompts), self.studio.jobs.active_in_project(self.pid)), (calls, []))
         self.ai.gate = threading.Event()
         job = self.studio.episode.start(self.pid, 'episode-draft', {})
@@ -404,6 +404,44 @@ class EpisodeFlowTest(unittest.TestCase):
         self.ai.gate.set()
         self.wait(job)
         self.assertEqual(self.project()['episode']['topic']['title'], '패링')
+
+    def test_scenes_that_came_from_a_draft_are_marked(self):
+        self.ready_to_draft()
+        self.assertFalse(self.project()['episode'].get('draftedAt'))
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.assertTrue(self.project()['episode']['draftedAt'])
+
+    def test_a_failed_draft_is_remembered_until_the_episode_changes(self):
+        self.ready_to_draft()
+        self.ai.broken = True
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}), 'failed')
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None, 'error': 'AI가 답하지 못했어요.'})
+        self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '다른 주제'})
+        self.assertIsNone(self.studio.episode.draft_state(self.pid)['error'])
+
+    def test_a_newer_draft_takes_the_place_of_a_failed_one(self):
+        self.ready_to_draft()
+        self.ai.broken = True
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}), 'failed')
+        self.ai.broken, self.ai.gate = False, threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {})
+        self.assertIsNone(self.studio.episode.draft_state(self.pid)['error'])
+        self.ai.gate.set()
+        self.wait(job)
+        self.assertIsNone(self.studio.episode.draft_state(self.pid)['error'])
+
+    def test_confirm_is_refused_while_a_draft_is_on_its_way(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {'replace': True})
+        with self.assertRaises(Invalid) as caught:
+            self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        self.assertIn('줄거리를 받는 중', str(caught.exception))
+        self.assertIsNone(self.project()['episode']['confirmedAt'])
+        self.ai.gate.set()
+        self.wait(job)
+        self.assertTrue(self.studio.episode.apply(self.pid, 'episode-confirm', {})['episode']['confirmedAt'])
 
 
 if __name__ == '__main__':

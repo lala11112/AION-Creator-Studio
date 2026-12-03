@@ -16,7 +16,7 @@ from .agent import run_claude, unity_mcp_config
 from .ai import AIError
 from .capture import (FPS, register_capture, submit_capture, submit_tests, unity_project_open, unity_root,
                       unity_window_minimized, wait_capture)
-from .episode import episode_of
+from .episode import episode_of, refuse_while_drafting
 from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
 from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
 from .series import series_context
@@ -127,6 +127,7 @@ class BuildService:
             raise Invalid('대본·화면을 확정해야 제작을 시작할 수 있어요.')
         if self._busy():
             raise Invalid('제작이 이미 진행 중이에요. 다른 편의 제작이라도 끝난 뒤에 시작해 주세요.')
+        refuse_while_drafting(self.studio.jobs, project_id)
         game = self._game(project)
         obs_scene = self.studio.series_setting(project, 'obsScene')
         # Only scenes that still exist: a record left by a scene a redraft removed has no decision card to clear it.
@@ -296,6 +297,7 @@ class BuildService:
         scene_id, show_ui = data.get('sceneId'), data.get('showUi') is True
         if self._busy():
             raise Invalid('제작이나 촬영이 진행 중이에요. 끝난 뒤에 다시 찍어 주세요.')
+        refuse_while_drafting(self.studio.jobs, project_id)
         project = self.studio.store.get(project_id)
         index = next((i for i, s in enumerate(project['scenes']) if s['id'] == scene_id), None)
         record = production_of(project)['scenes'].get(scene_id) if index is not None else None

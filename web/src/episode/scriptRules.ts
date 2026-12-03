@@ -35,9 +35,11 @@ export function redraftLoss(project: EpisodeProject) {
 }
 
 /** Whether a new draft would throw away something the user made or decided; only then the screen asks first.
- *  A fresh outline nobody touched is replaced without a question. */
+ *  A fresh outline nobody touched is replaced without a question. Scenes that are not known to be such a draft
+ *  (an episode from before the mark, a project of the old editor) count as made by hand. */
 export function redraftAsks(project: EpisodeProject) {
   if (!project.scenes.length) return false;
+  if (!project.episode?.draftedAt) return true;
   const loss = redraftLoss(project);
   return !!project.episode?.confirmedAt || !!project.episode?.linesEditedAt || loss.takes + loss.tts + loss.built + loss.captures > 0;
 }

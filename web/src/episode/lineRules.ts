@@ -96,3 +96,14 @@ export function acceptedClip(project: EpisodeProject, sceneId: string): string |
 
 /** A scene keeps at least one line. */
 export const canRemove = (lines: ScriptLine[], line: ScriptLine) => lines.filter((l) => l.sceneId === line.sceneId).length > 1;
+
+/** One edit at a time: while one is on its way, another press (a second Enter) sends nothing and gets `skipped`. */
+export async function oneAtATime<T>(flight: { current: boolean }, run: () => Promise<T>, skipped: T): Promise<T> {
+  if (flight.current) return skipped;
+  flight.current = true;
+  try {
+    return await run();
+  } finally {
+    flight.current = false;
+  }
+}
