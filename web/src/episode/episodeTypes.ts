@@ -165,6 +165,12 @@ export type HomeHook = {
   connect: (path?: string) => Promise<void>;
   /** What the series in use needs a look at (GET /api/series, asked after home is up): the gear's dot, the list in settings. */
   warnings: string[];
+  /** Where a shoot of the series on screen stands. */
+  phase: TvPhase;
+  /** The series' first clip has just arrived: the TV switches on once. */
+  fresh: boolean;
+  /** Film the game for the TV; `next` takes the next demo instead of the newest. Only a press calls this. */
+  shoot: (next?: boolean) => Promise<void>;
 };
 
 export type Step = "series" | "topic" | "recipe" | "script" | "board" | "voice" | "final";

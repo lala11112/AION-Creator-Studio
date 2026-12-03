@@ -1,4 +1,4 @@
-import type { Summary } from "../types";
+import type { Job, Summary } from "../types";
 import type { HomeGame, SeriesOverview, SeriesState, TvPhase } from "./episodeTypes";
 import { activeSeries, episodesOf } from "./seriesRules";
 
@@ -65,6 +65,12 @@ export function extraLine(input: { error: string; folderOk: boolean | null; tvTe
 export function firstSentence(text: string): string {
   const found = /^.*?[.!?](?=\s)/s.exec(text);
   return (found ? found[0] : text).trim();
+}
+
+/** What a shoot that has ended leaves on the TV. `fresh` (the switch-on) is for the first clip a series gets. */
+export function shotEnd(job: Pick<Job, "status" | "error">, hadClip: boolean): { phase: TvPhase; fresh: boolean } {
+  if (job.status === "failed") return { phase: { kind: "failed", text: firstSentence(job.error || "내 게임을 찍지 못했어요.") }, fresh: false };
+  return { phase: { kind: "idle" }, fresh: job.status === "succeeded" && !hadClip };
 }
 
 /** The active series' warnings from GET /api/series (for the gear's dot); none while that reply is about another series. */

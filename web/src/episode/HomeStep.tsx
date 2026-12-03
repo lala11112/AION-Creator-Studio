@@ -52,14 +52,15 @@ export default function HomeStep({ context, h }: { context: EpisodeContext; h: H
     if (window.confirm(`새 편을 만들어요. 지금 편 «${title}»은 아래 '지난 편'에서 언제든 다시 열 수 있어요.`)) void run(context.createProject);
   }
 
-  const tv = tvView(action, game, { kind: "idle" });
+  const tv = tvView(action, game, h.phase);
   const line = extraLine({ error: error || h.connectError, folderOk: game ? game.folderOk : null, tvText: tv.text,
     resumeTitle: action.kind === "resume" ? action.title : null });
   return (
     <main className="ep-page ep-tvhome">
       <h1>{HOME_COPY.line}</h1>
       <div className="ep-tv-wrap">
-        <HomeTv clip={game?.clip ?? null} text={line?.where === "tv" ? line.text : null} button={tv.button} fresh={false} />
+        <HomeTv clip={game?.clip ?? null} text={line?.where === "tv" ? line.text : null} button={tv.button} fresh={h.fresh}
+          onShoot={h.phase.kind === "shooting" ? undefined : (next) => void h.shoot(next)} />
         <span className="ep-tv-pal" aria-hidden><Mascot mood={game?.clip ? "popcorn" : "hello"} height={120} /></span>
       </div>
       <button className="ep-btn big cta" autoFocus disabled={busy} onClick={() => void press()}>{BUTTON[action.kind]} <Arrow /></button>

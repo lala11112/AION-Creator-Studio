@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Summary } from "../types";
 import type { Series, SeriesOverview, SeriesState } from "./episodeTypes";
-import { BUTTON, HOME_COPY, extraLine, firstSentence, homeAction, seriesWarnings, tvView } from "./homeRules";
+import { BUTTON, HOME_COPY, extraLine, firstSentence, homeAction, seriesWarnings, shotEnd, tvView } from "./homeRules";
 
 const series = (id: string, game = ""): Series => ({
   id, name: id, description: "", creatorName: "하이작", gameProjectPath: game, styleDocPath: "", materialsPath: "", mediaRoot: "", obsScene: "",
@@ -39,6 +39,14 @@ describe("home screen rules", () => {
     expect(tvView({ kind: "new" }, game, { kind: "failed", text: "내 게임을 찍지 못했어요." }).button).toBe("다시 찍기");
     expect(tvView({ kind: "new" }, { ...game, folderOk: false }, { kind: "idle" }).button).toBeNull();
     expect(tvView({ kind: "new" }, { ...game, folderOk: false }, { kind: "failed", text: "내 게임을 찍지 못했어요." }).button).toBeNull();
+  });
+  it("촬영이 끝난 뒤의 TV", () => {
+    expect(shotEnd({ status: "succeeded" }, false)).toEqual({ phase: { kind: "idle" }, fresh: true });
+    expect(shotEnd({ status: "succeeded" }, true)).toEqual({ phase: { kind: "idle" }, fresh: false });
+    expect(shotEnd({ status: "failed", error: "내 게임을 찍지 못했어요. 녹화가 멈췄어요." }, false))
+      .toEqual({ phase: { kind: "failed", text: "내 게임을 찍지 못했어요." }, fresh: false });
+    expect(shotEnd({ status: "failed" }, false)).toEqual({ phase: { kind: "failed", text: "내 게임을 찍지 못했어요." }, fresh: false });
+    expect(shotEnd({ status: "cancelled", error: "촬영을 취소했어요." }, false)).toEqual({ phase: { kind: "idle" }, fresh: false });
   });
   it("한 줄 더는 하나만", () => {
     const all = { error: "유니티 게임 폴더가 아니에요.", folderOk: false, tvText: "내 게임이 여기에 나와요", resumeTitle: "기둥" };
