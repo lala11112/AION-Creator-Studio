@@ -163,6 +163,8 @@ export type HomeHook = {
   /** No desktop folder picker (the browser used for development): ask for the path in a text field. */
   askPath: boolean;
   connect: (path?: string) => Promise<void>;
+  /** What the series in use needs a look at (GET /api/series, asked after home is up): the gear's dot, the list in settings. */
+  warnings: string[];
 };
 
 export type Step = "series" | "topic" | "recipe" | "script" | "board" | "voice" | "final";

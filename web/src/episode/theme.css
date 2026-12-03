@@ -132,6 +132,9 @@ body {
 .ep-icon-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; border: 2px solid var(--ink); background: #fff; font-size: 17px; cursor: pointer; transition: transform .2s var(--spring), background .2s; }
 .ep-icon-btn:hover:not(:disabled) { transform: rotate(-8deg) scale(1.08); background: var(--sun-soft); }
 .ep-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+/* Something in settings needs a look. */
+.ep-icon-btn.dot { position: relative; }
+.ep-icon-btn.dot::after { content: ""; position: absolute; top: -5px; right: -5px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--ink); background: var(--pink); }
 
 .ep-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; padding: 5px 11px; border-radius: 999px; border: 2px solid var(--ink); background: #fff; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ep-chip.on { background: var(--violet-soft); color: var(--violet-deep); }
@@ -192,6 +195,12 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 .ep-dialog h2 { font-size: 22px; font-weight: 900; }
 .ep-dialog h3 { font-size: 15px; font-weight: 900; }
 .ep-dialog-sect { display: grid; gap: 12px; padding-top: 14px; border-top: 1.5px dashed var(--hair); }
+/* Settings open with the series: what needs a look, the series in use, and what one can do about series. */
+.ep-series-sect { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1.5px dashed var(--hair); }
+.ep-warnlist { list-style: none; margin: 0; display: grid; gap: 8px; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 14px; background: var(--check); color: var(--check-ink); font-weight: 700; }
+.ep-warnlist li { display: flex; gap: 12px; align-items: baseline; }
+.ep-warnlist span { flex: 1; }
+.ep-warnlist .ep-link { flex: none; }
 .ep-voices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 
 /* ---------- Mascot ---------- */
@@ -211,19 +220,7 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 .ep-twinkle:nth-of-type(2) { top: 34%; left: -4%; width: 13px; height: 13px; animation-delay: .8s; color: var(--pink); }
 .ep-twinkle:nth-of-type(3) { bottom: 16%; right: -5%; width: 15px; height: 15px; animation-delay: 1.5s; color: var(--violet); }
 
-/* ---------- Header: series menu and the journey stepper ---------- */
-.ep-menu { position: relative; }
-.ep-pill { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; font-weight: 800; font-size: 15px; padding: 8px 14px; border-radius: 999px; border: 2px solid var(--ink); background: #fff; cursor: pointer; transition: transform .18s var(--spring), background .2s; }
-.ep-pill:hover { transform: translateY(-1px); background: var(--sun-soft); }
-.ep-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ep-pop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; min-width: 260px; display: grid; gap: 4px; padding: 10px; background: #fff; border: var(--line); border-radius: 18px; box-shadow: var(--shadow); transform-origin: 20% 0; animation: ep-pop .28s var(--spring) both; }
-.ep-pop small { padding: 4px 8px; font-weight: 700; color: var(--muted); }
-.ep-pop button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 10px; border: none; border-radius: 12px; background: none; font-weight: 700; cursor: pointer; }
-.ep-pop button:hover { background: var(--violet-soft); }
-.ep-pop button[aria-checked="true"] { background: var(--sun-soft); }
-.ep-pop button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ep-pop hr { width: 100%; border: none; border-top: 1.5px dashed var(--hair); margin: 4px 0; }
-
+/* ---------- Header: the journey stepper ---------- */
 .ep-steps { margin-left: auto; }
 .ep-stepper { margin: 0; padding: 0; list-style: none; display: flex; align-items: center; }
 .ep-stepper li { display: flex; align-items: center; }
@@ -295,7 +292,6 @@ textarea.ep-wizard-input { font-size: 17px; font-weight: 600; line-height: 1.6; 
 .ep-homehero::after { content: ""; position: absolute; right: -90px; bottom: -120px; width: 320px; height: 320px; border-radius: 50%; background: var(--sun); opacity: .2; pointer-events: none; }
 .ep-homehero-body { position: relative; z-index: 1; display: grid; gap: 14px; justify-items: start; min-width: 0; }
 .ep-homehero h1 { font-size: 38px; font-weight: 900; letter-spacing: -0.04em; line-height: 1.15; overflow-wrap: anywhere; }
-.ep-homehero-gear { position: absolute; top: 16px; right: 16px; z-index: 2; }
 .ep-homehero-side { position: absolute; right: 44px; bottom: 6px; z-index: 1; }
 @media (max-width: 1080px) { .ep-homehero-side { display: none; } }
 .ep-shelf { display: grid; gap: 12px; }

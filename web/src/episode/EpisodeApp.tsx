@@ -4,12 +4,12 @@ import type { Bootstrap } from "../types";
 import AdvancedSettings, { type EpisodeSettings } from "./AdvancedSettings";
 import { canEnter, episodeOf, firstOpenStep } from "./episodeSteps";
 import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step } from "./episodeTypes";
-import { HOME_COPY, homeAction } from "./homeRules";
-import HomeStep from "./HomeStep";
+import { HOME_COPY } from "./homeRules";
+import HomeStep, { GamePathForm } from "./HomeStep";
 import Mascot, { Face } from "./Mascot";
-import SeriesMenu, { seriesIcon } from "./SeriesMenu";
+import SeriesSection from "./SeriesSection";
 import SeriesSettings from "./SeriesSettings";
-import { activeSeries, seriesOf } from "./seriesRules";
+import { activeSeries, seriesIcon, seriesOf } from "./seriesRules";
 import SetupWizard from "./SetupWizard";
 import Stepper from "./Stepper";
 import StepView from "./StepView";
@@ -38,8 +38,8 @@ export type EpisodeContext = {
   currentSeries: Series | null;
   /** Use another series; an open episode of a different series is put away (it stays in its own list). */
   switchSeries: (id: string) => Promise<void>;
-  /** A series opens its settings; null starts the guided setup of a new one. */
-  editSeries: (series: Series | null) => void;
+  /** Open a series' own settings. */
+  editSeries: (series: Series) => void;
   /** Changes whenever a series may have changed, so screens read /api/series again. */
   seriesVersion: number;
   /** Detail folds start open (advanced settings › 세부 조정 항상 펼치기). */
@@ -211,10 +211,21 @@ export default function EpisodeApp() {
     setLeaveGuard: (guard) => {
       leaveGuard.current = guard;
     },
-    series: seriesState, currentSeries, switchSeries, seriesVersion,
-    editSeries: (series) => (series ? setEditing(series) : setWizard(true)),
+    series: seriesState, currentSeries, switchSeries, seriesVersion, editSeries: setEditing,
     expert: !!settings.expertMode, flash,
   };
+  // Everything about series is done from the settings dialog. Each choice closes it; one that takes the stage
+  // away from a step asks about unsaved edits first.
+  const leaving = (work: () => void) => {
+    closeSettings();
+    void (leaveGuard.current ? leaveGuard.current() : Promise.resolve(true)).then((ok) => ok && work());
+  };
+  // A game is connected from home, where the answer shows: the TV, or why it failed.
+  const connectGame = () => leaving(() => {
+    setWizard(false);
+    enter("series");
+    void h.connect();
+  });
   // The old screens are a full page load: unsaved edits get the same question first.
   const openLegacy = () => {
     closeSettings();
@@ -225,10 +236,14 @@ export default function EpisodeApp() {
   const hasSeries = seriesState.items.length > 0;
   const inEpisode = !wizard && step !== "series" && !!project;
   const topic = episodeOf(project).topic;
-  // Home is drawn from one answer of GET /api/home. Right after another series was chosen, `seriesState` is a moment
-  // ahead of that answer: a game series then waits for its own home instead of flashing the earlier home screen.
-  const tvHome = onHome && homeAction(h.home.series, h.home.projects).kind !== "plain";
-  const arriving = onHome && !tvHome && !!activeSeries(seriesState)?.gameProjectPath;
+  // Which home it is follows the series in use: one without a game keeps the earlier home screen, at once. The TV
+  // home is drawn from an answer of GET /api/home, so right after another series was chosen it waits for the answer
+  // about that series instead of showing the one before.
+  const inUse = activeSeries(seriesState);
+  const plainHome = onHome && !!inUse && !inUse.gameProjectPath;
+  const tvHome = onHome && !plainHome && activeSeries(h.home.series)?.id === inUse?.id;
+  // On the earlier home nothing else shows why connecting a game failed.
+  const notice = error || homeError || (plainHome ? h.connectError : "");
   const home = () => {
     if (wizard) return setWizard(false);
     go("series");
@@ -240,17 +255,18 @@ export default function EpisodeApp() {
       <header className="ep-header">
         <button className="ep-logo" aria-label="딸깍 PD 홈" title="홈으로" onClick={home}><Face size={26} />딸깍 PD</button>
         {tvHome && <span className="ep-tagline">{HOME_COPY.tagline}</span>}
-        {inEpisode ? (
+        {inEpisode && (
           <div className="ep-title">
             <small>{currentSeries ? `${seriesIcon(currentSeries)} ${currentSeries.name}` : ""}</small>
             <strong>{topic?.title ?? project?.title}</strong>
           </div>
-        ) : !wizard && <SeriesMenu context={context} />}
+        )}
         {inEpisode ? <Stepper step={step} project={project} gameMode={gameMode} go={go} /> : <span className="ep-spacer" />}
-        <button className="ep-icon-btn" aria-label="설정" title="설정" onClick={() => openSettings()}>⚙</button>
+        <button className={`ep-icon-btn${h.warnings.length ? " dot" : ""}`} aria-label="설정"
+          title={h.warnings.length ? "설정 · 확인할 것이 있어요" : "설정"} onClick={() => openSettings()}>⚙</button>
       </header>
       <div className="ep-stage" key={wizard ? "wizard" : step}>
-        {(error || homeError) && <div className="ep-page"><div className="ep-error" role="alert">{error || homeError}</div></div>}
+        {notice && <div className="ep-page"><div className="ep-error" role="alert">{notice}</div></div>}
         {wizard ? (
           <SetupWizard first={!hasSeries} defaultCreator={currentSeries?.creatorName} onClose={() => setWizard(false)}
             onCreated={(overview, name) => {
@@ -262,11 +278,20 @@ export default function EpisodeApp() {
               setFlash(`«${name}» 시리즈가 생겼어요! 첫 편을 만들어 볼까요?`);
               celebrate("tada");
             }} />
-        ) : tvHome ? <HomeStep context={context} h={h} /> : !arriving && <StepView step={step} context={context} />}
+        ) : tvHome ? <HomeStep context={context} h={h} /> : (!onHome || plainHome) && (
+          <>
+            {plainHome && h.askPath && <div className="ep-page"><GamePathForm h={h} /></div>}
+            <StepView step={step} context={context} />
+          </>
+        )}
       </div>
       {settingsOpen && (
         <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
-          onSaved={(s) => { saveSettings(s); closeSettings(); }} />
+          onSaved={(s) => { saveSettings(s); closeSettings(); }}
+          top={<SeriesSection series={seriesState} current={currentSeries} warnings={h.warnings}
+            onSwitch={(id) => { closeSettings(); void switchSeries(id); }}
+            onEdit={(s) => { closeSettings(); setEditing(s); }}
+            onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard(true))} />} />
       )}
       {editing && (
         <SeriesSettings series={editing} onClose={() => setEditing(null)}

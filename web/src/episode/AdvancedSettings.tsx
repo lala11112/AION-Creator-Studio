@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { Settings } from "../types";
 import type { VoiceLine } from "./episodeTypes";
@@ -20,10 +20,11 @@ const TTS_MODELS = [
 type FalKey = { connected: boolean; last4?: string };
 
 /** Settings for the whole app, kept out of the main flow: how much detail the screens show, the AI voices, and
- *  (folded away) what only a game series needs and the way back to the previous screens. */
-export default function AdvancedSettings({ settings, projectId, onClose, onSaved, onOpenLegacy }: {
+ *  (folded away) what only a game series needs and the way back to the previous screens. `top` is drawn first
+ *  (the series part, SeriesSection). */
+export default function AdvancedSettings({ settings, projectId, onClose, onSaved, onOpenLegacy, top }: {
   settings: EpisodeSettings; projectId?: string | null; onClose: () => void; onSaved: (s: EpisodeSettings) => void;
-  onOpenLegacy?: () => void;
+  onOpenLegacy?: () => void; top?: ReactNode;
 }) {
   const [expertMode, setExpertMode] = useState(!!settings.expertMode);
   const [previewCheck, setPreviewCheck] = useState(settings.previewCheck !== false);
@@ -73,7 +74,8 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   return (
     <Dialog label="설정" mood="fixing" onClose={onClose}>
       <h2>설정</h2>
-      <p className="ep-muted">앱 전체에 쓰는 설정이에요. 자료 폴더나 게임 연결처럼 시리즈마다 다른 것은 홈의 ⚙ 시리즈 설정에 있어요.</p>
+      {top}
+      <p className="ep-muted">앱 전체에 쓰는 설정이에요.</p>
 
       <label className="ep-toggle">
         <input type="checkbox" autoFocus checked={expertMode} onChange={(e) => setExpertMode(e.target.checked)} />

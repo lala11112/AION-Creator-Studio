@@ -19,7 +19,7 @@ const HOW: { mood: Mood; title: string; text: string }[] = [
 ];
 
 /** Home: the series in use, one way forward (continue, or a new episode), and its earlier episodes as cards.
- *  Switching series and their settings live in the header menu; a game's status waits in a fold. */
+ *  Switching series and their settings live behind the header's gear; a game's status waits in a fold. */
 export default function SeriesStep({ context }: { context: EpisodeContext }) {
   const [overview, setOverview] = useState<SeriesOverview | null>(null);
   const [episodes, setEpisodes] = useState<Summary[] | null>(null);
@@ -66,7 +66,6 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
   return (
     <main className="ep-page ep-home">
       <section className="ep-card ep-homehero">
-        <button className="ep-icon-btn ep-homehero-gear" aria-label="시리즈 설정" title="시리즈 설정" onClick={() => context.editSeries(series)}>⚙</button>
         {/* Pointing is mirrored so the finger points at the buttons. */}
         <MascotScene mood={error ? "sorry" : context.flash ? "celebrate" : unfinished ? "pointing" : own.length ? "tada" : "hello"} size={180} flip={!error && !context.flash && unfinished} />
         <span className="ep-homehero-side" aria-hidden><Mascot mood={own.length ? "laptop" : "reel"} height={150} /></span>

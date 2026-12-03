@@ -12,6 +12,9 @@ export function seriesOf(state: SeriesState, seriesId?: string | null): Series |
 export const activeSeries = (state: SeriesState): Series | null =>
   state.items.find((s) => s.id === state.activeId) ?? state.items[0] ?? null;
 
+/** A series with a game, or one without. */
+export const seriesIcon = (series: Pick<Series, "gameProjectPath">) => (series.gameProjectPath ? "🎮" : "🎬");
+
 /** Episodes of one series; one without a series id belongs to the default series. */
 export function episodesOf<T extends { seriesId?: string | null }>(items: T[], state: SeriesState, seriesId: string): T[] {
   return items.filter((p) => (p.seriesId ?? state.defaultId) === seriesId);

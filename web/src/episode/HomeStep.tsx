@@ -8,12 +8,29 @@ import Mascot from "./Mascot";
 import { activeSeries, episodesOf } from "./seriesRules";
 import { Arrow, Mini } from "./ui/StepHero";
 
+/** Without the desktop's folder picker (a browser) the game folder is typed in. */
+export function GamePathForm({ h }: { h: HomeHook }) {
+  const [path, setPath] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form className="ep-tvhome-path" onSubmit={(e) => {
+      e.preventDefault();
+      if (busy || !path.trim()) return;
+      setBusy(true);
+      void h.connect(path.trim()).finally(() => setBusy(false));
+    }}>
+      <input className="ep-wizard-input" autoFocus aria-label="게임 폴더 경로" value={path}
+        placeholder="게임 폴더 경로를 붙여 넣어요 (예: D:\게임\내게임)" onChange={(e) => setPath(e.target.value)} />
+      <button className="ep-btn ghost" disabled={busy || !path.trim()}>연결</button>
+    </form>
+  );
+}
+
 /** Home for a game series, and for the first run: one line, the TV with the user's game, one strong button and at
  *  most one more line. Earlier episodes wait below. Everything about series lives behind the gear. */
 export default function HomeStep({ context, h }: { context: EpisodeContext; h: HomeHook }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [path, setPath] = useState("");
   const { series: state, projects, game } = h.home;
   const action = homeAction(state, projects);
   if (action.kind === "plain") return null;
@@ -49,16 +66,7 @@ export default function HomeStep({ context, h }: { context: EpisodeContext; h: H
       {line?.where === "under" && (line.kind === "error" ? <div className="ep-error" role="alert">{line.text}</div>
         : line.kind === "folder" ? <p className="ep-tvhome-line">{line.text} <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></p>
         : <p className="ep-tvhome-line one" title={line.text}>{line.text}</p>)}
-      {h.askPath && (
-        <form className="ep-tvhome-path" onSubmit={(e) => {
-          e.preventDefault();
-          if (!busy && path.trim()) void run(() => h.connect(path.trim()));
-        }}>
-          <input className="ep-wizard-input" autoFocus aria-label="게임 폴더 경로" value={path}
-            placeholder="게임 폴더 경로를 붙여 넣어요 (예: D:\게임\내게임)" onChange={(e) => setPath(e.target.value)} />
-          <button className="ep-btn ghost" disabled={busy || !path.trim()}>연결</button>
-        </form>
-      )}
+      {h.askPath && <GamePathForm h={h} />}
       <EpisodeShelf episodes={series ? episodesOf(projects, state, series.id) : []} currentId={null} busy={busy}
         onOpen={(p) => void run(() => context.openProject(p.id))}
         lead={action.kind === "resume" && (
