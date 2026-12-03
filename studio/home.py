@@ -219,6 +219,18 @@ class HomeService:
                     pass
         return record
 
+    def after_footage(self, project, progress, cancel):
+        """One more home clip once an episode's cuts are filmed: the game has just changed. It rides on the job
+        that filmed the cuts and must never fail it, so nothing gets out of here."""
+        try:
+            series = self.studio.series.of_project(project)
+            if not series or not local_dir(series.get('gameProjectPath')) or cancel.is_set():
+                return
+            progress(.95, '홈 화면에 걸 내 게임 촬영 중')
+            self._shoot(series, False, cancel)
+        except Exception:
+            pass
+
     def state(self):
         """What the home screen draws from. It must come back at once: no AI status, no fal totals, no look at the
         game's git state or the materials folder (the screen asks for those afterwards)."""

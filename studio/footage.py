@@ -91,6 +91,7 @@ class FootageService:
                     raise Invalid(f'장면 {scene_no} 컷 {cut_no} 촬영에 실패했어요: ' + (result.get('error') or ''))
                 self._put(project_id, cut['cutId'], {'source': 'capture', 'path': result['output'], 'media': 'video',
                                                      'duration': (result.get('frames') or 0) / 60, 'demoRan': result.get('demoRan'), 'at': now()})
+            self.studio.home.after_footage(project, progress, cancel)
             return {'cuts': len(todo)}
 
         return self.studio.jobs.submit('footage-capture', run, project_id, 'game')

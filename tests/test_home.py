@@ -317,6 +317,16 @@ class ClipTest(Base):
             with self.assertRaises(Invalid, msg=name):
                 self.studio.home.clip_path(self.sid)
 
+    def test_after_footage_does_nothing_without_a_game(self):
+        said = []
+        plain = self.studio.series.create({'name': '수업 기록'})['id']
+        for project in ({'seriesId': plain}, {'seriesId': 'nobody'}):
+            self.studio.home.after_footage(project, lambda fraction, message: said.append(message), threading.Event())
+        with self.broken('gone'):
+            self.studio.home.after_footage({'seriesId': self.sid}, lambda fraction, message: said.append(message), threading.Event())
+        self.assertEqual((said, self.requests), ([], []))
+        self.assertFalse((self.studio.root / 'home').exists())
+
     def test_old_package_result_still_shows(self):
         self.result_extra = {}                                     # uiHidden이 없는 결과
         self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])

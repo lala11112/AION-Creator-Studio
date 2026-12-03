@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from studio.footage import CAPTURE_SECONDS, FootageService, FootageTools, cut_plan
+from studio.home import HomeTools
 from studio.media import MediaEngine
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
@@ -74,14 +75,19 @@ class FootageTest(unittest.TestCase):
         request = self.requests[int(request_id.split('-')[1]) - 1]
         return {'id': request_id, 'ok': True, 'output': request['output'], 'frames': 480, 'demoRan': True}
 
-    def run_job(self, job):
+    def run_job(self, job, status='succeeded'):
         for _ in range(500):
             state = self.studio.jobs.get(job['id'])
             if state['status'] not in ('queued', 'running'):
-                self.assertEqual(state['status'], 'succeeded', state)
+                self.assertEqual(state['status'], status, state)
                 return state
             time.sleep(.02)
         self.fail('job did not finish')
+
+    def with_series(self):
+        """The episode's series has the game, and the home clip goes through the same fake Unity."""
+        self.studio.series.create({'name': '게임', 'gameProjectPath': str(self.game)})
+        self.studio.home.tools = HomeTools(submit_capture=self.submit, wait=self.wait, editor_open=lambda game: True)
 
     def plan(self):
         return {c['cutId']: c for c in cut_plan(self.studio.store.get(self.pid))}
@@ -115,6 +121,53 @@ class FootageTest(unittest.TestCase):
             self.studio.build.start(self.pid, {})  # one job on the game at a time (not some other refusal)
         self.gate.set()
         self.run_job(job)
+
+    def test_capture_also_shoots_home_clip(self):
+        self.with_series()
+        done = self.run_job(self.service.capture(self.pid, {}))
+        self.assertEqual(done['result'], {'cuts': 2})
+        self.assertEqual([r.get('hideUi') for r in self.requests], [None, None, True])
+        self.assertIsNotNone(self.studio.home.state()['game']['clip'])
+
+    def test_home_clip_failure_keeps_footage_job_ok(self):
+        self.with_series()
+        self.studio.home.tools.wait = lambda *a, **k: {'ok': False, 'error': 'boom'}
+        done = self.run_job(self.service.capture(self.pid, {}))
+        self.assertEqual(done['result'], {'cuts': 2})
+        self.assertEqual(len(self.requests), 3)                 # it was tried, and failed
+        self.assertIsNone(self.studio.home.state()['game']['clip'])
+
+    def test_cancelled_capture_skips_home_clip(self):
+        self.with_series()
+        at_the_game, submit = threading.Event(), self.submit
+
+        def held(game, request):
+            at_the_game.set()
+            return submit(game, request)
+        self.service.tools.submit_capture = held
+        self.gate = threading.Event()                           # 첫 컷에서 멈춰 둔다
+        job = self.service.capture(self.pid, {})
+        self.assertTrue(at_the_game.wait(5))
+        self.studio.jobs.cancel(job['id'])
+        self.gate.set()
+        self.run_job(job, 'cancelled')
+        self.assertEqual([r.get('hideUi') for r in self.requests], [None])
+
+    def test_cancel_after_the_last_cut_skips_home_clip(self):
+        self.with_series()
+        filmed = self.wait
+
+        def wait(game, request_id, **kwargs):
+            if request_id == 'cap-2':                           # the last cut is being filmed: the user cancels now
+                self.studio.jobs.cancel(job['id'])
+            return filmed(game, request_id, **kwargs)
+        self.service.tools.wait = wait
+        self.gate = threading.Event()
+        job = self.service.capture(self.pid, {})
+        self.gate.set()
+        done = self.run_job(job)                                # every cut was filmed, so the job itself succeeded
+        self.assertEqual(done['result'], {'cuts': 2})
+        self.assertFalse(any(r.get('hideUi') for r in self.requests))
 
     def test_network_paths_are_refused_before_touching_them(self):
         # Review finding: a UNC path was opened (SMB login to another machine) before any check.
