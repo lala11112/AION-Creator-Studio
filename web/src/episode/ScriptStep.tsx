@@ -9,7 +9,7 @@ import { actualMix, mixGap } from "./recipeRules";
 import { redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
-import StepHero, { Arrow, Mini } from "./ui/StepHero";
+import { Arrow, Mini } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 export const SOURCES: { id: CutSource; icon: string; label: string; game?: boolean }[] = [
@@ -125,21 +125,8 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
     if (await job.start("episode-draft", { replace: scenes.length > 0 })) setDirty(false);
   }
 
-  if (!scenes.length) {
-    return (
-      <main className="ep-page">
-        <StepHero mood={job.error ? "sorry" : drafting ? "laptop" : "writing"} title="대본과 화면 초안을 받아요"
-          say={drafting ? "장면을 나누고 대사와 화면을 쓰는 중이에요. 2~4분쯤 걸려요." : "주제와 분위기에 맞춰 장면별 대사와 화면을 써 드릴게요. 받은 뒤에 마음껏 고칠 수 있어요."}>
-          {job.view ? <JobProgress job={job.view} />
-            : <button className="ep-btn big cta" disabled={!!job.busy} onClick={redraft}>✍️ 대본·화면 초안 받기 <Arrow /></button>}
-          {job.error && <div className="ep-error" role="alert">{job.error}</div>}
-        </StepHero>
-        <div className="ep-row">
-          <button className="ep-btn soft" onClick={() => context.go("recipe")}>← 분위기 다시 고르기</button>
-        </div>
-      </main>
-    );
-  }
+  // This screen is opened from the line view, which needs scenes; the outline screen asks for the first draft.
+  if (!scenes.length) return null;
 
   const actual = actualMix(scenes);
   const target = episode.recipe?.fun;
@@ -147,6 +134,9 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
   const cuts = scene.cuts ?? [];
   return (
     <main className="ep-page wide">
+      <div className="ep-row">
+        <button className="ep-btn soft" onClick={() => context.go("outline")}>← 줄거리로</button>
+      </div>
       <section className="ep-card ep-scriptbar">
         <Mini mood={job.error ? "sorry" : drafting ? "laptop" : "writing"} height={76} />
         <div>

@@ -46,6 +46,8 @@ export type EpisodeContext = {
   expert: boolean;
   /** What the mascot says on the home screen right after something good happened (a new series). */
   flash: string | null;
+  /** [이대로 만들기] arms it and the production screen takes it once: only that press starts the build by itself. */
+  autoBuild: { arm: () => void; take: () => boolean };
 };
 
 const NO_SERIES: SeriesState = { activeId: null, defaultId: null, items: [] };
@@ -129,6 +131,7 @@ export default function EpisodeApp() {
   }, [boot, snapshot]);
 
   const leaveGuard = useRef<(() => Promise<boolean>) | null>(null);
+  const armed = useRef(false);
   const afterSettings = useRef<(() => void) | null>(null);
   const closeSettings = () => {
     setSettingsOpen(false);
@@ -213,6 +216,16 @@ export default function EpisodeApp() {
     },
     series: seriesState, currentSeries, switchSeries, seriesVersion, editSeries: setEditing,
     expert: !!settings.expertMode, flash,
+    autoBuild: {
+      arm: () => {
+        armed.current = true;
+      },
+      take: () => {
+        const was = armed.current;
+        armed.current = false;
+        return was;
+      },
+    },
   };
   // Everything about series is done from the settings dialog. Each choice closes it; one that takes the stage
   // away from a step asks about unsaved edits first.

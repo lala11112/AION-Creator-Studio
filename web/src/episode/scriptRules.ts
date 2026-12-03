@@ -34,6 +34,14 @@ export function redraftLoss(project: EpisodeProject) {
   };
 }
 
+/** Whether a new draft would throw away something the user made or decided; only then the screen asks first.
+ *  A fresh outline nobody touched is replaced without a question. */
+export function redraftAsks(project: EpisodeProject) {
+  if (!project.scenes.length) return false;
+  const loss = redraftLoss(project);
+  return !!project.episode?.confirmedAt || !!project.episode?.linesEditedAt || loss.takes + loss.tts + loss.built + loss.captures > 0;
+}
+
 export function redraftQuestion(loss: ReturnType<typeof redraftLoss>, confirmed: boolean) {
   const parts = [
     loss.takes ? `녹음 ${loss.takes}줄` : "", loss.tts ? `유료 TTS ${loss.tts}줄` : "",

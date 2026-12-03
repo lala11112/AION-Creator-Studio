@@ -338,8 +338,17 @@ textarea.ep-wizard-input { font-size: 17px; font-weight: 600; line-height: 1.6; 
 .ep-topic-card .ep-chip { justify-self: start; }
 .ep-topic-card:hover:not(:disabled) { transform: translate(-2px, -4px) rotate(-.6deg); box-shadow: 6px 7px 0 var(--ink); background: var(--tone-soft); }
 .ep-topic-card.chosen { background: var(--violet-soft); }
-.ep-own { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
-.ep-own .ep-field { flex: 1; min-width: 260px; }
+
+/* ---------- Topic and outline: one question, one line to type, one button ---------- */
+.ep-page.narrow { width: min(880px, 100%); }
+.ep-ask { display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
+.ep-ask .ep-note { font-size: 17px; padding: 13px 14px; }
+.ep-outline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ep-outline li { display: flex; gap: 12px; align-items: start; font-size: 19px; font-weight: 800; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.ep-outline li .ep-num { margin-top: 1px; }
+.ep-go { display: grid; gap: 6px; justify-items: start; }
+.ep-links { display: flex; gap: 6px 20px; flex-wrap: wrap; }
+.ep-link:disabled { color: var(--muted); cursor: not-allowed; }
 
 /* ---------- Recipe ---------- */
 .ep-mixcard { justify-self: stretch; display: grid; gap: 10px; }

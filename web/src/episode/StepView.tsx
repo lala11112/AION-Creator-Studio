@@ -1,6 +1,7 @@
 import BoardStep from "./BoardStep";
 import type { EpisodeContext } from "./EpisodeApp";
 import FinalStep from "./FinalStep";
+import OutlineStep from "./OutlineStep";
 import type { Step } from "./episodeTypes";
 import RecipeStep from "./RecipeStep";
 import ScriptStep from "./ScriptStep";
@@ -11,7 +12,8 @@ import VoiceStep from "./VoiceStep";
 export default function StepView({ step, context }: { step: Step; context: EpisodeContext }) {
   if (step === "topic") return <TopicStep context={context} />;
   if (step === "recipe") return <RecipeStep context={context} />;
-  if (step === "script" || step === "outline" || step === "lines") return <ScriptStep context={context} />;
+  if (step === "outline") return <OutlineStep context={context} />;
+  if (step === "script" || step === "lines") return <ScriptStep context={context} />;
   if (step === "board") return <BoardStep context={context} />;
   if (step === "voice") return <VoiceStep context={context} />;
   if (step === "final") return <FinalStep context={context} />;

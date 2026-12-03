@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { api } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import { FUN_IDS, type FunId, type FunMix, type PrincipleLevel, type Recipe, type RecipeLibrary } from "./episodeTypes";
 import JobProgress from "./JobProgress";
 import { applyPreset, funSum, setFun } from "./recipeRules";
+import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
@@ -34,31 +35,31 @@ function flavour(fun: FunMix, library: RecipeLibrary) {
   return top.length ? `${top.map((f) => `${f.emoji} ${f.name}`).join(" · ")} 중심` : "";
 }
 
-/** Mood of the episode: the AI's suggestion first, a few ready-made moods to switch to, and the full mixer
- *  (ratios, skeleton, scene principles, techniques) in a fold for those who want it. */
+/** Mood of the episode, opened from the outline: a few ready-made moods to switch to, the AI's suggestion when asked
+ *  for, and the full mixer (ratios, skeleton, scene principles, techniques) in a fold. Opening it starts nothing. */
 export default function RecipeStep({ context }: { context: EpisodeContext }) {
   const episode = episodeOf(context.project);
   const job = useEpisodeJob(context);
   const [library, setLibrary] = useState<RecipeLibrary | null>(null);
   const [draft, setDraft] = useState<Recipe | null>(episode.recipe ?? episode.recipeSuggestion);
-  const asked = useRef(false);
 
   useEffect(() => {
     api<RecipeLibrary>("/api/episode/library").then(setLibrary).catch((e) => job.setError((e as Error).message));
   }, []);
   useEffect(() => {
-    if (!asked.current && !episode.recipeSuggestion && !episode.recipe) {
-      asked.current = true;
-      job.start("recipe-suggest");
-    }
-  }, []);
-  useEffect(() => {
     if (!draft && (episode.recipe || episode.recipeSuggestion)) setDraft(episode.recipe ?? episode.recipeSuggestion);
   }, [episode.recipe, episode.recipeSuggestion]);
 
+  /** The mood takes effect with a new outline. On an episode that has one, it changes only when the new one arrives. */
   async function use(recipe: Recipe) {
+    const project = context.project!;
+    if (project.scenes.length) {
+      if (redraftAsks(project) && !window.confirm(redraftQuestion(redraftLoss(project), !!episode.confirmedAt))) return;
+      if (await job.begin("episode-draft", { replace: true, recipe })) context.go("outline");
+      return;
+    }
     const updated = await job.act("recipe-apply", { recipe });
-    if (updated) context.go("script", updated);
+    if (updated && (await job.begin("episode-draft"))) context.go("outline", updated);
   }
   if (!library) return <main className="ep-page"><section className="ep-panel"><p className="ep-muted">재료를 꺼내는 중이에요…</p></section></main>;
   const suggestion = episode.recipeSuggestion;
@@ -69,17 +70,20 @@ export default function RecipeStep({ context }: { context: EpisodeContext }) {
   const preset = draft?.presetId ? library.presets.find((p) => p.id === draft.presetId) : null;
   const say = thinking ? "주제를 보고 어떤 재미를 섞을지 고민 중이에요…"
     : draft?.reason ? draft.reason
-    : preset ? `«${preset.name}» 느낌으로 대본을 쓸게요.`
-    : draft ? "직접 고른 배합이에요. 이 느낌으로 대본을 쓸게요." : "분위기를 하나 고르면 그 느낌으로 대본을 써요.";
+    : preset ? `«${preset.name}» 느낌으로 줄거리를 쓸게요.`
+    : draft ? "직접 고른 배합이에요. 이 느낌으로 줄거리를 쓸게요." : "분위기를 하나 고르면 그 느낌으로 줄거리를 써요.";
 
   return (
     <main className="ep-page">
+      <div className="ep-row">
+        <button className="ep-btn soft" onClick={() => context.go("outline")}>← 줄거리로</button>
+      </div>
       <StepHero mood={job.error ? "sorry" : thinking ? "thinking" : "mix"} title={<>어떤 분위기로 만들까요? {fromAi && <span className="ep-badge">AI 추천</span>}</>} say={say}>
         {job.view && <JobProgress job={job.view} />}
         {draft && <div className="ep-mixcard"><FunBar fun={draft.fun} library={library} /></div>}
         {job.error && <div className="ep-error" role="alert">{job.error}</div>}
         <div className="ep-row">
-          <button className="ep-btn big cta" disabled={!ready || !!job.busy} onClick={() => draft && use(draft)}>이 분위기로 대본 받기 <Arrow /></button>
+          <button className="ep-btn big cta" disabled={!ready || !!job.busy} onClick={() => draft && use(draft)}>이 분위기로 줄거리 받기 <Arrow /></button>
           {!suggestion && !thinking && <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("recipe-suggest")}>✨ AI 추천 받기</button>}
           {draft && !ready && <span className="ep-chip bad">재미 비율의 합을 100으로 맞춰 주세요 (지금 {funSum(draft.fun)})</span>}
         </div>
@@ -168,9 +172,6 @@ export default function RecipeStep({ context }: { context: EpisodeContext }) {
           <p className="ep-muted">분위기는 목표예요. 대본을 직접 고쳐도 강제로 바꾸지 않아요.</p>
         </Disclosure>
       )}
-      <div className="ep-row">
-        <button className="ep-btn soft" onClick={() => context.go("topic")}>← 주제 다시 고르기</button>
-      </div>
     </main>
   );
 }

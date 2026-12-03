@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject } from "./episodeTypes";
-import { countLines, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+import { countLines, redraftAsks, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 
 describe("redraft warning", () => {
   const project = {
@@ -18,6 +18,24 @@ describe("redraft warning", () => {
     expect(text).toContain("녹음 1줄 · 유료 TTS 1줄 · 제작 결과 1장면 · 촬영 2컷");
     expect(text).toContain("대본 확정도 풀려서");
     expect(redraftQuestion({ takes: 0, tts: 0, built: 0, captures: 0 }, false)).not.toContain("이미 만든 것");
+  });
+});
+
+describe("redraftAsks", () => {
+  const fresh = (episode: object = {}, extra: object = {}) => ({
+    id: "p", title: "편", revision: 1, scenes: [{ id: "s1" }],
+    episode: { topic: null, topicCandidates: [], recipe: null, recipeSuggestion: null, flow: [], confirmedAt: null, ...episode }, ...extra,
+  }) as unknown as EpisodeProject;
+  it("does not ask about an outline nobody touched", () => {
+    expect(redraftAsks(fresh())).toBe(false);
+    expect(redraftAsks({ ...fresh(), scenes: [] })).toBe(false);
+  });
+  it("asks once there is something to lose", () => {
+    expect(redraftAsks(fresh({ confirmedAt: "x" }))).toBe(true);
+    expect(redraftAsks(fresh({ linesEditedAt: "2026-12-04" }))).toBe(true);
+    expect(redraftAsks(fresh({}, { voice: { lines: { a: { source: "record", assetId: "x" } } } }))).toBe(true);
+    expect(redraftAsks(fresh({}, { footage: { cuts: { c1: {} } } }))).toBe(true);
+    expect(redraftAsks(fresh({}, { production: { scenes: { s1: { status: "done" } } } }))).toBe(true);
   });
 });
 
