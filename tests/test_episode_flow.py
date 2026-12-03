@@ -24,6 +24,7 @@ class FakeAI:
         self.gate = None
         self.efforts = {}
         self.prompts = []
+        self.broken = False
 
     def structured(self, prompt, progress=None, cancel=None, effort=None):
         self.efforts[prompt.split(' ', 2)[0] + ' ' + prompt.split(' ', 2)[1]] = effort
@@ -35,6 +36,8 @@ class FakeAI:
         if prompt.startswith('Draft the script'):
             if self.gate:
                 self.gate.wait(5)
+            if self.broken:
+                raise Invalid('AI가 답하지 못했어요.')
             return copy.deepcopy(DRAFT)
         raise AssertionError(prompt[:40])
 
@@ -280,6 +283,118 @@ class EpisodeFlowTest(unittest.TestCase):
         self.ready_to_draft()
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
         self.assertEqual([[c['source'] for c in s['cuts']] for s in self.project()['scenes']], [['demo']])
+
+    def drafted(self):
+        """A confirmed episode with scenes: what a redraft must not damage."""
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        return self.project()
+
+    def kept(self, project):
+        return project['episode']['topic'], project['episode']['recipe'], project['scenes'], project['episode']['confirmedAt']
+
+    def test_redraft_carries_topic_until_arrival(self):
+        before = self.drafted()
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': ' 패링으로 반격하기 '}})
+        time.sleep(.1)
+        self.assertEqual(self.kept(self.project()), self.kept(before))
+        state = self.studio.episode.draft_state(self.pid)
+        self.assertEqual((state['job']['id'], state['topic']), (job['id'], {'title': '패링으로 반격하기'}))
+        self.ai.gate.set()
+        self.wait(job)
+        after = self.project()
+        self.assertEqual(after['episode']['topic']['title'], '패링으로 반격하기')
+        self.assertNotEqual(after['scenes'][0]['id'], before['scenes'][0]['id'])
+        self.assertIsNone(after['episode']['confirmedAt'])
+        self.assertIn('패링으로 반격하기', self.ai.prompts[-1])
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+
+    def test_carried_topic_renames_an_episode_named_by_its_topic(self):
+        pid = self.studio.new_project('새 편', 'script')['id']
+        self.studio.episode.apply(pid, 'topic-apply', {'custom': '공격력 999'})
+        self.wait(self.studio.episode.start(pid, 'episode-draft', {}))
+        self.wait(self.studio.episode.start(pid, 'episode-draft', {'replace': True, 'topic': {'custom': '체력 1'}}))
+        self.assertEqual(self.studio.store.get(pid)['title'], '체력 1')
+
+    def test_carried_topic_dropped_when_draft_fails(self):
+        before = self.drafted()
+        self.ai.broken = True
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '패링'}}), 'failed')
+        self.assertEqual(self.kept(self.project()), self.kept(before))
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+
+    def test_carried_topic_dropped_when_cancelled(self):
+        before = self.drafted()
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '패링'}})
+        time.sleep(.1)
+        self.studio.jobs.cancel(job['id'])
+        self.ai.gate.set()
+        self.wait(job, 'cancelled')
+        self.assertEqual(self.kept(self.project()), self.kept(before))
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+
+    def test_carried_topic_dropped_when_refused(self):
+        before = self.drafted()
+        sid = before['scenes'][0]['id']
+        self.studio.store.mutate(self.pid, lambda p: p.setdefault('production', {}).setdefault('scenes', {})
+                                 .update({sid: {'status': 'preview'}}))
+        before = self.project()
+        with self.assertRaises(Invalid):
+            self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '패링'}})
+        self.assertEqual(self.kept(self.project()), self.kept(before))
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+
+    def test_carried_recipe_arrives_with_scenes(self):
+        self.drafted()
+        mood = {**copy.deepcopy(RECIPE), 'skeleton': 'three_act'}
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'recipe': mood})
+        time.sleep(.1)
+        self.assertEqual(self.project()['episode']['recipe']['skeleton'], 'try_fail')
+        self.ai.gate.set()
+        self.wait(job)
+        self.assertEqual(self.project()['episode']['recipe']['skeleton'], 'three_act')
+        self.assertIn('"skeleton": "three_act"', self.ai.prompts[-1])
+
+    def test_bad_carried_values_are_refused_before_ai(self):
+        self.drafted()
+        calls = len(self.ai.prompts)
+        for bad in ({'topic': {'custom': 'x' * 121}}, {'topic': {'candidateId': 'nope'}}, {'topic': '패링'},
+                    {'recipe': {'skeleton': 'nope'}}):
+            with self.assertRaises(Invalid):
+                self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, **bad})
+        self.assertEqual(len(self.ai.prompts), calls)
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+
+    def test_draft_state_follows_a_first_draft_and_starts_nothing(self):
+        self.ready_to_draft()
+        calls = len(self.ai.prompts)
+        self.assertEqual(self.studio.episode.draft_state(self.pid), {'job': None, 'topic': None})
+        self.assertEqual((len(self.ai.prompts), self.studio.jobs.active_in_project(self.pid)), (calls, []))
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {})
+        state = self.studio.episode.draft_state(self.pid)
+        self.assertEqual((state['job']['id'], state['job']['kind'], state['topic']), (job['id'], 'episode-draft', None))
+        self.ai.gate.set()
+        self.wait(job)
+
+    def test_a_topic_suggestion_is_not_a_draft_in_progress(self):
+        self.studio.jobs.active_in_project = lambda pid: [{'id': 'j1', 'kind': 'topic-suggest', 'status': 'running'}]
+        self.assertIsNone(self.studio.episode.draft_state(self.pid)['job'])
+
+    def test_a_refused_second_redraft_keeps_the_first_ones_topic(self):
+        self.drafted()
+        self.ai.gate = threading.Event()
+        job = self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '패링'}})
+        with self.assertRaises(Invalid):
+            self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'topic': {'custom': '다른 것'}})
+        self.assertEqual(self.studio.episode.draft_state(self.pid)['topic'], {'title': '패링'})
+        self.ai.gate.set()
+        self.wait(job)
+        self.assertEqual(self.project()['episode']['topic']['title'], '패링')
 
 
 if __name__ == '__main__':

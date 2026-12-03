@@ -751,6 +751,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pid = parts[2]
                 if len(parts) == 4 and parts[3] == 'planning' and method == 'GET':
                     return self.json(app.get_planning(pid))
+                if len(parts) == 4 and parts[3] == 'draft' and method == 'GET':
+                    return self.json(app.episode.draft_state(pid))
                 if len(parts) == 4 and parts[3] == 'production' and method == 'GET':
                     return self.json(app.episode.production(pid))
                 if len(parts) == 4 and parts[3] == 'voice' and method == 'GET':

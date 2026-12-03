@@ -24,6 +24,27 @@ def episode_of(project):
     return {**copy.deepcopy(DEFAULT_EPISODE), **copy.deepcopy(project.get('episode') or {})}
 
 
+def _topic(episode, data):
+    """The topic a creator typed ({'custom': text}) or picked from the cards ({'candidateId': id})."""
+    if not isinstance(data, dict):
+        raise Invalid('주제를 다시 골라 주세요.')
+    custom = data.get('custom')
+    if custom is not None:
+        if not isinstance(custom, str) or not 1 <= len(custom.strip()) <= 120:
+            raise Invalid('주제는 1~120자로 써 주세요.')
+        return {'id': uid(), 'title': custom.strip(), 'logline': '', 'workload': None, 'custom': True}
+    topic = next((t for t in episode['topicCandidates'] if t['id'] == data.get('candidateId')), None)
+    if not topic:
+        raise Invalid('주제 카드를 다시 골라 주세요.')
+    return copy.deepcopy(topic)
+
+
+def _retitle(project, episode, topic):
+    """An episode still named by the flow takes its topic's title, so the episode list tells them apart."""
+    if project.get('title') in ('새 편', (episode.get('topic') or {}).get('title')):
+        project['title'] = topic['title'][:160]
+
+
 def _same(a, b):
     return json.dumps(a, sort_keys=True, ensure_ascii=False) == json.dumps(b, sort_keys=True, ensure_ascii=False)
 
@@ -31,6 +52,16 @@ def _same(a, b):
 class EpisodeService:
     def __init__(self, studio):
         self.studio = studio
+        # A new topic or mood riding on a running redraft, by project: written with the new scenes, never before.
+        self._carry = {}
+
+    def draft_state(self, project_id):
+        """The draft job running for this episode and the topic it will bring, for a screen that was opened later.
+        Reading starts nothing."""
+        self.studio.store.get(project_id)
+        job = next((j for j in self.studio.jobs.active_in_project(project_id) if j['kind'] == 'episode-draft'), None)
+        topic = (self._carry.get(project_id) or {}).get('topic') if job else None
+        return {'job': job, 'topic': {'title': topic['title']} if topic else None}
 
     def library(self):
         return load_library()
@@ -99,9 +130,16 @@ class EpisodeService:
             raise Invalid('지원하지 않는 작업입니다.')
         snapshot = self.studio.store.get(project_id)
         episode = episode_of(snapshot)
-        if action in ('recipe-suggest', 'episode-draft') and not episode['topic']:
+        note, carry = '', {}
+        if action == 'episode-draft':
+            # A redraft may bring a new topic or mood (8.3). They are checked now and written only when the new
+            # scenes arrive: a refused, failed or cancelled redraft must leave a finished episode as it was.
+            if data.get('topic') is not None:
+                carry['topic'] = _topic(episode, data['topic'])
+            if data.get('recipe') is not None:
+                carry['recipe'] = validate_recipe(data['recipe'], self.library())
+        if action in ('recipe-suggest', 'episode-draft') and not (episode['topic'] or carry.get('topic')):
             raise Invalid('먼저 주제를 골라 주세요.')
-        note = ''
         if action == 'episode-draft':
             note = data.get('note') or ''
             if not isinstance(note, str) or len(note.strip()) > 200:
@@ -118,7 +156,7 @@ class EpisodeService:
                        for sid, r in records.items() if any(s['id'] == sid for s in snapshot['scenes'])):
                     raise Invalid('제작 보드에서 미리보기를 먼저 정해 주세요([이대로 찍기]·[다시 만들기]·[되돌리기]). '
                                   '새 초안으로 바꾸면 그 게임 변경을 정할 곳이 없어져요.')
-        if action == 'episode-draft' and not episode['recipe']:
+        if action == 'episode-draft' and not (episode['recipe'] or carry.get('recipe')):
             # Nobody is asked for a mood before the first draft (8.1); it is saved so the mood screen shows it.
             mood = self._mood(snapshot)
             snapshot = self._set(project_id, lambda project, ep: ep.update(recipe=ep['recipe'] or mood))
@@ -141,8 +179,15 @@ class EpisodeService:
                     ep['recipeSuggestion'] = suggestion
                 self._set(project_id, keep)
                 return {'recipe': suggestion}
+            try:
+                return draft_job(progress, cancel)
+            finally:
+                self._carry.pop(project_id, None)
+
+        def draft_job(progress, cancel):
             listed, ids = for_prompt(self._materials(snapshot))
-            prompt = draft_prompt(episode['topic'], episode['recipe'], library, context, listed, note)
+            prompt = draft_prompt(carry.get('topic') or episode['topic'], carry.get('recipe') or episode['recipe'],
+                                  library, context, listed, note)
             draft = validated_draft(ai.structured(prompt, progress, cancel, EFFORT[action]), sources_for(context), ids,
                                     trim=game_mode(context))
             self.studio.check_cancel(cancel)
@@ -157,30 +202,34 @@ class EpisodeService:
                 for cut_id, material in draft['materials'].items():
                     cuts[cut_id] = {'source': 'file', 'path': material['path'], 'media': material['kind'],
                                     'duration': material.get('duration'), 'via': 'ai', 'at': now()}
+                if 'topic' in carry:
+                    _retitle(project, ep, carry['topic'])
+                    ep.update(topic=copy.deepcopy(carry['topic']), recipeSuggestion=None)
+                if 'recipe' in carry:
+                    ep['recipe'] = copy.deepcopy(carry['recipe'])
                 ep.update(flow=draft['flow'], confirmedAt=None)
             self._set(project_id, replace)
             return {'scenes': len(scenes), 'materials': len(draft['materials'])}
 
-        return self.studio.jobs.submit(action, run, project_id, 'episode')
+        # A draft already running keeps what it carries: the submit below refuses this second one.
+        mine = bool(carry) and not any(j['kind'] == action for j in self.studio.jobs.active_in_project(project_id))
+        if mine:
+            self._carry[project_id] = carry
+        try:
+            return self.studio.jobs.submit(action, run, project_id, 'episode')
+        except Exception:
+            if mine:
+                self._carry.pop(project_id, None)
+            raise
 
     def apply(self, project_id, action, data):
         if action not in ACTIONS:
             raise Invalid('지원하지 않는 작업입니다.')
         if action == 'topic-apply':
-            custom = data.get('custom')
             def choose(project, ep):
-                if custom is not None:
-                    if not isinstance(custom, str) or not 1 <= len(custom.strip()) <= 120:
-                        raise Invalid('주제는 1~120자로 써 주세요.')
-                    topic = {'id': uid(), 'title': custom.strip(), 'logline': '', 'workload': None, 'custom': True}
-                else:
-                    topic = next((t for t in ep['topicCandidates'] if t['id'] == data.get('candidateId')), None)
-                    if not topic:
-                        raise Invalid('주제 카드를 다시 골라 주세요.')
-                # An episode still named by the flow takes its topic's title, so the episode list tells them apart.
-                if project.get('title') in ('새 편', (ep.get('topic') or {}).get('title')):
-                    project['title'] = topic['title'][:160]
-                ep.update(topic=copy.deepcopy(topic), recipeSuggestion=None, confirmedAt=None)
+                topic = _topic(ep, data)
+                _retitle(project, ep, topic)
+                ep.update(topic=topic, recipeSuggestion=None, confirmedAt=None)
             return self._set(project_id, choose)
         if action == 'recipe-apply':
             recipe = validate_recipe(data.get('recipe'), self.library())

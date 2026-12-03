@@ -98,6 +98,12 @@ class ServerTests(unittest.TestCase):
         status, _, body = self.request('GET', '/api/home')
         self.assertEqual((status, set(json.loads(body))), (200, {'series', 'projects', 'game'}))
 
+    def test_draft_state_route(self):
+        self.login()
+        p = json.loads(self.request('POST', '/api/projects', {'title': '편', 'mode': 'script'})[2])
+        status, _, body = self.request('GET', '/api/projects/' + p['id'] + '/draft')
+        self.assertEqual((status, json.loads(body)), (200, {'job': None, 'topic': None}))
+
     def test_home_connect_route_rejects_a_folder_that_is_not_a_unity_game(self):
         self.login()
         status, _, body = self.request('POST', '/api/home/connect', {'path': self.temp.name})
