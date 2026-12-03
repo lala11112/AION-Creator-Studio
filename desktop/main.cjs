@@ -49,7 +49,7 @@ async function startBackend() {
   backend.on('exit', () => {
     failed = true;
     if (window && !closing) {
-      dialog.showErrorBox('AION 엔진 종료', '편집 엔진이 종료되었습니다. 저장된 프로젝트는 유지됩니다. 앱을 다시 실행해 주세요.');
+      dialog.showErrorBox('딸깍 PD 엔진 종료', '편집 엔진이 종료되었습니다. 저장된 프로젝트는 유지됩니다. 앱을 다시 실행해 주세요.');
       closing = true;
       app.quit();
     }
@@ -63,7 +63,7 @@ async function startBackend() {
         throw Error('잘못된 로컬 실행 정보입니다.');
       return;
     }
-    if (failed) throw Error('편집 엔진을 시작하지 못했습니다. 이미 열린 AION 창이 있는지 확인해 주세요.');
+    if (failed) throw Error('편집 엔진을 시작하지 못했습니다. 이미 열린 딸깍 PD 창이 있는지 확인해 주세요.');
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   throw Error('편집 엔진 시작 시간이 초과되었습니다.');
@@ -92,7 +92,7 @@ async function createWindow() {
   await startBackend();
   const origin = new URL(launch.url).origin;
   window = new BrowserWindow({width:1440,height:960,minWidth:960,minHeight:700,
-    title:'AION Creator Studio',backgroundColor:'#10141b',show:false,
+    title:'딸깍 PD',backgroundColor:'#10141b',show:false,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,
       partition:'persist:aion',spellcheck:false}});
   Menu.setApplicationMenu(null);
@@ -177,7 +177,7 @@ async function createWindow() {
     event.preventDefault();
     // Closing never cancels a fal.ai generation: it stays on fal and can be collected with 결과 가져오기 in the next run (C-01).
     const message = dirty ? '저장하지 않은 변경이 있습니다. 종료하면 이 변경을 잃을 수 있습니다.' : '진행 중인 AI 영상은 취소되지 않아요. 다음 실행 때 결과 가져오기로 받을 수 있어요. 다른 진행 중 작업은 종료와 함께 중단됩니다.';
-    const selected = dialog.showMessageBoxSync(window,{type:'question',buttons:['계속 작업','앱 종료'],defaultId:0,cancelId:0,title:'AION 종료',message});
+    const selected = dialog.showMessageBoxSync(window,{type:'question',buttons:['계속 작업','앱 종료'],defaultId:0,cancelId:0,title:'딸깍 PD 종료',message});
     if (selected !== 1) return;
     closing = true;
     stopBackend().finally(() => {window.destroy(); app.quit();});
@@ -191,7 +191,7 @@ else {
   app.on('second-instance', () => {if(window){if(window.isMinimized())window.restore();window.focus();}});
   app.whenReady().then(createWindow).catch(async error => {
     closing = true;
-    dialog.showErrorBox('AION 실행', error.message);
+    dialog.showErrorBox('딸깍 PD 실행', error.message);
     await stopBackend(); app.quit();
   });
   app.on('window-all-closed', () => app.quit());

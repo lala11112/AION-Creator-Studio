@@ -124,7 +124,7 @@ class ObsRecorder:
             # Stopped by the user, or a newer recording someone started since: not AION's to stop.
             if not status.output_active or status.output_duration / 1000 + max(OWN_SLACK, elapsed * OWN_DRIFT) < elapsed:
                 return {'path': None, 'stoppedAt': now(),
-                        'error': 'OBS 녹화가 도중에 멈췄거나 바뀌어서 AION이 끄지 않았어요. 녹화 파일은 OBS에서 확인해 주세요.'}
+                        'error': 'OBS 녹화가 도중에 멈췄거나 바뀌어서 딸깍 PD가 끄지 않았어요. 녹화 파일은 OBS에서 확인해 주세요.'}
             try:
                 path = client.stop_record().output_path
             except Exception as exc:

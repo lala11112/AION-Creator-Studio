@@ -44,7 +44,7 @@ describe("productionRules", () => {
 
   it("reads which scene a production job is on, so the board reloads when it moves on", () => {
     expect(jobScene("장면 1 · OBS 녹화를 시작했어요")).toBe("1");
-    expect(jobScene("장면 12 · AION이 유니티 테스트를 돌려요")).toBe("12");
+    expect(jobScene("장면 12 · 딸깍 PD가 유니티 테스트를 돌려요")).toBe("12");
     expect(jobScene("장면 2 · 장면 3 얘기")).toBe("2");
     for (const message of ["", undefined, "대기 중", "다음 장면 1 · 준비"]) expect(jobScene(message)).toBeNull();
   });

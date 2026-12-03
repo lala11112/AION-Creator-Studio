@@ -195,7 +195,7 @@ class BuildService:
                 self._put(project_id, scene_id, attempts=attempt)
                 result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure), game,
                                           mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT)
-                on_event(time.time(), 'tests', 'AION이 유니티 테스트를 돌려요')
+                on_event(time.time(), 'tests', '딸깍 PD가 유니티 테스트를 돌려요')
                 tests = self.tools.wait(str(game), self.tools.submit_tests(str(game)), timeout=TESTS_TIMEOUT, cancel=cancel)
                 # AION's own verdict: zero tests run is not a pass (deleting or disabling them must not commit).
                 if tests.get('ok') and (tests.get('passed') or 0) > 0:
