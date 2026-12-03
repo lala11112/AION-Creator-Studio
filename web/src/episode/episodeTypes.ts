@@ -1,4 +1,6 @@
 // Shapes shared with the engine (studio/episode.py, recipe.py, production.py). Field names match the JSON.
+import type { Job, Summary } from "../types";
+
 export const FUN_IDS = ["laugh", "tension", "achieve", "empathy", "learn"] as const;
 export type FunId = (typeof FUN_IDS)[number];
 export type FunMix = Record<FunId, number>;
@@ -144,6 +146,24 @@ export type SeriesContext = {
 };
 /** GET /api/series: every series, the one in use, and what it looks like now. */
 export type SeriesOverview = SeriesState & { context: SeriesContext | null };
+
+/** studio/home.py: the clip of my game that the home TV loops (one per series). */
+export type HomeClip = { url: string; capturedAt: string; uiHidden: boolean; demoMenu: string };
+/** Only for a series with a game: is its folder there, does it carry the capture package, the clip and a running shoot. */
+export type HomeGame = { seriesId: string; folderOk: boolean; packageOk: boolean; clip: HomeClip | null; job: Job | null };
+/** GET /api/home: all the home screen draws from. It never waits for the AI, fal or the game's git state. */
+export type HomeState = { series: SeriesState; projects: Summary[]; game: HomeGame | null };
+/** What the home TV is doing about a shoot the user asked for. */
+export type TvPhase = { kind: "idle" } | { kind: "shooting" } | { kind: "rejected"; text: string } | { kind: "failed"; text: string };
+/** useHome.ts: the home data and what the home screen can do with it. */
+export type HomeHook = {
+  home: HomeState;
+  refresh: () => Promise<HomeState | null>;
+  connectError: string;
+  /** No desktop folder picker (the browser used for development): ask for the path in a text field. */
+  askPath: boolean;
+  connect: (path?: string) => Promise<void>;
+};
 
 export type Step = "series" | "topic" | "recipe" | "script" | "board" | "voice" | "final";
 
