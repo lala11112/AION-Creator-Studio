@@ -101,7 +101,7 @@ export type Production = {
   gameMode?: boolean;
   materials?: MaterialsSummary;
   /** The production run in progress, so a reopened board follows it again. */
-  job: { id: string; status: string; message: string } | null;
+  job: { id: string; kind: string; status: string; message: string } | null;
 };
 
 /** studio/series_store.py: what a run of episodes is about and where its files live. */

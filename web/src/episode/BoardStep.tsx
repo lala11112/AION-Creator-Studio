@@ -5,9 +5,10 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, recordOf, startLabel, statusOf, uiNotice,
-  undoLabel,
+  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, recordOf, reshootChoice, startLabel,
+  statusOf, uiNotice, undoLabel,
 } from "./productionRules";
+import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
 import { materialsLine, shotListText } from "./seriesRules";
 import Disclosure from "./ui/Disclosure";
@@ -19,6 +20,9 @@ const KIND: Record<string, string> = {
   implement: "🛠", dev_record: "⏺", capture: "🎮", screen: "🖥", manual: "🙋", image: "📷", record: "🎙", tts: "🤖",
 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The job (and the request) that films a scene clip again; every other job on this screen is the AI at work. */
+const FILMING = "production-reshoot";
+const FILMING_NOTE = `${expectedFor(FILMING).title} · 보통 ${expectedFor(FILMING).label} 걸려요`;
 const fileName = (path: string) => path.split(/[\\/]/).pop();
 
 /** Production. A game series shows one state at a time with one dark button: waiting, the AI at work, a scene clip
@@ -50,10 +54,10 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       setProduction(p);
       setCuts(f.cuts);
       setLines(v.lines);
-      if (p.job) follow(p.job.id);
+      if (p.job) follow(p.job.id, p.job.kind);
     }).catch((e) => setError((e as Error).message));
 
-  async function follow(id: string) {
+  async function follow(id: string, action = "production-start") {
     if (following.current === id) return;
     following.current = id;
     let state: Job;
@@ -62,7 +66,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     do {
       state = await api<Job>(`/api/jobs/${encodeURIComponent(id)}`).catch(() => ({ status: "running", message: "", progress: 0 }) as Job);
       if (state.createdAt) startedAt = Date.parse(state.createdAt);
-      setJob({ id, view: { action: "production-start", fraction: state.progress, message: state.message, startedAt, status: state.status } });
+      setJob({ id, view: { action, fraction: state.progress, message: state.message, startedAt, status: state.status } });
       // A new scene means the previous one just finished: reload so the screen names the scene being made.
       const now = jobScene(state.message);
       if (now && now !== scene) {
@@ -73,7 +77,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     } while (mounted.current && (state.status === "queued" || state.status === "running"));
     following.current = "";
     if (!mounted.current) return;
-    if (state.status === "failed") setError(state.error || "제작이 멈췄어요.");
+    if (state.status === "failed") setError(state.error || (action === FILMING ? "장면 영상을 찍지 못했어요." : "제작이 멈췄어요."));
     // The records first, the job last: the screen never falls back to "waiting" between the two.
     await context.reload(project.id).catch(() => null);
     if (mounted.current) setJob(null);
@@ -120,6 +124,20 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       setBusy(false);
     }
   }
+  /** Film the scene clip again, with or without the game's text. No AI runs; the card stays while the camera does. */
+  async function reshoot(sceneId: string, showUi: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const { job: started } = await api<{ job: Job }>(path(FILMING), "POST", { sceneId, showUi });
+      setJob({ id: started.id, view: { action: FILMING, fraction: 0, message: started.message ?? "", startedAt: Date.now(), status: started.status } });
+      follow(started.id, FILMING);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function stop() {
     if (job) await api(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, "POST", {}).catch(() => undefined);
   }
@@ -136,8 +154,11 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const shots = <ShotList context={context} cuts={cuts} lines={lines} production={production} primary={!gameWork} />;
   if (!gameWork) return <main className="ep-page">{shots}</main>;
 
-  const board = boardState(project, !!job, job?.view.message);
+  // Filming a clip again is not the AI at work: the scene's card stays, with the camera's progress on it.
+  const filming = job?.view.action === FILMING;
+  const board = boardState(project, !!job && !filming, job?.view.message);
   const { scene, record } = board;
+  const held = busy || filming;
   const problem = error && <div className="ep-error" role="alert">{error}</div>;
   const noteInput = (
     <input className="ep-note" aria-label="바꿀 점 한 줄" placeholder="바꿀 점 한 줄 (비워도 돼요)" value={note} maxLength={300}
@@ -162,25 +183,42 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
         <section className="ep-card ep-scene-check">
           <h1><span className="ep-num">{board.number}</span><span>{scene.title}</span></h1>
           {record.previewAssetId
-            ? <video className="ep-preview" src={mediaUrl(project.id, record.previewAssetId)} controls autoPlay muted loop playsInline />
-            : <div className="ep-error">{record.previewError || "장면 영상을 찍지 못했어요."}</div>}
+            ? (
+              <div className="ep-clip-box">
+                <video key={record.previewAssetId} className="ep-preview" src={mediaUrl(project.id, record.previewAssetId)} controls autoPlay muted loop playsInline />
+                {filming && <p className="ep-clip-busy" role="status">{FILMING_NOTE}</p>}
+              </div>
+            )
+            : filming
+              ? <p className="ep-muted" role="status">{FILMING_NOTE}</p>
+              : (
+                <div className="ep-error">
+                  {record.previewError || "장면 영상을 찍지 못했어요."}{" "}
+                  <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>
+                </div>
+              )}
           {uiNotice(record) && <p className="ep-muted">{uiNotice(record)}</p>}
           {record.summary && <p className="ep-summary">{record.summary}</p>}
           {problem}
           <div className="ep-go">
-            <button className="ep-btn big cta" disabled={busy} onClick={() => accept(scene.id)}>{acceptLabel(isLastScene(project, scene.id))} <Arrow /></button>
+            <button className="ep-btn big cta" disabled={held} onClick={() => accept(scene.id)}>{acceptLabel(isLastScene(project, scene.id))} <Arrow /></button>
           </div>
-          {redoOpen && (
+          {redoOpen && !filming && (
             <div className="ep-ask ep-wide">
               {noteInput}
               <button className="ep-btn ghost" disabled={busy} onClick={() => decide(scene.id, "redo", start)}>다시 만들기</button>
               <button className="ep-link" onClick={() => setRedoOpen(false)}>닫기</button>
             </div>
           )}
-          <div className="ep-links">
-            {!redoOpen && <button className="ep-link" disabled={busy} onClick={() => setRedoOpen(true)}>다시 만들기</button>}
-            <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>{undoLabel(record)}</button>
-          </div>
+          {filming
+            ? <div className="ep-links"><button className="ep-link" onClick={stop}>■ 멈추기</button></div>
+            : (
+              <div className="ep-links">
+                {record.clip && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
+                {!redoOpen && <button className="ep-link" disabled={busy} onClick={() => setRedoOpen(true)}>다시 만들기</button>}
+                <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>{undoLabel(record)}</button>
+              </div>
+            )}
         </section>
       )}
 

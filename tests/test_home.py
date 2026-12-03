@@ -287,6 +287,44 @@ class ClipTest(Base):
         self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
         self.assertEqual(len(list((self.studio.root / 'home' / self.sid).glob('clip-*.mp4'))), 1)   # cleared once it is free
 
+    def test_adopt_hangs_a_copy_and_clears_the_clip_before(self):
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        source = self.root / 'scene.mp4'
+        source.write_bytes(b'scene clip')
+        self.assertIs(self.studio.home.adopt(self.sid, str(source), '하이작/첫 결투/자동 시연/기둥'), True)
+        clip = self.studio.home.state()['game']['clip']
+        self.assertEqual((clip['uiHidden'], clip['demoMenu']), (True, '하이작/첫 결투/자동 시연/기둥'))
+        self.assertTrue(clip['capturedAt'])
+        self.assertEqual(self.studio.home.clip_path(self.sid).read_bytes(), b'scene clip')
+        self.assertTrue(source.is_file())                                           # a copy: the episode keeps its file
+        self.assertEqual(len(list((self.studio.root / 'home' / self.sid).glob('clip-*.mp4'))), 1)
+        self.assertEqual(len(self.requests), 1)                                     # nothing new is filmed
+
+    def test_adopt_never_raises_and_keeps_the_clip_before(self):
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        before = self.studio.home.state()['game']['clip']
+        for source in (str(self.root / 'nothing.mp4'), str(self.root), None, 7):
+            self.assertIs(self.studio.home.adopt(self.sid, source), False, source)
+        self.assertIs(self.studio.home.adopt('../outside', str(self.studio.home.clip_path(self.sid))), False)
+        source = self.root / 'scene.mp4'
+        source.write_bytes(b'scene clip')
+        with patch('studio.home.atomic_json', side_effect=OSError('disk full')):    # copied, but its record cannot be written
+            self.assertIs(self.studio.home.adopt(self.sid, str(source)), False)
+        self.assertEqual(self.studio.home.state()['game']['clip'], before)
+        self.assertEqual(len(list((self.studio.root / 'home' / self.sid).glob('clip-*.mp4'))), 1)
+        self.assertFalse((self.studio.root / 'outside').exists())
+
+    def test_adopt_then_next_demo_goes_on_from_the_adopted_one(self):
+        self.write_cs('[MenuItem("하이작/첫 결투/자동 시연/공격만 하기")] static void A() {}\n'
+                      '[MenuItem("하이작/첫 결투/자동 시연/막기만 하기")] static void B() {}')
+        self.record_demos([('2026-11-02T16:20:00', '하이작/첫 결투/자동 시연/막기만 하기'),
+                           ('2026-11-02T16:08:00', '하이작/첫 결투/자동 시연/공격만 하기')])
+        source = self.root / 'scene.mp4'
+        source.write_bytes(b'scene clip')
+        self.assertIs(self.studio.home.adopt(self.sid, str(source), '하이작/첫 결투/자동 시연/막기만 하기'), True)
+        self.done(self.studio.home.start_clip({'seriesId': self.sid, 'next': True})['job'])
+        self.assertEqual(self.requests[-1]['demoMenu'], '하이작/첫 결투/자동 시연/공격만 하기')
+
     def test_demo_menus_newest_existing_first(self):               # Review Focus 5
         self.record_demos([('2026-11-02T16:30:00', '하이작/없어진 시연'), ('2026-11-02T16:20:00', 'Tools/Quit'),
                            ('2026-11-02T16:08:00', '하이작/첫 결투/자동 시연/공격만 하기'),

@@ -10,6 +10,7 @@ export const EXPECTED: Record<string, { seconds: number; label: string; title: s
   "materials-match": { seconds: 8, label: "몇 초", title: "자료 폴더에서 번호가 맞는 파일을 붙이는 중이에요" },
   "episode-render": { seconds: 60, label: "1분 안팎", title: "MP4를 만드는 중이에요" },
   "production-start": { seconds: 240, label: "장면마다 3~5분", title: "AI가 게임을 고치는 중이에요" }, // measured 170–226 s
+  "production-reshoot": { seconds: 30, label: "20초 안팎", title: "장면 영상을 다시 찍는 중이에요" }, // one clip, as footage-capture
 };
 const FALLBACK = { seconds: 60, label: "1분 안팎", title: "AI가 작업하는 중이에요" };
 export const expectedFor = (action: string) => EXPECTED[action] ?? FALLBACK;

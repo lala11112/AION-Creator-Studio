@@ -289,6 +289,32 @@ class BuildService:
                          'demoRan': bool(result.get('demoRan')), 'uiHidden': bool(result.get('uiHidden')),
                          'demoMenu': demo_menu or ''}}
 
+    def reshoot(self, project_id, data):
+        """Film a scene's clip again while it waits for the answer: no AI, no tests, no commit. Only whether the
+        game's own text is in the picture changes, and the clip in place stays until the new one is complete."""
+        data = data if isinstance(data, dict) else {}
+        scene_id, show_ui = data.get('sceneId'), data.get('showUi') is True
+        if self._busy():
+            raise Invalid('제작이나 촬영이 진행 중이에요. 끝난 뒤에 다시 찍어 주세요.')
+        project = self.studio.store.get(project_id)
+        index = next((i for i, s in enumerate(project['scenes']) if s['id'] == scene_id), None)
+        record = production_of(project)['scenes'].get(scene_id) if index is not None else None
+        if not record:
+            raise Invalid('장면을 찾지 못했어요.')
+        if record.get('status') != 'preview':
+            raise Invalid('확인을 기다리는 장면만 다시 찍을 수 있어요.')
+        game = self._game(project)
+        if not self.tools.editor_open(str(game)):
+            raise Invalid('유니티에서 게임 프로젝트를 열어 주세요.')
+        root = self._media_root(project)
+
+        def run(progress, cancel):
+            progress(.2, f'장면 {index + 1} · 장면 영상을 다시 찍어요')
+            self._put(project_id, scene_id, **self._film(project_id, root, game, index, record.get('demoMenu'), show_ui, cancel))
+            return {'sceneId': scene_id}
+
+        return self.studio.jobs.submit('production-reshoot', run, project_id, 'game')
+
     def decide(self, project_id, data):
         scene_id, decision, note = data.get('sceneId'), data.get('decision'), data.get('note') or ''
         if decision not in DECISIONS:
@@ -304,7 +330,12 @@ class BuildService:
         if decision == 'accept':
             if record.get('status') != 'preview':
                 raise Invalid('확인을 기다리는 장면만 받아들일 수 있어요.')
-            return self._put(project_id, scene_id, footage='use', status='done')
+            accepted = self._put(project_id, scene_id, footage='use', status='done')
+            # A clip without the game's text also goes up on the home TV: a copy, and a failure there changes nothing here.
+            clip, series = record.get('clip') or {}, self.studio.series.of_project(project)
+            if series and clip.get('uiHidden'):
+                self.studio.home.adopt(series['id'], clip.get('path'), clip.get('demoMenu'))
+            return accepted
         if record.get('status') not in ('preview', 'done', 'needs_check'):
             raise Invalid('이 장면은 지금 되돌릴 수 없어요.')
         undo = None

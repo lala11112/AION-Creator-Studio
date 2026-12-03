@@ -85,5 +85,13 @@ export const undoLabel = (record: SceneBuild) => (record.commit ? "되돌리기"
 /** The clip was asked for without the game's text and the text is in it (an older capture package, or no camera start). */
 export const uiNotice = (record: SceneBuild) => (record.clip && !record.clip.uiHidden && !record.showUi ? "글자를 숨기지 못했어요" : "");
 
+/** The link that films the scene clip again without the AI (design 8.4). It offers the other way round from what
+ *  the clip shows: with the game's text when the clip has none, without it when it has. With no clip to look at it
+ *  films the same way again. */
+export function reshootChoice(record: SceneBuild): { label: string; showUi: boolean } {
+  if (!record.clip) return { label: "다시 찍기", showUi: !!record.showUi };
+  return record.clip.uiHidden ? { label: "글자 넣어 다시 찍기", showUi: true } : { label: "글자 빼고 다시 찍기", showUi: false };
+}
+
 /** 을/를 after a number read in Korean (장면 2를, 장면 3을). */
 export const objectParticle = (n: number) => ([2, 4, 5, 9].includes(n % 10) ? "를" : "을");

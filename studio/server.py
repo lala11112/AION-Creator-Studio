@@ -823,6 +823,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json({'job': app.build.start(pid, data)}, 202)
                     if action in BUILD_ACTIONS:
                         return self.json(app.build.decide(pid, data))
+                    if action == 'production-reshoot':
+                        return self.json({'job': app.build.reshoot(pid, data)}, 202)
                     if action == 'line-edit':
                         return self.json(app.lines.edit(pid, data))
                     if action == 'voice-tts':

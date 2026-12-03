@@ -458,7 +458,11 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-scene-check h1 { display: flex; gap: 12px; align-items: start; font-size: 22px; font-weight: 900; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
 .ep-scene-check h1 .ep-num { margin-top: 3px; }
 /* The clip never pushes the one dark button off a 700 px tall window. */
-.ep-scene-check .ep-preview { width: min(100%, calc(58vh * 16 / 9)); justify-self: center; }
+.ep-scene-check .ep-clip-box { position: relative; width: min(100%, calc(58vh * 16 / 9)); justify-self: center; }
+.ep-clip-box .ep-preview { display: block; width: 100%; }
+/* What the camera is doing sits on the clip it will replace, so nothing on the card moves while it films. */
+.ep-clip-busy { position: absolute; left: 12px; top: 12px; display: inline-flex; gap: 9px; align-items: center; padding: 7px 14px; border-radius: 999px; background: rgba(27, 22, 48, .86); color: #fff; font-size: 14px; font-weight: 800; }
+.ep-clip-busy::before { content: ""; width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .35); border-top-color: #fff; animation: ep-spin .8s linear infinite; }
 .ep-scene-check .ep-error, .ep-scene-check .ep-wide { justify-self: stretch; }
 .ep-board-more { grid-column: 2 / -1; color: var(--muted); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .ep-mine-list { display: grid; gap: 8px; }

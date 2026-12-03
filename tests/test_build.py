@@ -325,6 +325,132 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(self.footage(), {'c1': mine})
         self.assertEqual(self.scene('s1')['status'], 'reverted')
 
+    def previewed(self):
+        """Scene 1 built and filmed once, waiting for the creator's answer."""
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        return self.scene('s1')
+
+    def series(self):
+        """A series with this game. The first series is the default one, so the episode made before it is its episode."""
+        return self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(self.repo),
+                                          'mediaRoot': self.studio.settings['mediaRoot'], 'obsScene': 'AION 개발 녹화'})['id']
+
+    def capture_fails(self):
+        def no_answer(*args, **kwargs):
+            raise Invalid('유니티가 응답하지 않아요.')
+        self.game.submit_capture = no_answer
+        self.service.tools = self.game.tools()
+
+    def test_reshoot_keeps_preview_and_calls_no_ai(self):
+        before, commit, obs = self.previewed(), head(self.repo), list(self.game.obs.calls)
+        job = self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': False}))
+        after = self.scene('s1')
+        self.assertEqual((job['kind'], job['resourceId']), ('production-reshoot', 'game'))
+        self.assertEqual((after['status'], after['commit'], head(self.repo)), ('preview', commit, commit))
+        # Only the camera ran: no agent, no test run (the empty list would raise), no OBS recording.
+        self.assertEqual((len(self.game.prompts), self.game.test_results, self.game.obs.calls), (1, [], obs))
+        first, second = self.game.captures
+        same = ('seconds', 'camera', 'demoMenu', 'hideUi')
+        self.assertEqual({k: second[k] for k in same}, {k: first[k] for k in same})
+        self.assertNotEqual(after['previewAssetId'], before['previewAssetId'])      # the new clip takes the old one's place
+        self.assertEqual((after['clip']['path'], after['previewError']), (second['output'], None))
+        self.assertEqual((after['summary'], after['tests']), (before['summary'], before['tests']))
+        self.assertEqual(self.footage(), {})                                        # still nothing written before the answer
+
+    def test_reshoot_with_ui_sends_no_hide_ui_and_records_show_ui(self):
+        self.previewed()
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}))
+        self.assertNotIn('hideUi', self.game.captures[1])
+        record = self.scene('s1')
+        self.assertEqual((record['showUi'], record['clip']['uiHidden']), (True, False))
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': False}))    # and back again
+        self.assertIs(self.game.captures[2].get('hideUi'), True)
+        record = self.scene('s1')
+        self.assertEqual((record['showUi'], record['clip']['uiHidden']), (False, True))
+
+    def test_reshoot_only_from_preview(self):
+        ask = {'sceneId': 's1', 'showUi': False}
+        with self.assertRaisesRegex(Invalid, '장면을 찾지 못했어요'):
+            self.service.reshoot(self.pid, ask)                                     # nothing is built yet
+        self.previewed()
+        for bad in ({'sceneId': 'nobody'}, {}, None, {'sceneId': ['s1']}):
+            with self.subTest(bad), self.assertRaisesRegex(Invalid, '장면을 찾지 못했어요'):
+                self.service.reshoot(self.pid, bad)
+        self.game.editor = False
+        with self.assertRaisesRegex(Invalid, '유니티에서 게임 프로젝트를 열어 주세요'):
+            self.service.reshoot(self.pid, ask)
+        self.game.editor = True
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        with self.assertRaisesRegex(Invalid, '확인을 기다리는 장면만'):
+            self.service.reshoot(self.pid, ask)
+        self.assertEqual(len(self.game.captures), 1)
+
+    def test_reshoot_is_refused_while_the_game_is_busy(self):
+        import threading
+        self.previewed()
+        release = threading.Event()
+        other = self.studio.jobs.submit('footage-capture', lambda progress, cancel: release.wait(5), 'p1', 'game')
+        with self.assertRaisesRegex(Invalid, '끝난 뒤에 다시 찍어 주세요'):
+            self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True})
+        release.set()
+        self.run_job(other)
+        self.assertEqual(len(self.game.captures), 1)
+
+    def test_failed_reshoot_keeps_the_clip_in_place(self):
+        before = self.previewed()
+        self.capture_fails()
+        failed = self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}), 'failed')
+        self.assertIn('응답하지', failed['error'])
+        self.assertEqual(self.scene('s1'), before)        # the clip, the choice and the state are those of before
+
+    def test_reshoot_films_a_scene_whose_first_clip_failed(self):
+        working = self.game.submit_capture
+        self.capture_fails()
+        self.assertEqual((self.previewed()['status'], self.scene('s1')['clip']), ('preview', None))
+        self.game.submit_capture = working
+        self.service.tools = self.game.tools()
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': False}))
+        record = self.scene('s1')
+        self.assertEqual((record['status'], record['previewError'], record['clip']['uiHidden']), ('preview', None, True))
+        self.assertEqual(self.game.captures[0]['demoMenu'], '하이작/첫 결투/자동 시연/기둥')   # the demo the build named
+
+    def test_accept_adopts_hidden_ui_clip_for_home(self):
+        sid = self.series()
+        clip = self.previewed()['clip']
+        self.assertIsNone(self.studio.home.state()['game']['clip'])                 # nothing hangs before the answer
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        home = self.studio.home.state()['game']['clip']
+        self.assertEqual((home['uiHidden'], home['demoMenu']), (True, '하이작/첫 결투/자동 시연/기둥'))
+        self.assertEqual(self.studio.home.clip_path(sid).read_bytes(), Path(clip['path']).read_bytes())
+        self.assertTrue(Path(clip['path']).is_file())                               # a copy: the episode keeps its file
+        self.assertEqual(len(self.game.captures), 1)                                # nothing is filmed for the home screen
+
+    def test_accept_survives_home_failure(self):
+        sid = self.series()
+        clip = self.previewed()['clip']
+        Path(clip['path']).unlink()                                                 # the file to copy is gone
+        project = self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(project['production']['scenes']['s1']['status'], 'done')
+        self.assertEqual(self.footage()['c2']['sceneClip'], 's1')
+        self.assertIsNone(self.studio.home.state()['game']['clip'])
+        self.assertEqual(list((self.studio.root / 'home' / sid).glob('clip-*.mp4')), [])   # no half-made file is left
+
+    def test_ui_clip_is_not_adopted(self):
+        self.series()
+        self.previewed()
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}))
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(self.scene('s1')['status'], 'done')
+        self.assertIsNone(self.studio.home.state()['game']['clip'])
+
+    def test_accept_without_a_series_hangs_nothing(self):
+        self.previewed()                                                            # an episode from before series existed
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(self.scene('s1')['status'], 'done')
+        self.assertFalse((self.studio.root / 'home').exists())
+
     def test_new_draft_episode_starts_without_obs(self):
         # New drafts have demo and camera cuts only: no OBS scene, no OBS, no recording.
         self.studio.settings['obsScene'] = ''

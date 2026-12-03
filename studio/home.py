@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -186,17 +187,11 @@ class HomeService:
         """Record the series' home clip and put it in place of the one before. The earlier clip stays until the new
         file is complete; an attempt that fails removes only its own half-written file."""
         game = series['gameProjectPath']
-        folder = self._folder(series['id'])
-        folder.mkdir(parents=True, exist_ok=True)
         store = self.studio.store
         episodes = [store.get(p['id']) for p in store.list() if (self.studio.series.of_project(p) or {}).get('id') == series['id']]
         menu = pick_demo(existing_demo_menus(game, recorded_demo_menus(episodes)),
                          (self._record(series['id']) or {}).get('demoMenu') or '', advance)
-        stamp = f'clip-{datetime.now():%Y%m%d-%H%M%S}'
-        output, number = folder / f'{stamp}.mp4', 1
-        while output.exists():  # a second clip within the same second must not write over the one in place
-            number += 1
-            output = folder / f'{stamp}-{number}.mp4'
+        output = self._new_file(series['id'])
         try:
             request_id = self.tools.submit_capture(game, {'scene': '', 'camera': 'game', 'seconds': CLIP_SECONDS,
                                                           'output': str(output), 'demoMenu': menu, 'hideUi': True})
@@ -210,15 +205,48 @@ class HomeService:
             except OSError:
                 pass
             raise
-        record = {'file': output.name, 'capturedAt': now(), 'uiHidden': bool(result.get('uiHidden')), 'demoMenu': menu}
-        atomic_json(folder / 'clip.json', record)
-        for old in folder.glob('clip-*.mp4'):
+        return self._hang(output, bool(result.get('uiHidden')), menu)
+
+    def _new_file(self, series_id):
+        """Where the series' next clip is written: never the name of a clip in place."""
+        folder = self._folder(series_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = f'clip-{datetime.now():%Y%m%d-%H%M%S}'
+        output, number = folder / f'{stamp}.mp4', 1
+        while output.exists():  # a second clip within the same second must not write over the one in place
+            number += 1
+            output = folder / f'{stamp}-{number}.mp4'
+        return output
+
+    def _hang(self, output, ui_hidden, menu):
+        """A complete file becomes the series' clip, and the clips before it go."""
+        record = {'file': output.name, 'capturedAt': now(), 'uiHidden': ui_hidden, 'demoMenu': menu}
+        atomic_json(output.parent / 'clip.json', record)
+        for old in output.parent.glob('clip-*.mp4'):
             if old != output:
                 try:
                     old.unlink()  # a clip the home TV is still playing stays (Windows); the next clip clears it
                 except OSError:
                     pass
         return record
+
+    def adopt(self, series_id, source_path, demo_menu=''):
+        """Hang a clip that is already filmed (an accepted scene clip without the game's text) as the series' home
+        clip: a copy, nothing is filmed. It rides on accepting a scene and must never fail that, so nothing gets
+        out of here: False when nothing was hung, and the clip before stays."""
+        output = None
+        try:
+            output = self._new_file(series_id)
+            shutil.copyfile(Path(source_path), output)
+            self._hang(output, True, demo_menu or '')
+            return True
+        except Exception:
+            try:
+                if output:
+                    output.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
 
     def after_footage(self, project, progress, cancel):
         """One more home clip once an episode's cuts are filmed: the game has just changed. It rides on the job

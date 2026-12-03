@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
-  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision, startLabel,
-  statusOf, uiNotice, undoLabel,
+  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision, reshootChoice,
+  startLabel, statusOf, uiNotice, undoLabel,
 } from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
@@ -74,6 +74,17 @@ describe("productionRules", () => {
     expect(uiNotice(build({ clip: { ...clip, uiHidden: true } }))).toBe("");
     expect(uiNotice(build({ clip, showUi: true }))).toBe(""); // the text was asked for
     expect(uiNotice(build({ clip: null }))).toBe("");
+  });
+
+  it("offers to film the clip again the other way round, and the same way when there is no clip", () => {
+    const build = (more: Partial<SceneBuild>): SceneBuild => ({ status: "preview", ...more });
+    const clip = { path: "a.mp4", seconds: 8, demoRan: true, uiHidden: true, demoMenu: "" };
+    expect(reshootChoice(build({ clip }))).toEqual({ label: "글자 넣어 다시 찍기", showUi: true });
+    expect(reshootChoice(build({ clip: { ...clip, uiHidden: false }, showUi: true }))).toEqual({ label: "글자 빼고 다시 찍기", showUi: false });
+    // Asked for without the text, but the text is in it: the same press tries to hide it again.
+    expect(reshootChoice(build({ clip: { ...clip, uiHidden: false } }))).toEqual({ label: "글자 빼고 다시 찍기", showUi: false });
+    expect(reshootChoice(build({ clip: null }))).toEqual({ label: "다시 찍기", showUi: false });
+    expect(reshootChoice(build({ showUi: true }))).toEqual({ label: "다시 찍기", showUi: true });
   });
 
   it("picks the particle after a scene number", () => {

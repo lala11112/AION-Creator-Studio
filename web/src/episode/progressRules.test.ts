@@ -22,7 +22,7 @@ describe("progressRules", () => {
   });
 
   it("knows every AI wait and speaks Korean", () => {
-    for (const action of ["topic-suggest", "recipe-suggest", "episode-draft", "voice-tts", "footage-capture", "episode-render", "production-start"]) {
+    for (const action of ["topic-suggest", "recipe-suggest", "episode-draft", "voice-tts", "footage-capture", "episode-render", "production-start", "production-reshoot"]) {
       expect(EXPECTED[action].seconds).toBeGreaterThan(0);
     }
     expect(koreanMessage("Codex is working")).toBe("AI에게 요청을 보냈어요");
