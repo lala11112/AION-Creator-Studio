@@ -97,6 +97,13 @@ class ServerTests(unittest.TestCase):
         status, _, body = self.request('GET', '/api/home')
         self.assertEqual((status, set(json.loads(body))), (200, {'series', 'projects', 'game'}))
 
+    def test_home_connect_route_rejects_a_folder_that_is_not_a_unity_game(self):
+        self.login()
+        status, _, body = self.request('POST', '/api/home/connect', {'path': self.temp.name})
+        self.assertEqual((status, json.loads(body)['error']),
+                         (400, '유니티 게임 폴더가 아니에요. Assets 폴더가 있는 곳을 골라 주세요.'))
+        self.assertEqual(self.studio.series.state()['items'], [])
+
     def test_the_obs_password_is_write_only(self):
         self.login()
         with patch('studio.secret_store.protect', side_effect=lambda b, *a: b), patch('studio.secret_store.unprotect', side_effect=lambda b: b):

@@ -669,6 +669,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(app.bootstrap())
             if method == 'GET' and parts == ['api', 'home']:
                 return self.json(app.home.state())
+            if method == 'POST' and parts == ['api', 'home', 'connect']:
+                return self.json(app.home.connect(self.data()))
             if method == 'POST' and parts == ['api', 'shutdown']:
                 self.data()
                 self.json({'closing': True})
