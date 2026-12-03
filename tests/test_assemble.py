@@ -139,6 +139,40 @@ class EpisodeRenderTest(unittest.TestCase):
         self.assertEqual(state['result']['missing'], {'voices': 1, 'cuts': 1})
         self.assertTrue(recording.is_file() and capture.is_file())  # sources are only read
 
+    def brightening(self):
+        # One second that goes from black to white, so a frame's brightness tells which moment of the clip it is.
+        return self.make('brightening.mp4', ['-f', 'lavfi', '-i', "nullsrc=s=320x180:r=30:d=1,geq=lum='255*T':cb=128:cr=128",
+                                             '-pix_fmt', 'yuv420p'])
+
+    def brightness(self, clip, at):
+        frame = subprocess.run([str(FFMPEG), '-v', 'error', '-ss', str(at), '-i', str(clip), '-frames:v', '1', '-vf', 'scale=32:18',
+                                '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], check=True, capture_output=True).stdout
+        return sum(frame) / len(frame)
+
+    def fitted(self, cut):
+        work = self.root / 'work'
+        work.mkdir(exist_ok=True)
+        clip = work / 'cut.mp4'
+        self.studio.assembly._cut(clip, cut, 3.0, None, work, threading.Event())
+        self.assertAlmostEqual(self.studio.media.probe(clip)['duration'], 3.0, delta=.1)
+        return [self.brightness(clip, at) for at in (.5, 1.5, 2.9)]
+
+    def test_short_capture_cut_loops(self):
+        # A new episode's scene speaks about 15 s over an 8 s clip: half the scene used to be a still picture.
+        early, again, late = self.fitted({'kind': 'capture', 'source': 'demo', 'content': '', 'footage': {
+            'source': 'capture', 'path': str(self.brightening()), 'media': 'video', 'sceneClip': 's1'}})
+        self.assertLess(abs(again - early), 20)   # 1.5 s shows what 0.5 s showed
+        self.assertGreater(late - again, 50)      # and the clip is still moving, not held on its last picture
+
+    def test_short_attached_file_still_freezes(self):
+        source = str(self.brightening())
+        for cut in ({'kind': 'file', 'source': 'manual', 'content': '', 'footage': {'source': 'file', 'path': source, 'media': 'video'}},
+                    # a file the creator attached to a demo cut is still their file
+                    {'kind': 'capture', 'source': 'demo', 'content': '', 'footage': {'source': 'file', 'path': source, 'media': 'video'}}):
+            early, later, late = self.fitted(cut)
+            self.assertGreater(later - early, 50, cut)   # past its end it shows its last picture
+            self.assertLess(abs(late - later), 20, cut)  # and stays there
+
     def test_a_placeholder_card_keeps_its_text_inside_the_margins(self):
         work = self.root / 'work'
         work.mkdir()

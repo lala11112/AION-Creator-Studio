@@ -2,7 +2,8 @@
 captions timed by those lengths, and a picture made from the scene's cuts. The existing MediaEngine.render
 then mixes, burns captions and validates the final MP4.
 
-Cuts share a scene equally. A short capture holds its last frame; the AI's OBS recording is sped up to fit
+Cuts share a scene equally. A short capture (a scene clip included) plays again from its start, a short file the
+creator attached holds its last frame; the AI's OBS recording is sped up to fit
 (at most 16x, keeping its end where the result shows); a cut with no footage yet becomes a "준비 중" card
 whose direction text is wrapped to the captions' side margins.
 """
@@ -200,7 +201,11 @@ class EpisodeAssembler:
             self._ffmpeg(['-ss', f'{start:.3f}', '-i', source, *silence, '-vf', f'setpts=PTS/{speed:.4f},{size}',
                           '-map', '0:v', '-map', '1:a', *out], work, cancel)
             return
-        # A short capture or file holds its last frame; its own sound (game audio) stays under the voice.
+        # A short capture plays again from its start: a new episode's scene speaks about 15 s over an 8 s clip, and
+        # half a scene of one still picture reads as a broken video. A short file the creator attached holds its last
+        # frame as before. Either way its own sound (game audio) stays under the voice.
+        loop = footage.get('source') == 'capture' and 0 < info['duration'] < seconds
         audio = ['-map', '0:a:0', '-af', 'apad'] if info['audioStreams'] else ['-map', '1:a']
-        self._ffmpeg(['-i', source, *silence, '-vf', f'{size},tpad=stop_mode=clone:stop_duration={seconds:.4f}',
+        self._ffmpeg([*(['-stream_loop', '-1'] if loop else []), '-i', source, *silence,
+                      '-vf', size if loop else f'{size},tpad=stop_mode=clone:stop_duration={seconds:.4f}',
                       '-map', '0:v', *audio, *out], work, cancel)
