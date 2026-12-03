@@ -59,7 +59,9 @@ export type EpisodeScene = {
 };
 
 export type SceneStatus = "waiting" | "running" | "preview" | "done" | "needs_check" | "reverted" | "interrupted";
-/** One scene's game work (studio/build.py): checkpoint → Claude → AION tests → commit → preview. */
+/** The scene clip (studio/build.py _film): the game picture running the scene's demo, the scene's footage once accepted. */
+export type SceneClip = { path: string; seconds: number; demoRan: boolean; uiHidden: boolean; demoMenu: string };
+/** One scene's game work (studio/build.py): checkpoint → Claude → AION tests → commit → scene clip. */
 export type SceneBuild = {
   status: SceneStatus;
   summary?: string | null;
@@ -71,6 +73,11 @@ export type SceneBuild = {
   recording?: { path: string | null; error?: string } | null;
   previewAssetId?: string | null;
   previewError?: string | null;
+  /** null when the clip could not be filmed (previewError says why). */
+  clip?: SceneClip | null;
+  /** The creator asked for the game's own text in this scene's clip. */
+  showUi?: boolean;
+  demoMenu?: string | null;
 };
 
 export type EpisodeProject = {

@@ -4,9 +4,13 @@ import type { Job } from "../types";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
-import { STATUS_LABEL, canStart, jobScene, needsBuild, pendingDecision, recordOf, statusOf } from "./productionRules";
+import {
+  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, recordOf, startLabel, statusOf, uiNotice,
+  undoLabel,
+} from "./productionRules";
 import { sourceLabel } from "./ScriptStep";
 import { materialsLine, shotListText } from "./seriesRules";
+import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { isVoiced } from "./voiceRules";
@@ -17,8 +21,9 @@ const KIND: Record<string, string> = {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fileName = (path: string) => path.split(/[\\/]/).pop();
 
-/** Production board. A game series: readiness, [제작 시작], live AI work and the preview decisions. Every series:
- *  the shot list of what to record on other computers or phones, with the codes their files are named after. */
+/** Production. A game series shows one state at a time with one dark button: waiting, the AI at work, a scene clip
+ *  to check, a stopped scene, or all made. The scene list, the readiness checks and (for episodes with cuts to film
+ *  by hand) the shot list sit in folds. A series without a game shows the shot list itself. */
 export default function BoardStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const [production, setProduction] = useState<Production | null>(null);
@@ -28,6 +33,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [redoOpen, setRedoOpen] = useState(false);
   const following = useRef("");
   // The poll stops when the board unmounts; coming back mounts a new board that picks the job up again.
   const mounted = useRef(true);
@@ -57,7 +63,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       state = await api<Job>(`/api/jobs/${encodeURIComponent(id)}`).catch(() => ({ status: "running", message: "", progress: 0 }) as Job);
       if (state.createdAt) startedAt = Date.parse(state.createdAt);
       setJob({ id, view: { action: "production-start", fraction: state.progress, message: state.message, startedAt, status: state.status } });
-      // A new scene means the previous one just finished: reload so the board chips show it live.
+      // A new scene means the previous one just finished: reload so the screen names the scene being made.
       const now = jobScene(state.message);
       if (now && now !== scene) {
         scene = now;
@@ -67,9 +73,10 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     } while (mounted.current && (state.status === "queued" || state.status === "running"));
     following.current = "";
     if (!mounted.current) return;
-    setJob(null);
     if (state.status === "failed") setError(state.error || "제작이 멈췄어요.");
-    await context.reload(project.id);
+    // The records first, the job last: the screen never falls back to "waiting" between the two.
+    await context.reload(project.id).catch(() => null);
+    if (mounted.current) setJob(null);
   }
 
   useEffect(() => {
@@ -81,23 +88,32 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     setError("");
     try {
       const { job: started } = await api<{ job: Job }>(path("production-start"), "POST", {});
+      // Shown as running at once, before the first poll answers.
+      setJob({ id: started.id, view: { action: "production-start", fraction: 0, message: started.message ?? "", startedAt: Date.now(), status: started.status } });
       follow(started.id);
     } catch (e) {
       setError((e as Error).message);
-      // A refused start can still have changed records (an interrupted commit comes back as a preview to decide on).
+      // A refused start can still have changed records (an interrupted commit comes back as a scene to decide on).
       await context.reload(project.id).catch(() => null);
     } finally {
       setBusy(false);
     }
   }
-  async function decide(sceneId: string, decision: "accept" | "redo" | "revert", then?: () => Promise<void>) {
+  useEffect(() => {
+    // The one automatic start: right after [이대로 만들기] on the outline. Reopening the episode or coming here by
+    // the header starts nothing.
+    if (context.autoBuild.take()) void start();
+  }, []);
+
+  async function decide(sceneId: string, decision: "accept" | "redo" | "revert", then?: (updated: EpisodeProject) => unknown) {
     setBusy(true);
     setError("");
     try {
       const updated = await api<EpisodeProject>(path("production-decide"), "POST", { sceneId, decision, note });
       context.setProject(updated);
       setNote("");
-      if (then) await then();
+      setRedoOpen(false);
+      if (then) await then(updated);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -110,8 +126,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
 
   if (!production) {
     return (
-      <main className="ep-page">
-        <section className="ep-panel">{error ? <div className="ep-error" role="alert">{error}</div> : <p className="ep-muted">촬영 목록을 준비하는 중이에요…</p>}</section>
+      <main className="ep-page narrow">
+        <section className="ep-panel">{error ? <div className="ep-error" role="alert">{error}</div> : <p className="ep-muted">준비하는 중이에요…</p>}</section>
       </main>
     );
   }
@@ -120,101 +136,128 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const shots = <ShotList context={context} cuts={cuts} lines={lines} production={production} primary={!gameWork} />;
   if (!gameWork) return <main className="ep-page">{shots}</main>;
 
-  const ready = production.readiness.every((r) => r.ok);
-  const running = !!job;
-  const decision = running ? null : pendingDecision(project);
-  const allDone = buildScenes.length > 0 && buildScenes.every((s) => ["done", "reverted"].includes(statusOf(project, s.id)));
-  const total = production.board.scenes.reduce((n, s) => n + s.tasks.length, 0);
-  const index = (id: string) => project.scenes.findIndex((s) => s.id === id) + 1;
-  const title = running ? "AI가 게임을 고치고 있어요" : allDone ? "게임 작업이 다 끝났어요" : decision ? "확인할 장면이 있어요"
-    : !buildScenes.length ? "게임 작업이 없는 편이에요" : ready ? "제작 준비가 됐어요" : "시작 전에 확인할 게 있어요";
+  const board = boardState(project, !!job, job?.view.message);
+  const { scene, record } = board;
+  const problem = error && <div className="ep-error" role="alert">{error}</div>;
+  const noteInput = (
+    <input className="ep-note" aria-label="바꿀 점 한 줄" placeholder="바꿀 점 한 줄 (비워도 돼요)" value={note} maxLength={300}
+      onChange={(e) => setNote(e.target.value)} />
+  );
+  // Accepting runs straight on to the next scene, the way [다시 만들기] already does; the last one goes to the voices.
+  const accept = (id: string) => decide(id, "accept", isLastScene(project, id) ? (updated) => context.go("voice", updated) : start);
+  const hasFiles = cuts.some((c) => c.kind === "file");
 
   return (
-    <main className="ep-page">
-      <StepHero mood={error ? "sorry" : running ? "fixing" : decision?.record.status === "needs_check" ? "oops" : allDone ? "celebrate" : ready ? "thumbsup" : "check"} title={title}
-        say={running ? "제작 중에는 유니티를 만지지 말아 주세요." : "장면마다 체크포인트 → AI 구현 → 테스트 → 커밋 → 미리보기 순서로 진행해요."}>
-        {running ? (
-          <>
-            <JobProgress job={job.view} />
-            <button className="ep-btn ghost" onClick={stop}>■ 멈추기</button>
-          </>
-        ) : (
-          <>
-            <div className="ep-ready">
-              {production.readiness.map((r) => (
-                <span key={r.id} className={`ep-chip${r.ok ? " on" : " bad"}`} title={r.message}>{r.ok ? "✓" : "!"} {r.message}</span>
-              ))}
-            </div>
-            <div className="ep-row">
-              <button className="ep-btn big cta" disabled={busy || !canStart(project)} onClick={start}>제작 시작 <Arrow /></button>
-              <button className="ep-btn ghost" onClick={load}>↻ 다시 확인</button>
-            </div>
-          </>
-        )}
-        {error && <div className="ep-error" role="alert">{error}</div>}
-      </StepHero>
+    <main className="ep-page narrow">
+      {board.state === "running" && job && (
+        <StepHero compact mood="fixing" title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
+          <JobProgress job={job.view} />
+          <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>
+          <button className="ep-link" onClick={stop}>■ 멈추기</button>
+          {problem}
+        </StepHero>
+      )}
 
-      {decision && (
-        <section className="ep-card ep-decision">
-          <h2>{index(decision.scene.id)}. {decision.scene.title} <span className="ep-chip">{STATUS_LABEL[decision.record.status]}</span></h2>
-          {decision.record.status === "preview" ? (
-            <>
-              {decision.record.previewAssetId
-                ? <video className="ep-preview" src={mediaUrl(project.id, decision.record.previewAssetId)} controls autoPlay muted loop playsInline />
-                : <div className="ep-error">{decision.record.previewError || "미리보기를 찍지 못했어요. 유니티에서 직접 확인해 주세요."}</div>}
-              <p className="ep-summary">{decision.record.summary}</p>
-              <p className="ep-muted">
-                테스트 {decision.record.tests?.passed ?? 0}개 통과 · 자동 시연 화면이에요(직접 조작 아님)
-                {decision.record.recording?.path ? ` · 개발 과정 녹화: ${decision.record.recording.path}` : ""}
-              </p>
-              <div className="ep-row">
-                <button className="ep-btn" disabled={busy} onClick={() => decide(decision.scene.id, "accept")}>이대로 찍기</button>
-                <input className="ep-note" aria-label="다시 만들 때 바꿀 점" placeholder="다시 만들 때 바꿀 점 한 줄 (선택)" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
-                <button className="ep-btn ghost" disabled={busy} onClick={() => decide(decision.scene.id, "redo", start)}>다시 만들기</button>
-                <button className="ep-btn ghost" disabled={busy} onClick={() => decide(decision.scene.id, "revert")}>되돌리기</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="ep-error">{decision.record.error}</div>
-              {decision.record.stash && <p className="ep-muted">실패한 시도는 git stash({decision.record.stash})에 보관했고, 게임은 체크포인트 상태예요.</p>}
-              <div className="ep-row">
-                <input className="ep-note" aria-label="다시 시도할 때 바꿀 점" placeholder="다시 시도할 때 AI에게 줄 한 줄 (선택)" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
-                <button className="ep-btn" disabled={busy} onClick={() => (note.trim() ? decide(decision.scene.id, "redo", start) : start())}>다시 시도</button>
-                <button className="ep-btn ghost" disabled={busy} onClick={() => decide(decision.scene.id, "revert")}>이 장면 건너뛰기</button>
-              </div>
-            </>
+      {board.state === "check" && scene && record && (
+        <section className="ep-card ep-scene-check">
+          <h1><span className="ep-num">{board.number}</span><span>{scene.title}</span></h1>
+          {record.previewAssetId
+            ? <video className="ep-preview" src={mediaUrl(project.id, record.previewAssetId)} controls autoPlay muted loop playsInline />
+            : <div className="ep-error">{record.previewError || "장면 영상을 찍지 못했어요."}</div>}
+          {uiNotice(record) && <p className="ep-muted">{uiNotice(record)}</p>}
+          {record.summary && <p className="ep-summary">{record.summary}</p>}
+          {problem}
+          <div className="ep-go">
+            <button className="ep-btn big cta" disabled={busy} onClick={() => accept(scene.id)}>{acceptLabel(isLastScene(project, scene.id))} <Arrow /></button>
+          </div>
+          {redoOpen && (
+            <div className="ep-ask ep-wide">
+              {noteInput}
+              <button className="ep-btn ghost" disabled={busy} onClick={() => decide(scene.id, "redo", start)}>다시 만들기</button>
+              <button className="ep-link" onClick={() => setRedoOpen(false)}>닫기</button>
+            </div>
           )}
+          <div className="ep-links">
+            {!redoOpen && <button className="ep-link" disabled={busy} onClick={() => setRedoOpen(true)}>다시 만들기</button>}
+            <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>{undoLabel(record)}</button>
+          </div>
         </section>
       )}
 
-      <section className="ep-board-body">
-        <div className="ep-panel ep-board-list">
-          <h2>제작 보드 <small className="ep-muted">장면 {production.board.scenes.length}개 · 할 일 {total}개</small></h2>
+      {board.state === "failed" && scene && record && (
+        <StepHero compact mood="oops" title={`장면 ${board.number}에서 멈췄어요`}>
+          <div className="ep-error">{record.error}</div>
+          <div className="ep-ask ep-wide">{noteInput}</div>
+          {problem}
+          <div className="ep-go">
+            <button className="ep-btn big cta" disabled={busy} onClick={() => (note.trim() ? decide(scene.id, "redo", start) : start())}>다시 시도 <Arrow /></button>
+          </div>
+          <div className="ep-links">
+            <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>이 장면 건너뛰기</button>
+          </div>
+        </StepHero>
+      )}
+
+      {board.state === "waiting" && (
+        <StepHero compact mood={error ? "sorry" : "thumbsup"} title={`만들 장면이 ${board.left}개 남았어요`}>
+          {problem}
+          <div className="ep-go">
+            <button className="ep-btn big cta" disabled={busy} onClick={start}>{startLabel(project)} <Arrow /></button>
+          </div>
+        </StepHero>
+      )}
+
+      {board.state === "done" && (
+        <StepHero compact mood="celebrate" title={board.total ? "다 만들었어요" : "이 편에는 AI가 만들 장면이 없어요"}>
+          {problem}
+          <div className="ep-go">
+            <button className="ep-btn big cta" onClick={() => context.go("voice")}>목소리 넣기 <Arrow /></button>
+          </div>
+        </StepHero>
+      )}
+
+      <Disclosure title="장면 목록" hint={`장면 ${production.board.scenes.length}개`}>
+        <div className="ep-ready">
+          {production.readiness.map((r) => (
+            <span key={r.id} className={`ep-chip${r.ok ? " on" : " bad"}`} title={r.message}>{r.ok ? "✓" : "!"} {r.message}</span>
+          ))}
+          <button className="ep-link" onClick={load}>↻ 다시 확인</button>
+        </div>
+        <div className="ep-board-list">
           {production.board.scenes.map((s, i) => {
-            const scene = project.scenes.find((x) => x.id === s.sceneId);
+            const listed = project.scenes.find((x) => x.id === s.sceneId);
             const status = statusOf(project, s.sceneId);
-            const record = recordOf(project, s.sceneId);
+            const built = recordOf(project, s.sceneId);
+            const more = [
+              built?.tests?.passed ? `테스트 ${built.tests.passed}개 통과` : "",
+              built?.recording?.path ? `개발 과정 녹화: ${built.recording.path}` : "",
+              built?.stash ? `실패한 시도는 git stash(${built.stash})에 있어요` : "",
+            ].filter(Boolean).join(" · ");
             return (
               <div key={s.sceneId} className="ep-board-row">
                 <span className="ep-num">{i + 1}</span>
                 <strong>{s.title}</strong>
                 <div className="ep-row">{s.tasks.map((t) => <span key={t.id} className={`ep-chip${["record", "manual", "screen", "image"].includes(t.kind) ? " mine" : ""}`}>{KIND[t.kind]} {t.code ? `${t.code} ` : ""}{t.label}</span>)}</div>
-                {scene && needsBuild(scene)
-                  ? <span className={`ep-chip status-${status}`} title={record?.summary || record?.error || ""}>{STATUS_LABEL[status]}</span>
+                {listed && needsBuild(listed)
+                  ? <span className={`ep-chip status-${status}`} title={built?.summary || built?.error || ""}>{STATUS_LABEL[status]}</span>
                   : <span className="ep-chip quiet">게임 작업 없음</span>}
+                {more && <span className="ep-board-more">{more}</span>}
               </div>
             );
           })}
         </div>
-        <aside className="ep-card ep-mine">
-          <h2>🙌 내 차례</h2>
-          {production.board.mine.length ? production.board.mine.map((t) => (
-            <div key={t.id} className="ep-todo"><span>{KIND[t.kind]}</span><span>{t.code ? `${t.code} · ` : ""}{t.label}</span></div>
-          )) : <p className="ep-muted">내가 할 일은 없어요. AI가 다 맡아요.</p>}
-        </aside>
-      </section>
-      {shots}
+      </Disclosure>
+
+      {hasFiles && (
+        <Disclosure title="내 차례" hint={`직접 찍을 것 ${cuts.filter((c) => c.kind === "file").length}개`}>
+          <div className="ep-mine-list">
+            {production.board.mine.map((t) => (
+              <div key={t.id} className="ep-todo"><span>{KIND[t.kind]}</span><span>{t.code ? `${t.code} · ` : ""}{t.label}</span></div>
+            ))}
+          </div>
+          {shots}
+        </Disclosure>
+      )}
     </main>
   );
 }

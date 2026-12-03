@@ -425,6 +425,15 @@ fieldset.ep-script-body:disabled { opacity: .65; }
 .ep-decision h2 { font-size: 20px; font-weight: 900; display: flex; align-items: center; gap: 10px; }
 .ep-preview { width: min(960px, 100%); aspect-ratio: 16 / 9; background: #111; border: var(--line); border-radius: 18px; }
 .ep-summary { font-weight: 700; line-height: 1.5; }
+/* Production: one state at a time. A scene to check is its one line, its clip, what the AI did and one dark button. */
+.ep-scene-check { display: grid; gap: 14px; justify-items: start; }
+.ep-scene-check h1 { display: flex; gap: 12px; align-items: start; font-size: 22px; font-weight: 900; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
+.ep-scene-check h1 .ep-num { margin-top: 3px; }
+/* The clip never pushes the one dark button off a 700 px tall window. */
+.ep-scene-check .ep-preview { width: min(100%, calc(58vh * 16 / 9)); justify-self: center; }
+.ep-scene-check .ep-error, .ep-scene-check .ep-wide { justify-self: stretch; }
+.ep-board-more { grid-column: 2 / -1; color: var(--muted); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.ep-mine-list { display: grid; gap: 8px; }
 .ep-board-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .ep-board-list, .ep-mine { display: grid; gap: 10px; }
 .ep-board-list h2, .ep-mine h2, .ep-shots h2 { font-size: 18px; font-weight: 900; }

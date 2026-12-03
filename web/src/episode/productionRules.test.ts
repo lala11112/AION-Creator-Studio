@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { EpisodeProject, EpisodeScene } from "./episodeTypes";
-import { STATUS_LABEL, canStart, jobScene, needsBuild, pendingDecision, statusOf } from "./productionRules";
+import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
+import {
+  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision, startLabel,
+  statusOf, uiNotice, undoLabel,
+} from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
   id, title: id, script: "", duration: 5,
@@ -34,12 +37,47 @@ describe("productionRules", () => {
     expect(picked?.scene.id).toBe("s1");
   });
 
-  it("allows a start only with work left and no decision pending", () => {
-    expect(canStart(project())).toBe(true);
-    expect(canStart(project({ s1: { status: "preview" } }))).toBe(false);
-    expect(canStart(project({ s1: { status: "done" }, s3: { status: "reverted" } }))).toBe(false);
-    expect(canStart(project({ s1: { status: "done" }, s3: { status: "needs_check" } }))).toBe(true);
-    expect(canStart({ ...project(), episode: { ...project().episode!, confirmedAt: null } })).toBe(false);
+  it("shows one of five states and the scene it is about", () => {
+    expect(boardState(project(), false)).toMatchObject({ state: "waiting", total: 2, left: 2 });
+    expect(boardState(project({ s1: { status: "preview" } }), false)).toMatchObject({ state: "check", number: 1, position: 1, total: 2 });
+    expect(boardState(project({ s1: { status: "preview" } }), false).scene?.id).toBe("s1");
+    expect(boardState(project({ s1: { status: "done" }, s3: { status: "needs_check" } }), false)).toMatchObject({ state: "failed", number: 3, position: 2 });
+    expect(boardState(project({ s1: { status: "done" }, s3: { status: "reverted" } }), false)).toMatchObject({ state: "done", left: 0 });
+    expect(boardState(project({ s1: { status: "done" } }), false)).toMatchObject({ state: "waiting", left: 1 });
+    // a running job is shown even while an earlier scene's record still says something else
+    expect(boardState(project({ s1: { status: "done" }, s3: { status: "running" } }), true)).toMatchObject({ state: "running", number: 3, position: 2 });
+    // before the reload, the job's own message says which scene it is on
+    expect(boardState(project({ s1: { status: "done" } }), true, "장면 3 · 딸깍 PD가 유니티 테스트를 돌려요").number).toBe(3);
+    expect(boardState(project(), true).number).toBe(1);
+    // an episode without any game cut has nothing to make
+    const plain = { ...project(), scenes: [project().scenes[1]] };
+    expect(boardState(plain, false)).toMatchObject({ state: "done", total: 0 });
+  });
+
+  it("names the dark button after what comes next", () => {
+    expect(acceptLabel(false)).toBe("이대로 쓰고 다음 장면");
+    expect(acceptLabel(true)).toBe("이대로 쓰고 목소리 넣기");
+    expect(isLastScene(project({ s1: { status: "preview" } }), "s1")).toBe(false); // s3 still waits: accepting runs on
+    expect(isLastScene(project({ s1: { status: "done" }, s3: { status: "preview" } }), "s3")).toBe(true);
+    expect(isLastScene(project({ s1: { status: "needs_check" }, s3: { status: "preview" } }), "s3")).toBe(false);
+    expect(startLabel(project())).toBe("만들기 시작");
+    expect(startLabel(project({ s1: { status: "done" } }))).toBe("이어서 만들기");
+    expect(startLabel(project({ s1: { status: "interrupted" } }))).toBe("이어서 만들기");
+  });
+
+  it("offers to skip a scene that changed nothing, and says when the game's text could not be hidden", () => {
+    const build = (more: Partial<SceneBuild>): SceneBuild => ({ status: "preview", ...more });
+    expect(undoLabel(build({ commit: "abc" }))).toBe("되돌리기");
+    expect(undoLabel(build({ commit: null }))).toBe("이 장면 건너뛰기");
+    const clip = { path: "a.mp4", seconds: 8, demoRan: true, uiHidden: false, demoMenu: "" };
+    expect(uiNotice(build({ clip }))).toBe("글자를 숨기지 못했어요");
+    expect(uiNotice(build({ clip: { ...clip, uiHidden: true } }))).toBe("");
+    expect(uiNotice(build({ clip, showUi: true }))).toBe(""); // the text was asked for
+    expect(uiNotice(build({ clip: null }))).toBe("");
+  });
+
+  it("picks the particle after a scene number", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 20].map(objectParticle).join("")).toBe("을를을를를을을을를을를을");
   });
 
   it("reads which scene a production job is on, so the board reloads when it moves on", () => {

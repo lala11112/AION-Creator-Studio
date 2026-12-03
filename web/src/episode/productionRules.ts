@@ -6,7 +6,7 @@ const OPEN: SceneStatus[] = ["waiting", "running", "interrupted", "needs_check"]
 export const STATUS_LABEL: Record<SceneStatus, string> = {
   waiting: "대기",
   running: "AI가 고치는 중",
-  preview: "미리보기 확인",
+  preview: "장면 확인",
   done: "완료",
   needs_check: "확인 필요",
   reverted: "되돌림",
@@ -24,7 +24,7 @@ export const statusOf = (project: EpisodeProject, sceneId: string): SceneStatus 
 /** The scene number a production-job message is about ("장면 3 · …", studio/build.py), or null. */
 export const jobScene = (message?: string | null) => /^장면 (\d+) ·/.exec(message ?? "")?.[1] ?? null;
 
-/** The first scene (in script order) waiting for [이대로 찍기·다시 만들기·되돌리기] or a retry. */
+/** The first scene (in script order) waiting for [이대로 쓰고 다음 장면·다시 만들기·되돌리기] or a retry. */
 export function pendingDecision(project: EpisodeProject) {
   for (const scene of project.scenes) {
     const record = recordOf(project, scene.id);
@@ -33,8 +33,57 @@ export function pendingDecision(project: EpisodeProject) {
   return null;
 }
 
-export function canStart(project: EpisodeProject) {
-  if (!project.episode?.confirmedAt) return false;
-  if (project.scenes.some((s) => statusOf(project, s.id) === "preview")) return false;
-  return project.scenes.some((s) => needsBuild(s) && OPEN.includes(statusOf(project, s.id)));
+export type BoardState = "waiting" | "running" | "check" | "failed" | "done";
+export type Board = {
+  state: BoardState;
+  /** The scene the screen is about: being made, waiting for an answer, or stopped. */
+  scene?: EpisodeScene;
+  record?: SceneBuild | null;
+  /** Its number in the script, and its place among the scenes the AI makes. */
+  number?: number;
+  position?: number;
+  /** Scenes the AI makes in this episode, and how many of them are not settled yet. */
+  total: number;
+  left: number;
+};
+const SETTLED: SceneStatus[] = ["done", "reverted"];
+
+/** The production screen shows one of five states (design 7.3). A running job wins; then the first scene that
+ *  waits for an answer or stopped; then what is left to make. */
+export function boardState(project: EpisodeProject, running: boolean, jobMessage?: string | null): Board {
+  const builds = project.scenes.filter(needsBuild);
+  const left = builds.filter((s) => !SETTLED.includes(statusOf(project, s.id))).length;
+  const about = (state: BoardState, scene?: EpisodeScene): Board => ({
+    state, scene, record: scene ? recordOf(project, scene.id) : undefined,
+    number: scene ? project.scenes.indexOf(scene) + 1 : undefined,
+    position: scene ? builds.indexOf(scene) + 1 : undefined,
+    total: builds.length, left,
+  });
+  if (running) {
+    // The record says it once the board reloaded; until then the job's own message does.
+    const named = Number(jobScene(jobMessage));
+    return about("running", builds.find((s) => statusOf(project, s.id) === "running")
+      ?? (named ? project.scenes[named - 1] : undefined) ?? builds.find((s) => OPEN.includes(statusOf(project, s.id))));
+  }
+  const pending = pendingDecision(project);
+  if (pending) return about(pending.record.status === "preview" ? "check" : "failed", pending.scene);
+  return about(left ? "waiting" : "done");
 }
+
+export const acceptLabel = (isLast: boolean) => (isLast ? "이대로 쓰고 목소리 넣기" : "이대로 쓰고 다음 장면");
+
+/** Accepting this scene leaves nothing to make: the dark button then goes on to the voice step. */
+export const isLastScene = (project: EpisodeProject, sceneId: string) =>
+  !project.scenes.some((s) => s.id !== sceneId && needsBuild(s) && OPEN.includes(statusOf(project, s.id)));
+
+export const startLabel = (project: EpisodeProject) =>
+  project.scenes.some((s) => needsBuild(s) && recordOf(project, s.id)) ? "이어서 만들기" : "만들기 시작";
+
+/** A scene that changed nothing in the game has nothing to undo: the same press only skips it. */
+export const undoLabel = (record: SceneBuild) => (record.commit ? "되돌리기" : "이 장면 건너뛰기");
+
+/** The clip was asked for without the game's text and the text is in it (an older capture package, or no camera start). */
+export const uiNotice = (record: SceneBuild) => (record.clip && !record.clip.uiHidden && !record.showUi ? "글자를 숨기지 못했어요" : "");
+
+/** 을/를 after a number read in Korean (장면 2를, 장면 3을). */
+export const objectParticle = (n: number) => ([2, 4, 5, 9].includes(n % 10) ? "를" : "을");
