@@ -80,7 +80,7 @@ class Game:
             return self.test_results.pop(0)
         request = self.captures[-1]
         return {'id': 'cap', 'ok': True, 'output': request['output'], 'frames': 360, 'demoRan': True,
-                'unityVersion': '6000.3.22f1', 'recorderVersion': '5.1.7'}
+                'uiHidden': bool(request.get('hideUi')), 'unityVersion': '6000.3.22f1', 'recorderVersion': '5.1.7'}
 
     def tools(self):
         return BuildTools(agent=self.agent, submit_tests=self.submit_tests, submit_capture=self.submit_capture,
@@ -140,6 +140,9 @@ class BuildFlowTest(unittest.TestCase):
 
     def scene(self, sid):
         return self.studio.store.get(self.pid)['production']['scenes'][sid]
+
+    def footage(self):
+        return ((self.studio.store.get(self.pid).get('footage') or {}).get('cuts')) or {}
 
     def test_scene_is_built_tested_committed_and_previewed(self):
         self.game.plans = [self.game.write('pillar.txt')]
@@ -235,15 +238,104 @@ class BuildFlowTest(unittest.TestCase):
         self.assertTrue(is_clean(self.repo))
         self.assertEqual(self.game.obs.calls, [('scene', 'AION 개발 녹화'), ('start',), ('stop',), ('scene', '평소 장면')])
 
-    def test_nothing_to_change_is_done_without_commit_or_preview(self):
-        self.game.plans = [lambda: {'ok': True, 'summary': '이미 보여 줄 수 있어요', 'changed': False, 'demoMenu': None,
-                                    'model': 'm', 'turns': 1}, self.game.write('nine.txt')]
+    def test_scene_without_commit_is_filmed_and_stops(self):
+        # The game already shows the scene: nothing is committed, but its clip is still the scene's footage to look at.
+        self.game.plans = [lambda: {'ok': True, 'summary': '이미 보여 줄 수 있어요', 'changed': False,
+                                    'demoMenu': '하이작/첫 결투/자동 시연/기둥', 'model': 'm', 'turns': 1}]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual((record['status'], record['commit']), ('preview', None))
+        self.assertTrue(Path(record['clip']['path']).is_file())
+        self.assertEqual(len(self.game.captures), 1)
+        self.assertNotIn('s3', self.studio.store.get(self.pid)['production']['scenes'])  # waits for the answer
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'revert'})  # "이 장면 건너뛰기": nothing to undo in git
+        self.assertEqual((self.scene('s1')['status'], head(self.repo)), ('reverted', self.start))
+
+    def test_failed_clip_still_stops_and_can_be_accepted(self):
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        def no_answer(*args, **kwargs):
+            raise Invalid('유니티가 응답하지 않아요.')
+        self.game.submit_capture = no_answer
+        self.service.tools = self.game.tools()
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual((record['status'], record['clip']), ('preview', None))
+        self.assertIn('응답하지', record['previewError'])
+        self.assertEqual(record['commit'], head(self.repo))  # the game change stands
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(self.scene('s1')['status'], 'done')
+        self.assertEqual(self.footage(), {})  # the cut stays empty for the automatic capture of the last step
+
+    def test_clip_request_hides_ui_and_runs_8_seconds(self):
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        request = self.game.captures[0]
+        self.assertEqual((request['seconds'], request['camera'], request.get('hideUi')), (8, 'game', True))
+        clip = self.scene('s1')['clip']
+        self.assertEqual({k: clip[k] for k in ('seconds', 'demoRan', 'uiHidden', 'demoMenu')},
+                         {'seconds': 6.0, 'demoRan': True, 'uiHidden': True, 'demoMenu': '하이작/첫 결투/자동 시연/기둥'})
+        self.assertEqual(clip['path'], request['output'])
+        self.assertFalse(self.scene('s1').get('showUi'))
+
+    def test_accept_writes_clip_as_first_empty_capture_cut(self):
+        mine = {'source': 'file', 'path': 'D:/mine.mp4', 'media': 'video', 'duration': 3, 'via': 'pick', 'at': now()}
+        def prepare(project):
+            project['scenes'][0]['cuts'].append({**DEMO, 'id': 'c9', 'source': 'camera'})
+            project['footage'] = {'cuts': {'c2': mine}}
+        self.studio.store.mutate(self.pid, prepare)
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(self.footage(), {'c2': mine})  # nothing is written before the user accepts
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        cuts, clip = self.footage(), self.scene('s1')['clip']
+        self.assertEqual(cuts['c2'], mine)  # a cut that already has footage is left alone
+        self.assertEqual({k: cuts['c9'][k] for k in ('source', 'path', 'media', 'duration', 'demoRan', 'sceneClip')},
+                         {'source': 'capture', 'path': clip['path'], 'media': 'video', 'duration': 6.0, 'demoRan': True,
+                          'sceneClip': 's1'})
+        self.assertTrue(cuts['c9']['at'])
+        self.assertEqual(set(cuts), {'c2', 'c9'})  # the dev cut c1 is not a capture cut
+
+    def test_accept_leaves_footage_alone_when_every_capture_cut_has_some(self):
+        mine = {'source': 'file', 'path': 'D:/mine.mp4', 'media': 'video', 'duration': 3, 'via': 'pick', 'at': now()}
+        self.studio.store.mutate(self.pid, lambda p: p.update(footage={'cuts': {'c2': mine}}))
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(self.footage(), {'c2': mine})
+
+    def test_redo_and_revert_drop_scene_clip_footage_only(self):
+        mine = {'source': 'file', 'path': 'D:/mine.mp4', 'media': 'video', 'duration': 3, 'via': 'pick', 'at': now()}
+        self.game.plans = [self.game.write('pillar.txt'), self.game.write('pillar2.txt')]
         self.game.test_results = [PASS, PASS]
         self.run_job(self.service.start(self.pid, {}))
-        self.assertEqual(self.scene('s1')['status'], 'done')
-        self.assertIsNone(self.scene('s1')['commit'])
-        self.assertEqual(self.scene('s3')['status'], 'preview')  # the run went on to the next scene
-        self.assertEqual(len(self.game.captures), 1)
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.studio.store.mutate(self.pid, lambda p: p['footage']['cuts'].update(c1=mine))  # a file the user attached
+        self.assertEqual(set(self.footage()), {'c1', 'c2'})
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'redo', 'note': '기둥을 더 굵게'})
+        self.assertEqual(self.footage(), {'c1': mine})
+        self.run_job(self.service.start(self.pid, {}))
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(self.footage()['c2']['sceneClip'], 's1')
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'revert'})
+        self.assertEqual(self.footage(), {'c1': mine})
+        self.assertEqual(self.scene('s1')['status'], 'reverted')
+
+    def test_new_draft_episode_starts_without_obs(self):
+        # New drafts have demo and camera cuts only: no OBS scene, no OBS, no recording.
+        self.studio.settings['obsScene'] = ''
+        self.studio.store.mutate(self.pid, lambda p: [s.update(cuts=[c for c in s['cuts'] if c['source'] != 'dev'])
+                                                      for s in p['scenes']])
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual((record['status'], record['recording']), ('preview', None))
+        self.assertEqual(self.game.obs.calls, [])
 
     def test_refuses_to_start_when_not_ready(self):
         (self.repo / 'mine.txt').write_text('사용자 변경', encoding='utf-8')
@@ -287,8 +379,8 @@ class BuildFlowTest(unittest.TestCase):
         self.game.plans = [self.game.write('pillar.txt'), self.game.write('nine.txt')]
         self.game.test_results = [PASS, PASS]
         self.run_job(self.service.start(self.pid, {}))
-        with self.assertRaises(Invalid):
-            self.service.start(self.pid, {})  # the preview must be decided first
+        with self.assertRaisesRegex(Invalid, '이대로 쓰고 다음 장면'):
+            self.service.start(self.pid, {})  # the scene clip must be decided first
         self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
         self.assertEqual(self.scene('s1')['status'], 'done')
         self.run_job(self.service.start(self.pid, {}))
@@ -331,13 +423,14 @@ class BuildFlowTest(unittest.TestCase):
         self.service.decide(self.pid, {'sceneId': 's3', 'decision': 'revert'})
         self.assertEqual(self.scene('s3')['status'], 'reverted')
 
-    def test_preview_check_off_marks_done(self):
+    def test_preview_check_off_writes_footage_and_goes_on(self):
         self.studio.settings['previewCheck'] = False
         self.game.plans = [self.game.write('pillar.txt'), self.game.write('nine.txt')]
         self.game.test_results = [PASS, PASS]
         self.run_job(self.service.start(self.pid, {}))
         self.assertEqual((self.scene('s1')['status'], self.scene('s3')['status']), ('done', 'done'))
-        self.assertEqual(self.game.captures, [])
+        self.assertEqual(len(self.game.captures), 2)
+        self.assertEqual({k: v['sceneClip'] for k, v in self.footage().items()}, {'c2': 's1', 'c4': 's3'})
 
     def test_scene_left_running_by_a_closed_app_is_built_again(self):
         self.studio.store.mutate(self.pid, lambda p: p.update(production={'scenes': {'s1': {'status': 'running'}}}))

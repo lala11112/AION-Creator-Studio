@@ -1,5 +1,6 @@
 """Production run: for each scene that needs game work, AION takes a checkpoint, records the Unity window with OBS,
-lets Claude Code implement it, runs the game's tests itself, commits, and films a short preview to decide on.
+lets Claude Code implement it, runs the game's tests itself, commits, and films the scene clip to decide on.
+The accepted clip is the footage of the scene's first demo or camera cut.
 
 The agent only edits the game. Checkpoints, the test verdict, commits, undo (revert commits), stashing a failed
 attempt, recording and previews are AION's, so a failed scene never leaves the game broken.
@@ -13,7 +14,7 @@ from typing import Callable
 
 from .agent import run_claude, unity_mcp_config
 from .ai import AIError
-from .capture import (register_capture, submit_capture, submit_tests, unity_project_open, unity_root,
+from .capture import (FPS, register_capture, submit_capture, submit_tests, unity_project_open, unity_root,
                       unity_window_minimized, wait_capture)
 from .episode import episode_of
 from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
@@ -27,8 +28,9 @@ JOBS = ('production-start',)
 ACTIONS = ('production-decide',)
 DECISIONS = ('accept', 'redo', 'revert')
 BUILD_SOURCES = ('dev', 'demo', 'camera')
+CLIP_SOURCES = ('demo', 'camera')
 OPEN_STATES = ('waiting', 'running', 'interrupted', 'needs_check')
-PREVIEW_SECONDS = 6
+PREVIEW_SECONDS = 8
 AGENT_TIMEOUT = 2400
 TESTS_TIMEOUT = 1200
 CAPTURE_TIMEOUT = 300
@@ -44,6 +46,26 @@ def has_dev(scene):
 
 def production_of(project):
     return {'scenes': json.loads(json.dumps(((project.get('production') or {}).get('scenes')) or {}))}
+
+
+def _use_clip(project, scene_id):
+    """The scene clip becomes the footage of the scene's first demo or camera cut that has none yet."""
+    clip = (((project.get('production') or {}).get('scenes') or {}).get(scene_id) or {}).get('clip')
+    scene = next((s for s in project.get('scenes') or [] if s['id'] == scene_id), None)
+    if not clip or not scene:
+        return
+    cuts = project.setdefault('footage', {}).setdefault('cuts', {})
+    cut = next((c for c in scene.get('cuts') or [] if c.get('source') in CLIP_SOURCES and c['id'] not in cuts), None)
+    if cut:
+        cuts[cut['id']] = {'source': 'capture', 'path': clip['path'], 'media': 'video', 'duration': clip['seconds'],
+                           'demoRan': clip['demoRan'], 'at': now(), 'sceneClip': scene_id}
+
+
+def _drop_clip(project, scene_id):
+    """Footage a scene clip filled goes with the clip; a file the creator attached stays."""
+    cuts = ((project.get('footage') or {}).get('cuts')) or {}
+    for cut_id in [k for k, v in cuts.items() if v.get('sceneClip') == scene_id]:
+        del cuts[cut_id]
 
 
 @dataclass
@@ -90,10 +112,13 @@ class BuildService:
         return any(j.get('resourceId') == 'game' and j['status'] in ('queued', 'running')
                    for j in list(self.studio.jobs.jobs.values()))
 
-    def _put(self, project_id, scene_id, **fields):
+    def _put(self, project_id, scene_id, footage=None, **fields):
+        """Update one scene's record; footage='use' writes its clip to a cut, 'drop' takes it off again."""
         def apply(project):
             scenes = project.setdefault('production', {}).setdefault('scenes', {})
             scenes.setdefault(scene_id, {}).update(fields)
+            if footage:
+                (_use_clip if footage == 'use' else _drop_clip)(project, scene_id)
         return self.studio.store.mutate(project_id, apply)
 
     def start(self, project_id, data):
@@ -117,13 +142,13 @@ class BuildService:
                 except Invalid as exc:
                     stopped = {'path': None, 'error': str(exc)}
                 self._put(project_id, scene_id, recording={**recording, **stopped, 'stoppedAt': stopped.get('stoppedAt') or now()})
-            # Committed before the app closed: the undo stays possible, so it comes back as a preview to decide on.
+            # Committed before the app closed: the undo stays possible, so it comes back as a scene to decide on.
             if record.get('status') == 'running' and record.get('commit'):
                 self._put(project_id, scene_id, status='preview',
-                          previewError='앱이 닫혀 미리보기를 찍지 못했어요. 유니티에서 확인한 뒤 정해 주세요.')
+                          previewError='앱이 닫혀 장면 영상을 찍지 못했어요. 유니티에서 확인한 뒤 정해 주세요.')
                 record['status'] = 'preview'
         if any(r.get('status') == 'preview' for r in records.values()):
-            raise Invalid('미리보기를 먼저 확인해 주세요. [이대로 찍기]·[다시 만들기]·[되돌리기] 중 하나를 골라요.')
+            raise Invalid('장면 영상을 먼저 확인해 주세요. [이대로 쓰고 다음 장면]·[다시 만들기]·[되돌리기] 중 하나를 골라요.')
         targets = [s for s in project['scenes'] if needs_build(s) and records.get(s['id'], {}).get('status', 'waiting') in OPEN_STATES]
         if not targets:
             raise Invalid('AI가 고칠 장면이 남아 있지 않아요.')
@@ -171,7 +196,7 @@ class BuildService:
         events = self.studio.root / 'production' / project_id / f'{scene_id}-{datetime.now():%Y%m%d-%H%M%S}.jsonl'
         events.parent.mkdir(parents=True, exist_ok=True)
         self._put(project_id, scene_id, status='running', checkpoint=head(game), commit=None, stash=None, attempts=0,
-                  error=None, summary=None, recording=None, previewAssetId=None, previewError=None, tests=None,
+                  error=None, summary=None, recording=None, previewAssetId=None, previewError=None, clip=None, tests=None,
                   eventsFile=str(events), startedAt=now(), finishedAt=None)
 
         def on_event(at, kind, text):
@@ -233,34 +258,41 @@ class BuildService:
             self._put(project_id, scene_id, status='needs_check', error=error, stash=stash, finishedAt=now(),
                       summary=(result or {}).get('summary'))
             return 'needs_check'
-        # Saved before the preview, so an app closed while filming still knows what to undo.
-        self._put(project_id, scene_id, commit=commit)
+        # Saved before the clip, so an app closed while filming still knows what to undo.
+        record = production_of(self._put(project_id, scene_id, commit=commit))['scenes'][scene_id]
+        # Every built scene is filmed, also one that needed no game change, and with previewCheck on (the default)
+        # every one stops for the creator's answer, also one whose clip could not be filmed.
+        stop = self.settings.get('previewCheck', True)
         fields = {'commit': commit, 'summary': result.get('summary'), 'demoMenu': result.get('demoMenu'),
                   'model': result.get('model'), 'tests': {'passed': tests.get('passed'), 'failed': tests.get('failed')},
-                  'note': None, 'status': 'done'}
-        if commit and self.settings.get('previewCheck', True):
-            fields['status'] = 'preview'
-            try:
-                fields['previewAssetId'] = self._preview(project_id, self._media_root(project), game, index,
-                                                         result.get('demoMenu'), cancel)['id']
-            except (AIError, Invalid, RuntimeError, OSError) as exc:
-                fields['previewError'] = str(exc)  # the commit stands; the user can still accept or undo it
-        self._put(project_id, scene_id, **fields, finishedAt=now())
+                  'note': None, 'status': 'preview' if stop else 'done'}
+        try:
+            fields.update(self._film(project_id, self._media_root(project), game, index, result.get('demoMenu'),
+                                     bool(record.get('showUi')), cancel))
+        except (AIError, Invalid, RuntimeError, OSError) as exc:
+            fields['previewError'] = str(exc)  # the scene stands; the user can still accept or undo it
+        self._put(project_id, scene_id, footage=None if stop else 'use', **fields, finishedAt=now())
         return fields['status']
 
-    def _preview(self, project_id, root, game, index, demo_menu, cancel):
+    def _film(self, project_id, root, game, index, demo_menu, show_ui, cancel):
+        """The scene clip: the game picture running the scene's demo, without the game's own text unless asked for."""
         folder = root / 'Sources' / f'{datetime.now():%Y-%m-%d}-aion-{project_id[:8]}'
         output = folder / f'scene-{index + 1}-preview-{datetime.now():%H%M%S}.mp4'
         folder.mkdir(parents=True, exist_ok=True)
-        request_id = self.tools.submit_capture(str(game), {'scene': '', 'camera': 'game', 'seconds': PREVIEW_SECONDS,
-                                                           'output': str(output), 'demoMenu': demo_menu or ''})
-        return register_capture(self.studio.store, project_id,
-                                self.tools.wait(str(game), request_id, timeout=CAPTURE_TIMEOUT, cancel=cancel))
+        request = {'scene': '', 'camera': 'game', 'seconds': PREVIEW_SECONDS, 'output': str(output),
+                   'demoMenu': demo_menu or '', **({} if show_ui else {'hideUi': True})}
+        result = self.tools.wait(str(game), self.tools.submit_capture(str(game), request), timeout=CAPTURE_TIMEOUT,
+                                 cancel=cancel)
+        asset = register_capture(self.studio.store, project_id, result)
+        return {'previewAssetId': asset['id'], 'previewError': None, 'showUi': show_ui,
+                'clip': {'path': result['output'], 'seconds': (result.get('frames') or 0) / FPS or float(PREVIEW_SECONDS),
+                         'demoRan': bool(result.get('demoRan')), 'uiHidden': bool(result.get('uiHidden')),
+                         'demoMenu': demo_menu or ''}}
 
     def decide(self, project_id, data):
         scene_id, decision, note = data.get('sceneId'), data.get('decision'), data.get('note') or ''
         if decision not in DECISIONS:
-            raise Invalid('이대로 찍기·다시 만들기·되돌리기 중에서 골라 주세요.')
+            raise Invalid('이대로 쓰기·다시 만들기·되돌리기 중에서 골라 주세요.')
         if not isinstance(note, str) or len(note) > 300:
             raise Invalid('다시 만들기 요청은 300자 안으로 써 주세요.')
         if self._busy():
@@ -271,8 +303,8 @@ class BuildService:
             raise Invalid('장면을 찾지 못했어요.')
         if decision == 'accept':
             if record.get('status') != 'preview':
-                raise Invalid('미리보기 중인 장면만 이대로 찍을 수 있어요.')
-            return self._put(project_id, scene_id, status='done')
+                raise Invalid('확인을 기다리는 장면만 받아들일 수 있어요.')
+            return self._put(project_id, scene_id, footage='use', status='done')
         if record.get('status') not in ('preview', 'done', 'needs_check'):
             raise Invalid('이 장면은 지금 되돌릴 수 없어요.')
         undo = None
@@ -285,5 +317,6 @@ class BuildService:
                 raise Invalid('게임 프로젝트에 커밋하지 않은 변경이 있어요. 정리한 뒤 다시 해 주세요.')
             undo = revert(game, record['commit'])
         if decision == 'redo':
-            return self._put(project_id, scene_id, status='waiting', commit=None, revertCommit=undo, note=note.strip())
-        return self._put(project_id, scene_id, status='reverted', commit=None, revertCommit=undo)
+            return self._put(project_id, scene_id, footage='drop', status='waiting', commit=None, revertCommit=undo,
+                             clip=None, note=note.strip())
+        return self._put(project_id, scene_id, footage='drop', status='reverted', commit=None, revertCommit=undo, clip=None)

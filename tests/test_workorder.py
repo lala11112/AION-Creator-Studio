@@ -28,6 +28,12 @@ class WorkOrderTest(unittest.TestCase):
         # The summary is shown on the Korean preview card (the confirmation run answered in English).
         self.assertIn('"summary": "무엇을 바꿨는지 한국어로', text)
 
+    def test_rules_keep_the_point_in_the_game_picture(self):
+        # Clips are filmed without the game's text (8.5): a demo that explains itself with a text panel shows nothing.
+        text = work_order(PROJECT, SCENE, CONTEXT)
+        for rule in ('설명 글자판을 새로 그리지 않는다', '글자가 아니라 게임 화면에서 보여야 한다', '원래 있는 UI는 그대로 둔다'):
+            self.assertIn(rule, text)
+
     def test_note_and_failure_only_when_given(self):
         plain = work_order(PROJECT, SCENE, CONTEXT)
         self.assertNotIn('다시 만들기 요청', plain)

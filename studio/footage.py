@@ -83,9 +83,11 @@ class FootageService:
                 progress(i / len(todo), f'장면 {scene_no} 컷 {cut_no} 촬영 중')
                 output = folder / f'scene-{scene_no}-cut-{cut_no}-{datetime.now():%H%M%S}.mp4'
                 # Other camera presets arrive with 11/5; every capture uses the game camera for now.
+                # Without the game's own text, unless the creator chose the text for this scene's clip.
+                build = builds.get(cut['sceneId']) or {}
                 request_id = self.tools.submit_capture(str(game), {
                     'scene': '', 'camera': 'game', 'seconds': CAPTURE_SECONDS, 'output': str(output),
-                    'demoMenu': (builds.get(cut['sceneId']) or {}).get('demoMenu') or ''})
+                    'demoMenu': build.get('demoMenu') or '', **({} if build.get('showUi') else {'hideUi': True})})
                 result = self.tools.wait(str(game), request_id, timeout=180, cancel=cancel)
                 if not result.get('ok'):
                     raise Invalid(f'장면 {scene_no} 컷 {cut_no} 촬영에 실패했어요: ' + (result.get('error') or ''))

@@ -165,7 +165,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
         sid = self.project()['scenes'][0]['id']
         self.studio.store.mutate(self.pid, lambda p: p.update(production={'scenes': {sid: {'status': 'preview', 'commit': 'abc'}}}))
-        with self.assertRaisesRegex(Invalid, '미리보기를 먼저 정해'):
+        with self.assertRaisesRegex(Invalid, '장면 영상을 먼저 정해'):
             self.studio.episode.start(self.pid, 'episode-draft', {'replace': True})
 
     def test_draft_conflict_when_topic_changed(self):

@@ -92,6 +92,10 @@ class FootageTest(unittest.TestCase):
     def plan(self):
         return {c['cutId']: c for c in cut_plan(self.studio.store.get(self.pid))}
 
+    def shots(self):
+        # Which requests were cut captures (scene-…) and which the home clip (clip-…): both hide the game's text now.
+        return [Path(r['output']).name[:5] for r in self.requests]
+
     def test_each_source_gets_its_kind_of_footage(self):
         plan = self.plan()
         self.assertEqual({k: v['kind'] for k, v in plan.items()},
@@ -112,6 +116,18 @@ class FootageTest(unittest.TestCase):
             self.service.capture(self.pid, {})  # nothing left to film: said plainly, nothing filmed twice
         self.assertEqual(len(self.requests), 2)
 
+    def test_capture_hides_ui_unless_scene_shows_ui(self):
+        self.run_job(self.service.capture(self.pid, {}))
+        self.assertEqual([r.get('hideUi') for r in self.requests], [True, True])
+        # The user picked the game's own text for this scene ("글자 넣어 다시 찍기"): its later captures keep it.
+        def show(project):
+            project['production']['scenes']['s1']['showUi'] = True
+            project['footage']['cuts'].clear()
+        self.studio.store.mutate(self.pid, show)
+        self.requests.clear()
+        self.run_job(self.service.capture(self.pid, {}))
+        self.assertEqual([r.get('hideUi') for r in self.requests], [None, None])
+
     def test_capture_waits_for_the_game(self):
         self.gate = threading.Event()
         job = self.service.capture(self.pid, {})
@@ -126,7 +142,8 @@ class FootageTest(unittest.TestCase):
         self.with_series()
         done = self.run_job(self.service.capture(self.pid, {}))
         self.assertEqual(done['result'], {'cuts': 2})
-        self.assertEqual([r.get('hideUi') for r in self.requests], [None, None, True])
+        self.assertEqual([r.get('hideUi') for r in self.requests], [True, True, True])
+        self.assertEqual(self.shots(), ['scene', 'scene', 'clip-'])
         self.assertIsNotNone(self.studio.home.state()['game']['clip'])
 
     def test_home_clip_failure_keeps_footage_job_ok(self):
@@ -151,7 +168,7 @@ class FootageTest(unittest.TestCase):
         self.studio.jobs.cancel(job['id'])
         self.gate.set()
         self.run_job(job, 'cancelled')
-        self.assertEqual([r.get('hideUi') for r in self.requests], [None])
+        self.assertEqual(self.shots(), ['scene'])
 
     def test_cancel_after_the_last_cut_skips_home_clip(self):
         self.with_series()
@@ -167,7 +184,7 @@ class FootageTest(unittest.TestCase):
         self.gate.set()
         done = self.run_job(job)                                # every cut was filmed, so the job itself succeeded
         self.assertEqual(done['result'], {'cuts': 2})
-        self.assertFalse(any(r.get('hideUi') for r in self.requests))
+        self.assertEqual(self.shots(), ['scene', 'scene'])
 
     def test_network_paths_are_refused_before_touching_them(self):
         # Review finding: a UNC path was opened (SMB login to another machine) before any check.

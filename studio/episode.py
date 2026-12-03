@@ -154,7 +154,7 @@ class EpisodeService:
                 records = ((snapshot.get('production') or {}).get('scenes')) or {}
                 if any(r.get('status') == 'preview' or (r.get('status') == 'running' and r.get('commit'))
                        for sid, r in records.items() if any(s['id'] == sid for s in snapshot['scenes'])):
-                    raise Invalid('제작 보드에서 미리보기를 먼저 정해 주세요([이대로 찍기]·[다시 만들기]·[되돌리기]). '
+                    raise Invalid('제작 화면에서 장면 영상을 먼저 정해 주세요([이대로 쓰고 다음 장면]·[다시 만들기]·[되돌리기]). '
                                   '새 초안으로 바꾸면 그 게임 변경을 정할 곳이 없어져요.')
         if action == 'episode-draft' and not (episode['recipe'] or carry.get('recipe')):
             # Nobody is asked for a mood before the first draft (8.1); it is saved so the mood screen shows it.
