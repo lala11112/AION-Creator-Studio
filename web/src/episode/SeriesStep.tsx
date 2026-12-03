@@ -1,7 +1,8 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Summary } from "../types";
 import type { EpisodeContext } from "./EpisodeApp";
+import EpisodeShelf from "./EpisodeShelf";
 import { episodeOf, firstOpenStep } from "./episodeSteps";
 import type { SeriesOverview } from "./episodeTypes";
 import Mascot, { type Mood } from "./Mascot";
@@ -10,8 +11,6 @@ import Bubble from "./ui/Bubble";
 import Disclosure from "./ui/Disclosure";
 import { Arrow, MascotScene, Mini } from "./ui/StepHero";
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
-const SHOWN = 6;
 /** How one episode gets made, shown until the first episode exists. */
 const HOW: { mood: Mood; title: string; text: string }[] = [
   { mood: "idea", title: "주제와 대본", text: "AI가 써 주고, 내가 고쳐요" },
@@ -25,7 +24,6 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
   const [overview, setOverview] = useState<SeriesOverview | null>(null);
   const [episodes, setEpisodes] = useState<Summary[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState("");
   const state = context.series;
   const series = activeSeries(state);
@@ -114,38 +112,8 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
           ))}
         </ol>
       )}
-      {own.length > 0 && (
-        <section className="ep-shelf" aria-label="지난 편">
-          <div className="ep-shelf-head">
-            <Mini mood="reel" height={52} />
-            <h2>지난 편</h2>
-            <small className="ep-muted">{own.length}편</small>
-            <span className="ep-spacer" />
-            {own.length > SHOWN && !showAll && <button className="ep-link" onClick={() => setShowAll(true)}>모두 보기</button>}
-          </div>
-          <div className="ep-shelf-grid">
-            {(showAll ? own : own.slice(0, SHOWN)).map((p, i) => {
-              const stage = episodeStage(p);
-              const here = p.id === context.project?.id;
-              return (
-                <button key={p.id} className={`ep-epcard${here ? " current" : ""}`} style={{ "--i": i } as CSSProperties} disabled={busy}
-                  aria-label={`${p.episode?.topic ?? p.title} 열기`}
-                  onClick={() => (here ? context.go(firstOpenStep(context.project)) : void run(() => context.openProject(p.id)))}>
-                  <Mini mood={stage.mood} height={72} />
-                  <span className="ep-epcard-body">
-                    <span className="ep-row">
-                      <small>{stage.label}{here ? "" : ` · ${day(p.updatedAt)}`}</small>
-                      {here && <span className="ep-chip on">지금 편</span>}
-                    </span>
-                    <strong>{p.episode?.topic ?? p.title}</strong>
-                    <span className="ep-meter" aria-hidden><span style={{ width: `${Math.round(stage.progress * 100)}%` }} /></span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      <EpisodeShelf episodes={own} currentId={context.project?.id ?? null} busy={busy}
+        onOpen={(p) => (p.id === context.project?.id ? context.go(firstOpenStep(context.project)) : void run(() => context.openProject(p.id)))} />
       {gameMode && info && (
         <Disclosure title="게임 상태" hint="지금까지 만든 것 · 최근 작업" open={context.expert}>
           {lines.length ? <ul className="ep-facts">{lines.map((l) => <li key={l}>{l}</li>)}</ul> : <p className="ep-muted">게임 상태를 아직 못 읽었어요.</p>}
