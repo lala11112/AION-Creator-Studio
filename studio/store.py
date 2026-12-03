@@ -246,6 +246,8 @@ class ProjectStore:
                     value.pop(key, None)
             if value.get('episode', {}).get('confirmedAt') and value.get('scenes') != current.get('scenes'):
                 value['episode']['confirmedAt'] = None  # the board must only use scenes the user confirmed
+            if 'episode' in value and value.get('scenes') != current.get('scenes'):
+                value['episode']['linesEditedAt'] = now()  # a new outline would replace these edits: the screen asks first
             return self._write(current, value)
 
     def mutate(self, project_id, transform):

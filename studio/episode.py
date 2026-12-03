@@ -208,6 +208,7 @@ class EpisodeService:
                 if 'recipe' in carry:
                     ep['recipe'] = copy.deepcopy(carry['recipe'])
                 ep.update(flow=draft['flow'], confirmedAt=None)
+                ep.pop('linesEditedAt', None)       # the edited lines went with the old scenes
             self._set(project_id, replace)
             return {'scenes': len(scenes), 'materials': len(draft['materials'])}
 

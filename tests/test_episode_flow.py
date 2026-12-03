@@ -7,6 +7,7 @@ from pathlib import Path
 
 from studio.server import Studio
 from studio.store import Invalid
+from studio.voice import voice_lines
 
 RECIPE = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
           'principles': {'value_turn': 'strong'}, 'techniques': ['cold_open'], 'reason': '웃음 중심'}
@@ -293,6 +294,14 @@ class EpisodeFlowTest(unittest.TestCase):
 
     def kept(self, project):
         return project['episode']['topic'], project['episode']['recipe'], project['scenes'], project['episode']['confirmedAt']
+
+    def test_a_new_draft_clears_the_edited_lines_mark(self):
+        before = self.drafted()
+        self.studio.lines.edit(self.pid, {'op': 'change', 'key': voice_lines(before)[0]['key'], 'text': '내가 고친 말'})
+        self.assertTrue(self.project()['episode']['linesEditedAt'])
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True}))
+        self.assertFalse(self.project()['episode'].get('linesEditedAt'))
+        self.assertNotIn('내가 고친 말', self.project()['scenes'][0]['script'])
 
     def test_redraft_carries_topic_until_arrival(self):
         before = self.drafted()

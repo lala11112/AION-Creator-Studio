@@ -28,6 +28,7 @@ from .channel_setup import (ChannelProfiles, MAX_DOCUMENTS, channel_key, display
 from .scene_split import apply_draft, make_draft, split_prompt, validated_scenes
 from .build import ACTIONS as BUILD_ACTIONS, JOBS as BUILD_JOBS, BuildService
 from .episode import ACTIONS as EPISODE_ACTIONS, JOBS as EPISODE_JOBS, EpisodeService
+from .lines import LineService
 from .tts import MODELS as TTS_MODELS, TtsService
 from .assemble import EpisodeAssembler
 from .footage import FootageService
@@ -73,6 +74,7 @@ class Studio:
         self.obs_password = ObsPassword(self.root)
         self.build = BuildService(self)
         self.voice = VoiceService(self)
+        self.lines = LineService(self)
         self.tts = TtsService(self)
         self.footage = FootageService(self)
         self.materials = MaterialsService(self)
@@ -821,6 +823,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json({'job': app.build.start(pid, data)}, 202)
                     if action in BUILD_ACTIONS:
                         return self.json(app.build.decide(pid, data))
+                    if action == 'line-edit':
+                        return self.json(app.lines.edit(pid, data))
                     if action == 'voice-tts':
                         return self.json({'job': app.tts.start(pid, data)}, 202)
                     if action == 'voice-tts-fetch':

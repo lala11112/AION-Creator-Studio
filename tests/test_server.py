@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from studio.home import HomeTools
 from studio.server import Studio, make_server
-from studio.store import Invalid
+from studio.store import DEFAULT_SCENE, Invalid
+from studio.voice import voice_lines
 
 
 class FakeAI:
@@ -126,6 +127,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, data, headers['Content-Type']), (206, b'01', 'video/mp4'))
         self.assertEqual(self.request('POST', '/api/home/clip', {'seriesId': 'nobody'})[0], 400)
         self.assertEqual(self.request('GET', '/api/home')[0], 200)
+
+    def test_line_edit_route(self):
+        self.login()
+        pid = json.loads(self.request('POST', '/api/projects', {'title': '편', 'mode': 'script'})[2])['id']
+        self.studio.store.mutate(pid, lambda p: p.update(scenes=[
+            {**DEFAULT_SCENE, 'id': 's1', 'script': '[하이작]\n첫 줄\n둘째 줄', 'cuts': []}]))
+        key = voice_lines(self.studio.store.get(pid))[0]['key']
+        status, _, body = self.request('POST', f'/api/projects/{pid}/line-edit', {'op': 'change', 'key': key, 'text': '고친 줄'})
+        answer = json.loads(body)
+        self.assertEqual((status, answer['project']['scenes'][0]['script']), (200, '[하이작]\n고친 줄\n둘째 줄'))
+        self.assertEqual(answer['key'], voice_lines(answer['project'])[0]['key'])
+        status, _, body = self.request('POST', f'/api/projects/{pid}/line-edit', {'op': 'change', 'key': key, 'text': '없는 줄'})
+        self.assertEqual(status, 400)
+        self.assertIn('대본이 바뀌었어요', json.loads(body)['error'])
 
     def test_the_obs_password_is_write_only(self):
         self.login()
