@@ -421,18 +421,16 @@ fieldset.ep-script-body:disabled { opacity: .65; }
 
 /* ---------- Board (game work) and shot list ---------- */
 .ep-ready { display: flex; flex-wrap: wrap; gap: 8px; }
-.ep-decision { display: grid; gap: 12px; }
-.ep-decision h2 { font-size: 20px; font-weight: 900; display: flex; align-items: center; gap: 10px; }
 .ep-preview { width: min(960px, 100%); aspect-ratio: 16 / 9; background: #111; border: var(--line); border-radius: 18px; }
 .ep-summary { font-weight: 700; line-height: 1.5; }
 /* The line card (lines view and voice screen): one line to read, everything else quiet. */
 .ep-back { justify-self: start; }
 .ep-line-card { display: grid; gap: 12px; justify-items: start; }
-.ep-line-card > .ep-preview, .ep-line-card > .ep-line-now, .ep-line-card > .ep-line-head { justify-self: stretch; }
+.ep-line-card > .ep-line-now, .ep-line-card > .ep-line-head { justify-self: stretch; }
 .ep-line-head { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
 .ep-line-scene { display: flex; gap: 10px; align-items: start; font-size: 15px; font-weight: 800; color: var(--ink-2); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
 .ep-line-scene .ep-num { width: 24px; height: 24px; font-size: 12.5px; }
-.ep-line-clip { width: min(100%, calc(32vh * 16 / 9)); justify-self: center; }
+.ep-line-clip { width: min(100%, calc(32vh * 16 / 9)); }
 .ep-line-dim { color: var(--muted); font-size: 15px; font-weight: 600; line-height: 1.5; opacity: .75; overflow-wrap: anywhere; }
 .ep-line-dim b { font-weight: 800; margin-right: 8px; }
 .ep-line-now { display: grid; gap: 6px; justify-items: start; }
@@ -466,14 +464,12 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-scene-check .ep-error, .ep-scene-check .ep-wide { justify-self: stretch; }
 .ep-board-more { grid-column: 2 / -1; color: var(--muted); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .ep-mine-list { display: grid; gap: 8px; }
-.ep-board-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-.ep-board-list, .ep-mine { display: grid; gap: 10px; }
-.ep-board-list h2, .ep-mine h2, .ep-shots h2 { font-size: 18px; font-weight: 900; }
+.ep-board-list { display: grid; gap: 10px; }
+.ep-shots h2 { font-size: 18px; font-weight: 900; }
 .ep-board-row { display: grid; grid-template-columns: auto 170px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1.5px dashed var(--hair); }
 .ep-board-row:last-child { border-bottom: none; }
 .ep-board-row .ep-row { gap: 6px; }
 .ep-board-row .ep-chip { font-size: 12.5px; }
-.ep-mine { background: var(--sun-soft); }
 .ep-todo { display: flex; gap: 10px; align-items: center; background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 9px 12px; font-weight: 700; }
 .ep-shots { display: grid; gap: 12px; }
 .ep-shot-list { display: grid; gap: 8px; }
@@ -565,7 +561,7 @@ button.ep-line-who.pick { cursor: pointer; }
   .ep-app { padding: 0 18px 40px; }
   .ep-header { margin: 0 -18px; padding: 0 18px; gap: 10px; }
   .ep-how { grid-template-columns: 1fr; }
-  .ep-board-body, .ep-recipe-editor { grid-template-columns: 1fr; }
+  .ep-recipe-editor { grid-template-columns: 1fr; }
   fieldset.ep-script-body { grid-template-columns: 200px minmax(0, 1fr); }
   .ep-title strong { max-width: 16ch; }
 }
