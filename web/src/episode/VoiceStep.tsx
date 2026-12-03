@@ -3,11 +3,14 @@ import { api, mediaUrl } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, TtsQuote, VoiceLine } from "./episodeTypes";
 import JobProgress from "./JobProgress";
+import LineCard, { type CardMode } from "./LineCard";
+import { allLines } from "./lineRules";
 import MaterialPicker from "./MaterialPicker";
-import { recordOf } from "./productionRules";
+import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
-import { formatUsd, isVoiced, nextToRecord, voiceProgress } from "./voiceRules";
+import { useLineEdits } from "./useLineEdits";
+import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceStage } from "./voiceRules";
 
 const MIC_ERRORS: Record<string, string> = {
   NotAllowedError: "마이크 사용이 막혀 있어요. 윈도우 설정 › 개인 정보 › 마이크에서 앱의 마이크 접근을 켜 주세요.",
@@ -15,16 +18,18 @@ const MIC_ERRORS: Record<string, string> = {
   NotReadableError: "다른 프로그램이 마이크를 쓰고 있어요. 그 프로그램을 닫고 다시 눌러 주세요.",
 };
 
-/** Voice: my lines on a prompter (one take per line, or a take recorded elsewhere) and the other speakers' TTS. */
+/** Voice: one line of mine at a time, on the same card as the lines view (record, stop, next line). After my last
+ *  line come the other speakers' voices in one go, then the way to the finish. Everything else is folded away. */
 export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const job = useEpisodeJob(context);
-  const [lines, setLines] = useState<VoiceLine[]>([]);
+  const [voice, setVoice] = useState<VoiceLine[] | null>(null);
   const [quote, setQuote] = useState<TtsQuote | null>(null);
-  const [current, setCurrent] = useState<string | null>(null);
+  const [index, setIndex] = useState<number | null>(null);      // in my lines; their count is the card after the last one
+  const [mode, setMode] = useState<CardMode>("view");
   const [recording, setRecording] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [askedAt, setAskedAt] = useState<number | null>(null);  // when the price was asked for; null until then
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
   const series = context.currentSeries;
@@ -34,10 +39,11 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const path = (part: string) => `/api/projects/${encodeURIComponent(project.id)}/${part}`;
 
   async function load() {
-    const [voice, price] = await Promise.all([api<{ lines: VoiceLine[] }>(path("voice")), api<TtsQuote>(path("voice-tts-quote")).catch(() => null)]);
-    setLines(voice.lines);
+    const [got, price] = await Promise.all([api<{ lines: VoiceLine[] }>(path("voice")), api<TtsQuote>(path("voice-tts-quote")).catch(() => null)]);
+    setVoice(got.lines);
     setQuote(price);
-    setCurrent((key) => (key && voice.lines.some((l) => l.key === key) ? key : nextToRecord(voice.lines)?.key ?? voice.lines.find((l) => l.mine)?.key ?? null));
+    // Only the first time: a take saved or a line changed later keeps the place.
+    setIndex((i) => i ?? firstUnrecorded(myQueue(allLines(project, got.lines))));
   }
   // A fal key saved in advanced settings changes no setting, so the quote is re-read when the dialog closes.
   const reloadQuote = () => {
@@ -54,13 +60,34 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
   }, []);
 
-  const line = lines.find((l) => l.key === current) ?? null;
-  const progress = voiceProgress(lines);
+  const lines = voice ? allLines(project, voice) : [];
+  const queue = myQueue(lines);
+  const at = Math.min(index ?? 0, queue.length);
+  const stage = voiceStage(lines, at);
+  const line = stage === "mine" ? queue[at] : null;
+  const busy = recording || uploading;
+
+  const edits = useLineEdits(context, lines, ({ voice: next, lines: changed, key }) => {
+    setVoice(next);
+    const mine = myQueue(changed);
+    const found = key ? mine.findIndex((l) => l.key === key) : -1;
+    // A line taken out leaves the next one in its place (the one before, at the very end).
+    setIndex(found >= 0 ? found : Math.min(at, Math.max(0, mine.length - 1)));
+  });
+
+  function move(to: number) {
+    edits.settle();
+    setMode("view");
+    setError("");
+    setIndex(Math.max(0, Math.min(to, queue.length)));
+  }
 
   async function startRecording() {
-    if (starting.current || recorder.current) return;  // a second click while the microphone opens
+    if (!line || starting.current || recorder.current) return;  // a second click while the microphone opens
+    const key = line.key;
     starting.current = true;
     setError("");
+    edits.settle();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const chunks: Blob[] = [];
@@ -68,7 +95,7 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
       rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        if (!leaving.current) upload(new Blob(chunks, { type: rec.mimeType || "audio/webm" }));
+        if (!leaving.current) void upload(key, new Blob(chunks, { type: rec.mimeType || "audio/webm" }));
       };
       recorder.current = rec;
       rec.start();
@@ -84,13 +111,12 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     recorder.current = null;
     setRecording(false);
   }
-  async function upload(blob: Blob) {
-    if (!line) return;
+  async function upload(key: string, blob: Blob) {
     setUploading(true);
     try {
       const file = new File([blob], "take.webm", { type: blob.type });
-      const updated = await api<EpisodeProject>(path(`voice-record?key=${encodeURIComponent(line.key)}`), "POST", file);
-      context.setProject(updated);
+      context.setProject(await api<EpisodeProject>(path(`voice-record?key=${encodeURIComponent(key)}`), "POST", file));
+      await load();      // the take is on the line before the button changes to [다음 줄]
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -107,76 +133,63 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     await attach(desktop?.chooseFile ? await desktop.chooseFile("audio") : window.prompt("녹음 파일 경로를 붙여 넣어 주세요"));
   }
   async function makeTts() {
-    setConfirming(false);
-    if (quote) await job.start("voice-tts", { confirmUsd: quote.usd });
+    if (!quote || !payArmed(askedAt, Date.now())) return;
+    setAskedAt(null);
+    await job.start("voice-tts", { confirmUsd: quote.usd });
   }
 
-  const scene = line ? project.scenes.find((s) => s.id === line.sceneId) : null;
-  const preview = scene ? recordOf(project, scene.id)?.previewAssetId : null;
-  const own = line ? lines.filter((l) => l.sceneId === line.sceneId) : [];
   const failed = error || job.error;
-  const allDone = lines.length > 0 && lines.every(isVoiced);
-  const say = recording ? "녹음 중이에요. 다 말했으면 정지를 눌러 주세요."
-    : allDone ? "모든 대사에 목소리가 들어갔어요. 이제 완성하러 가요!"
-    : line?.mine ? "한 줄씩 편하게 읽어 주세요. 마음에 안 들면 다시 녹음하면 돼요."
-    : "내가 말할 대사는 다 됐어요. 다른 목소리는 오른쪽에서 만들어요.";
+  if (!voice) return <main className="ep-page narrow">{failed && <div className="ep-error" role="alert">{failed}</div>}</main>;
+
+  const button = line ? recordButton(line, recording, at === queue.length - 1) : null;
+  const press = { record: () => void startRecording(), stop: stopRecording, next: () => move(at + 1) };
+  const code = line ? voice.find((v) => v.key === line.key)?.code : null;
+  const others = lines.filter((l) => !l.mine);
+  const missing = unrecorded(queue);
+  const backToMine = <button className="ep-link" disabled={!queue.length} onClick={() => move(queue.length - 1)}>← 앞 줄</button>;
+  // A line of mine taken out as the last thing on its card: the way back stays on the card that follows.
+  const undo = edits.notice?.undo && (
+    <p className="ep-line-msg">{edits.notice.text} · <button className="ep-link" disabled={edits.busy} onClick={() => void edits.undo()}>되돌리기</button></p>
+  );
+
   return (
-    <main className="ep-page wide">
-      <StepHero compact mood={failed ? "sorry" : allDone ? "listening" : "recording"} title="목소리를 넣어요" say={say}>
-        <div className="ep-row ep-wide">
-          <span className={`ep-chip${progress.mine.done === progress.mine.total ? " on" : ""}`}>🎙 내 대사 {progress.mine.done}/{progress.mine.total}</span>
-          <span className={`ep-chip${progress.others.done === progress.others.total ? " on" : ""}`}>🤖 다른 목소리 {progress.others.done}/{progress.others.total}</span>
-          <span className="ep-spacer" />
-          <button className={`ep-btn${allDone ? " cta" : " soft"}`} disabled={recording} onClick={() => context.go("final")}>완성하러 가기 <Arrow /></button>
-        </div>
-        {job.view && <JobProgress job={job.view} />}
-        {failed && <div className="ep-error" role="alert">{failed}</div>}
-      </StepHero>
-
-      <section className="ep-voice-body">
-        {line && line.mine ? (
-          <div className="ep-card ep-prompter">
-            <small className="ep-muted">
-              장면 {project.scenes.findIndex((s) => s.id === line.sceneId) + 1} · {scene?.title}
-              {line.code ? <> · 다른 곳에서 녹음하면 파일 이름을 <b>{line.code}</b>로 시작해 주세요</> : null}
-            </small>
-            {preview && <video className="ep-prompter-video" src={mediaUrl(project.id, preview)} autoPlay muted loop playsInline />}
-            <div className="ep-prompter-lines">
-              {own.map((l) => (
-                <p key={l.key} className={l.key === line.key ? "now" : ""}>{l.mine ? "" : `${l.speaker}: `}{l.text}</p>
-              ))}
+    <main className="ep-page narrow">
+      {line && button ? (
+        <LineCard project={project} lines={lines} line={line} dim={cueLine(lines, line)} me={series?.creatorName || "하이작"}
+          position={`${at + 1} / ${queue.length}`} mode={mode} setMode={setMode} edits={edits} allowInsert={false} locked={busy}
+          primary={(
+            <button className={`ep-btn big cta${button.act === "stop" ? " rec" : ""}`} disabled={uploading || edits.busy} onClick={press[button.act]}>
+              {button.label}{button.act === "next" && <> <Arrow /></>}
+            </button>
+          )}
+          links={(
+            <>
+              <button className="ep-link" disabled={at === 0 || busy} onClick={() => move(at - 1)}>← 앞 줄</button>
+              {isVoiced(line)
+                ? <button className="ep-link" disabled={busy} onClick={() => void startRecording()}>다시 녹음</button>
+                : <button className="ep-link" disabled={busy} onClick={() => move(at + 1)}>건너뛰기 →</button>}
+            </>
+          )}>
+          {recording && <span className="ep-rec-wave" aria-hidden><i /><i /><i /><i /><i /></span>}
+          {uploading && <p className="ep-muted">녹음을 저장하는 중이에요…</p>}
+          {!busy && isVoiced(line) && <audio key={line.voice!.assetId} className="ep-take" controls src={mediaUrl(project.id, line.voice!.assetId!)} />}
+          {failed && <div className="ep-error" role="alert">{failed}</div>}
+        </LineCard>
+      ) : stage === "others" ? (
+        <StepHero compact mood={failed ? "sorry" : "recording"} title="다른 목소리를 만들어요">
+          {job.view && <JobProgress job={job.view} />}
+          {failed && <div className="ep-error" role="alert">{failed}</div>}
+          {undo}
+          {!quote ? (
+            <div className="ep-go">
+              <span className="ep-muted">TTS 값을 불러오지 못했어요.</span>
+              <button className="ep-link" onClick={reloadQuote}>다시 불러오기</button>
             </div>
-            <div className="ep-row">
-              {recording
-                ? <button className="ep-btn big rec" onClick={stopRecording}>■ 정지</button>
-                : <button className="ep-btn big" disabled={uploading} onClick={startRecording}>● {isVoiced(line) ? "다시 녹음" : "녹음 시작"}</button>}
-              {recording && <span className="ep-rec-wave" aria-hidden><i /><i /><i /><i /><i /></span>}
-              {isVoiced(line) && !recording && <audio controls src={mediaUrl(project.id, line.voice!.assetId!)} />}
-              <span className="ep-spacer" />
-              <button className="ep-btn ghost" disabled={recording || uploading} onClick={() => setCurrent(nextToRecord(lines, line.key)?.key ?? line.key)}>다음 줄 →</button>
-            </div>
-            {!recording && (
-              <div className="ep-row">
-                <span className="ep-muted">이미 녹음한 파일이 있나요?</span>
-                {series?.materialsPath && (
-                  <button className="ep-btn soft" disabled={uploading || !!job.busy} onClick={() => setPicking(true)}>📁 자료에서 고르기</button>
-                )}
-                <button className="ep-btn soft" disabled={uploading || !!job.busy} onClick={() => void chooseFile()}>파일 고르기</button>
-              </div>
-            )}
-            {uploading && <p className="ep-muted">녹음을 저장하는 중이에요…</p>}
-          </div>
-        ) : (
-          <div className="ep-panel ep-prompter"><p className="ep-muted">녹음할 내 대사가 없어요.</p></div>
-        )}
-
-        <aside className="ep-panel ep-lines">
-          {quote && (quote.keys.length > 0 || quote.pending > 0 || quote.attention.length > 0) && (
-            <div className="ep-tts">
-              <strong>🤖 다른 목소리 만들기 (TTS)</strong>
-              {quote.keys.length > 0 && <span>{quote.keys.length}줄 · {quote.modelName} · 약 {formatUsd(quote.usd)}</span>}
+          ) : (
+            <>
+              {quote.keys.length > 0 && <p className="ep-summary">{ttsSummary(quote)}</p>}
               {quote.attention.length > 0 && (
-                <div className="ep-tts-uncertain">
+                <div className="ep-tts-uncertain ep-wide">
                   {quote.uncertain > 0 && <span className="ep-muted">fal.ai에 접수됐는지 모르는 대사가 있어요(돈이 나갔을 수 있어요). fal.ai 대시보드에서 확인한 뒤 다시 만들지 정해 주세요.</span>}
                   {quote.failed > 0 && <span className="ep-muted">TTS가 실패한 대사가 있어요. 이유를 보고 다시 만들지 정해 주세요. 다시 만들면 새로 결제돼요.</span>}
                   {quote.attention.map((a) => (
@@ -187,37 +200,65 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                   ))}
                 </div>
               )}
-              {quote.missingVoices.length > 0 ? (
-                <div className="ep-row">
-                  <span className="ep-muted">{quote.missingVoices.join(", ")} 목소리를 먼저 골라 주세요.</span>
-                  <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>설정 열기</button>
-                </div>
-              ) : quote.uncertain > 0 ? null : quote.pending > 0 ? (
-                <button className="ep-btn" disabled={!!job.busy} onClick={() => job.start("voice-tts-fetch")}>결과 가져오기 ({quote.pending}줄)</button>
-              ) : quote.keys.length === 0 ? null : !quote.falConnected ? (
-                <div className="ep-row">
-                  <span className="ep-muted">TTS를 만들려면 fal.ai 키가 필요해요.</span>
-                  <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>설정에서 키 넣기</button>
-                </div>
-              ) : confirming ? (
-                <div className="ep-row">
-                  <button className="ep-btn" disabled={!!job.busy} onClick={makeTts}>{formatUsd(quote.usd)} 결제하고 만들기</button>
-                  <button className="ep-btn ghost" onClick={() => setConfirming(false)}>취소</button>
-                </div>
-              ) : (
-                <button className="ep-btn" disabled={!!job.busy} onClick={() => setConfirming(true)}>{job.busy ? "만드는 중…" : "TTS 만들기"}</button>
-              )}
-            </div>
+              <div className="ep-go">
+                {quote.missingVoices.length > 0 ? (
+                  <>
+                    <span className="ep-muted">{quote.missingVoices.join(", ")} 목소리를 먼저 골라 주세요.</span>
+                    <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>설정 열기</button>
+                  </>
+                ) : quote.uncertain > 0 ? null : quote.pending > 0 ? (
+                  <button className="ep-btn big cta" disabled={!!job.busy} onClick={() => job.start("voice-tts-fetch")}>결과 가져오기 ({quote.pending}줄)</button>
+                ) : quote.keys.length === 0 ? null : !quote.falConnected ? (
+                  <>
+                    <span className="ep-muted">TTS를 만들려면 fal.ai 키가 필요해요.</span>
+                    <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>설정에서 키 넣기</button>
+                  </>
+                ) : askedAt !== null ? (
+                  <>
+                    <button key="pay" className="ep-btn big cta" disabled={!!job.busy} onClick={() => void makeTts()}>{formatUsd(quote.usd)} 결제하고 만들기</button>
+                    <button className="ep-link" onClick={() => setAskedAt(null)}>취소</button>
+                  </>
+                ) : (
+                  <button key="ask" className="ep-btn big cta" disabled={!!job.busy} onClick={() => setAskedAt(Date.now())}>{job.busy ? "만드는 중…" : "TTS 만들기"}</button>
+                )}
+              </div>
+            </>
           )}
+          <div className="ep-links">
+            {backToMine}
+            <button className="ep-link" onClick={() => context.go("final")}>그냥 완성하러 가기</button>
+          </div>
+        </StepHero>
+      ) : (
+        <StepHero compact mood={failed ? "sorry" : "listening"}
+          title={!lines.length ? "대사가 없어요" : missing ? `녹음 안 한 줄이 ${missing}개 있어요` : "목소리가 다 들어갔어요"}>
+          {failed && <div className="ep-error" role="alert">{failed}</div>}
+          {undo}
+          <div className="ep-go">
+            <button className="ep-btn big cta" onClick={() => context.go("final")}>완성하러 가기 <Arrow /></button>
+          </div>
+          <div className="ep-links">
+            {missing ? <button className="ep-link" onClick={() => move(firstUnrecorded(queue))}>녹음 안 한 줄로 가기</button> : backToMine}
+          </div>
+        </StepHero>
+      )}
+
+      {stage === "others" && (
+        <Disclosure title="대사 보기" hint={`${others.length}줄`}>
+          {others.map((l) => <p key={l.key} className="ep-line-dim"><b>{l.speaker}</b>{l.text}</p>)}
+          <div className="ep-links"><button className="ep-link" onClick={() => context.go("lines")}>대본 보기에서 고치기</button></div>
+        </Disclosure>
+      )}
+      {lines.length > 0 && (
+        <Disclosure title="전체 대사" hint={`${lines.length}줄`}>
           {project.scenes.map((s, i) => {
-            const mine = lines.filter((l) => l.sceneId === s.id);
-            if (!mine.length) return null;
+            const own = lines.filter((l) => l.sceneId === s.id);
+            if (!own.length) return null;
             return (
               <div key={s.id} className="ep-line-group">
                 <h3>{i + 1}. {s.title}</h3>
-                {mine.map((l) => (
-                  <button key={l.key} className={`ep-line${l.key === current ? " sel" : ""}`} disabled={!l.mine || recording}
-                    onClick={() => setCurrent(l.key)}>
+                {own.map((l) => (
+                  <button key={l.key} className={`ep-line${l.key === line?.key ? " sel" : ""}`} disabled={!l.mine || busy} onClick={() => move(queue.indexOf(l))}>
                     <span>{l.mine ? "🎙" : "🤖"}</span>
                     <span className="ep-line-text">{l.mine ? "" : `${l.speaker}: `}{l.text}</span>
                     <span className={`ep-chip${isVoiced(l) ? " on" : " quiet"}`}>
@@ -230,10 +271,19 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
               </div>
             );
           })}
-        </aside>
-      </section>
+        </Disclosure>
+      )}
+      {line && (
+        <Disclosure title="녹음 파일 붙이기" hint="다른 곳에서 녹음한 이 줄">
+          <div className="ep-row">
+            {series?.materialsPath && <button className="ep-btn ghost" disabled={busy || !!job.busy} onClick={() => setPicking(true)}>📁 자료에서 고르기</button>}
+            <button className="ep-btn ghost" disabled={busy || !!job.busy} onClick={() => void chooseFile()}>파일 고르기</button>
+          </div>
+          {code && <p className="ep-muted">다른 곳에서 녹음하면 파일 이름을 <b>{code}</b>로 시작해 주세요</p>}
+        </Disclosure>
+      )}
       {picking && series && line && (
-        <MaterialPicker seriesId={series.id} kinds={["audio"]} title={`${line.code ?? "이 줄"}에 붙일 녹음`}
+        <MaterialPicker seriesId={series.id} kinds={["audio"]} title={`${code ?? "이 줄"}에 붙일 녹음`}
           note="녹음은 프로젝트에 복사해서 써요. 자료 폴더의 원본은 그대로예요."
           onPick={(m) => { setPicking(false); void attach(m.path); }} onClose={() => setPicking(false)}
           onOpenSeries={() => { setPicking(false); context.editSeries(series); }} />

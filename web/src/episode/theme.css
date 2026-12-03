@@ -451,6 +451,8 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-line-input::placeholder { color: var(--muted); font-weight: 700; }
 .ep-line-msg { min-height: 24px; font-size: 14.5px; font-weight: 700; color: var(--ink-2); line-height: 1.6; }
 .ep-line-msg.bad { color: var(--danger); }
+.ep-line-card > .ep-error { justify-self: stretch; }
+.ep-take { height: 38px; max-width: 100%; }
 /* Production: one state at a time. A scene to check is its one line, its clip, what the AI did and one dark button. */
 .ep-scene-check { display: grid; gap: 14px; justify-items: start; }
 .ep-scene-check h1 { display: flex; gap: 12px; align-items: start; font-size: 22px; font-weight: 900; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
@@ -478,20 +480,13 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-copy { min-height: 160px; font-size: 13px; }
 
 /* ---------- Voice and finish ---------- */
-.ep-voice-body { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
-.ep-prompter { display: grid; gap: 14px; }
-.ep-prompter-video { width: 100%; aspect-ratio: 16 / 9; background: #1d1930; border: var(--line); border-radius: 18px; display: grid; place-items: center; color: #d9d4ee; text-align: center; padding: 16px; }
-.ep-prompter-lines { display: grid; gap: 6px; }
-.ep-prompter-lines p { font-size: 17px; font-weight: 600; color: var(--muted); }
-.ep-prompter-lines p.now { font-size: 28px; font-weight: 900; line-height: 1.35; color: var(--ink); background: var(--sun-soft); border: 2px solid var(--ink); border-radius: 16px; padding: 12px 16px; animation: ep-pop .35s var(--spring) both; }
 .ep-rec-wave { display: inline-flex; align-items: center; gap: 3px; height: 26px; }
 .ep-rec-wave i { width: 4px; border-radius: 4px; background: var(--danger); animation: ep-wave .8s ease-in-out infinite; }
 .ep-rec-wave i:nth-child(2) { animation-delay: .1s; }
 .ep-rec-wave i:nth-child(3) { animation-delay: .2s; }
 .ep-rec-wave i:nth-child(4) { animation-delay: .3s; }
 .ep-rec-wave i:nth-child(5) { animation-delay: .4s; }
-.ep-lines, .ep-cuts-list { display: grid; gap: 12px; }
-.ep-tts { display: grid; gap: 8px; padding: 12px; border: 2px dashed var(--ink); border-radius: 16px; background: var(--soft); }
+.ep-cuts-list { display: grid; gap: 12px; }
 .ep-tts-uncertain { display: grid; gap: 6px; }
 .ep-tts-attention { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .ep-tts-attention > span { min-width: 0; overflow-wrap: anywhere; }
@@ -566,7 +561,7 @@ button.ep-line-who.pick { cursor: pointer; }
   .ep-app { padding: 0 18px 40px; }
   .ep-header { margin: 0 -18px; padding: 0 18px; gap: 10px; }
   .ep-how { grid-template-columns: 1fr; }
-  .ep-voice-body, .ep-board-body, .ep-recipe-editor { grid-template-columns: 1fr; }
+  .ep-board-body, .ep-recipe-editor { grid-template-columns: 1fr; }
   fieldset.ep-script-body { grid-template-columns: 200px minmax(0, 1fr); }
   .ep-title strong { max-width: 16ch; }
 }

@@ -1,31 +1,91 @@
 import { describe, expect, it } from "vitest";
-import type { VoiceLine } from "./episodeTypes";
-import { formatUsd, isVoiced, nextToRecord, voiceProgress } from "./voiceRules";
+import type { EpisodeProject, VoiceLine } from "./episodeTypes";
+import { allLines } from "./lineRules";
+import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceStage } from "./voiceRules";
 
-const line = (key: string, mine: boolean, voice: VoiceLine["voice"] = null): VoiceLine => ({
-  key, sceneId: "s1", index: 0, speaker: mine ? "하이작" : "Claude", text: key, mine, voice,
-});
+const ME = "하이작";
+const TAKE: VoiceLine["voice"] = { source: "record", assetId: "x", duration: 1 };
+const TTS: VoiceLine["voice"] = { source: "tts", assetId: "y", duration: 2 };
+const said = (key: string, sceneId: string, index: number, speaker: string, voice: VoiceLine["voice"] = null): VoiceLine =>
+  ({ key, sceneId, index, speaker, text: key, mine: speaker === ME, voice });
+const scene = (id: string) => ({ id, title: id, script: "", duration: 6 });
+const project: EpisodeProject = { id: "p", title: "편", revision: 1, scenes: [scene("s1"), scene("s2")] };
+const lines = (...voice: VoiceLine[]) => allLines(project, voice);
 
 describe("voiceRules", () => {
-  const lines = [
-    line("a", true, { source: "record", assetId: "x", duration: 1 }),
-    line("b", true),
-    line("c", false, { source: "tts_pending" }),
-    line("d", false, { source: "tts", assetId: "y", duration: 2 }),
-    line("e", true),
-  ];
+  // s1: me (take), Claude (waiting for a paid TTS), me, me   s2: me, Claude (TTS)
+  const all = lines(
+    said("e", "s2", 0, ME), said("f", "s2", 1, "Claude", TTS),
+    said("a", "s1", 0, ME, TAKE), said("b", "s1", 1, "Claude", { source: "tts_pending" }), said("c", "s1", 2, ME), said("d", "s1", 3, ME),
+  );
+  const queue = myQueue(all);
 
   it("counts a line as voiced only once its audio exists", () => {
-    expect(isVoiced(lines[0])).toBe(true);
-    expect(isVoiced(lines[2])).toBe(false);
-    expect(voiceProgress(lines)).toEqual({ mine: { done: 1, total: 3 }, others: { done: 1, total: 2, pending: 1 } });
+    expect(isVoiced(all[0])).toBe(true);
+    expect(isVoiced(all[1])).toBe(false);       // paid, still on its way
+    expect(isVoiced(all[2])).toBe(false);
   });
 
-  it("walks to the next line of mine that still needs a take", () => {
-    expect(nextToRecord(lines)?.key).toBe("b");
-    expect(nextToRecord(lines, "b")?.key).toBe("e");
-    expect(nextToRecord(lines, "e")?.key).toBe("b");
-    expect(nextToRecord([lines[0]])).toBeNull();
+  it("walks my lines only, in scene order", () => {
+    expect(queue.map((l) => l.key)).toEqual(["a", "c", "d", "e"]);
+  });
+
+  it("opens on my first line without a take", () => {
+    expect(firstUnrecorded(queue)).toBe(1);
+    expect(firstUnrecorded(myQueue(lines(said("a", "s1", 0, ME))))).toBe(0);
+    expect(unrecorded(queue)).toBe(3);
+  });
+
+  it("opens past my last line when every line of mine has a take", () => {
+    const done = myQueue(lines(said("a", "s1", 0, ME, TAKE), said("b", "s1", 1, "Claude"), said("c", "s2", 0, ME, { source: "file", assetId: "z", duration: 3 })));
+    expect(firstUnrecorded(done)).toBe(2);
+    expect(unrecorded(done)).toBe(0);
+    expect(firstUnrecorded([])).toBe(0);
+  });
+
+  it("shows one line of mine until I am past the last one", () => {
+    expect(voiceStage(all, 0)).toBe("mine");
+    expect(voiceStage(all, 3)).toBe("mine");
+  });
+
+  it("turns to the other voices after my last line while one of them has no audio", () => {
+    expect(voiceStage(all, 4)).toBe("others");                                 // the paid one has not arrived
+    expect(voiceStage(lines(said("a", "s1", 0, ME), said("b", "s1", 1, "Claude")), 1)).toBe("others");   // my take skipped
+    expect(voiceStage(lines(said("b", "s1", 0, "Claude", { source: "tts_failed" })), 0)).toBe("others");
+  });
+
+  it("is done when the other voices are made or there are none", () => {
+    expect(voiceStage(lines(said("a", "s1", 0, ME, TAKE), said("b", "s1", 1, "Claude", TTS)), 1)).toBe("done");
+    expect(voiceStage(lines(said("a", "s1", 0, ME)), 1)).toBe("done");          // nobody else speaks
+    expect(voiceStage([], 0)).toBe("done");
+  });
+
+  it("shows the line before mine only when someone else says it, in the same scene", () => {
+    const by = (key: string) => all.find((l) => l.key === key)!;
+    expect(cueLine(all, by("a"))).toBeNull();           // the first line of the scene
+    expect(cueLine(all, by("c"))?.key).toBe("b");       // Claude spoke just before
+    expect(cueLine(all, by("d"))).toBeNull();           // my own line is above
+    expect(cueLine(all, by("e"))).toBeNull();           // a new scene
+  });
+
+  it("gives my line one dark button: record, stop, then on to the next line", () => {
+    const fresh = all[2];
+    const taken = all[0];
+    expect(recordButton(fresh, false, false)).toEqual({ act: "record", label: "● 녹음" });
+    expect(recordButton(fresh, true, false)).toEqual({ act: "stop", label: "■ 정지" });
+    expect(recordButton(taken, false, false)).toEqual({ act: "next", label: "다음 줄" });
+    expect(recordButton(taken, true, false)).toEqual({ act: "stop", label: "■ 정지" });      // recording again
+    expect(recordButton(taken, false, true)).toEqual({ act: "next", label: "다 했어요" });
+  });
+
+  it("sums the other voices up in one line", () => {
+    expect(ttsSummary({ keys: ["b", "f", "g"], usd: 0.04 })).toBe("3줄 · 약 $0.040");
+  });
+
+  it("does not take the second click of a double click as the go-ahead to pay", () => {
+    expect(payArmed(null, 5000)).toBe(false);            // the price was never asked for
+    expect(payArmed(5000, 5200)).toBe(false);            // the same double click
+    expect(payArmed(5000, 5700)).toBe(true);
   });
 
   it("shows dollars to a tenth of a cent", () => {
