@@ -425,6 +425,32 @@ fieldset.ep-script-body:disabled { opacity: .65; }
 .ep-decision h2 { font-size: 20px; font-weight: 900; display: flex; align-items: center; gap: 10px; }
 .ep-preview { width: min(960px, 100%); aspect-ratio: 16 / 9; background: #111; border: var(--line); border-radius: 18px; }
 .ep-summary { font-weight: 700; line-height: 1.5; }
+/* The line card (lines view and voice screen): one line to read, everything else quiet. */
+.ep-back { justify-self: start; }
+.ep-line-card { display: grid; gap: 12px; justify-items: start; }
+.ep-line-card > .ep-preview, .ep-line-card > .ep-line-now, .ep-line-card > .ep-line-head { justify-self: stretch; }
+.ep-line-head { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+.ep-line-scene { display: flex; gap: 10px; align-items: start; font-size: 15px; font-weight: 800; color: var(--ink-2); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.ep-line-scene .ep-num { width: 24px; height: 24px; font-size: 12.5px; }
+.ep-line-clip { width: min(100%, calc(32vh * 16 / 9)); justify-self: center; }
+.ep-line-dim { color: var(--muted); font-size: 15px; font-weight: 600; line-height: 1.5; opacity: .75; overflow-wrap: anywhere; }
+.ep-line-dim b { font-weight: 800; margin-right: 8px; }
+.ep-line-now { display: grid; gap: 6px; justify-items: start; }
+.ep-line-who { font-size: 13px; font-weight: 900; padding: 3px 11px; border-radius: 999px; border: 2px solid var(--ink); background: var(--violet-soft); color: var(--violet-deep); }
+.ep-line-who.me { background: var(--sun-soft); color: var(--ink); }
+button.ep-line-who.pick { cursor: pointer; }
+/* The line and its editor share one look, so opening a line changes nothing but the frame. */
+.ep-line-say, .ep-line-input { border-radius: 14px; padding: 6px 10px; margin: 0 -10px; font-size: 26px; font-weight: 900; line-height: 1.4; letter-spacing: -0.02em; color: var(--ink);
+  word-break: keep-all; overflow-wrap: anywhere; }
+.ep-line-say { display: flex; gap: 10px; align-items: baseline; text-align: left; background: none; border: 2.5px solid transparent; cursor: text; }
+.ep-line-say:hover:not(:disabled) { border-color: var(--hair); background: var(--soft); }
+.ep-line-say:disabled { cursor: default; }
+.ep-line-pen { flex: none; font-size: 17px; color: var(--muted); }
+.ep-line-input { display: block; justify-self: stretch; field-sizing: content; resize: none; border: 2.5px solid var(--ink); background: #fff; transition: box-shadow .2s; }
+.ep-line-input:focus { outline: none; box-shadow: 0 0 0 4px var(--violet-soft); }
+.ep-line-input::placeholder { color: var(--muted); font-weight: 700; }
+.ep-line-msg { min-height: 24px; font-size: 14.5px; font-weight: 700; color: var(--ink-2); line-height: 1.6; }
+.ep-line-msg.bad { color: var(--danger); }
 /* Production: one state at a time. A scene to check is its one line, its clip, what the AI did and one dark button. */
 .ep-scene-check { display: grid; gap: 14px; justify-items: start; }
 .ep-scene-check h1 { display: flex; gap: 12px; align-items: start; font-size: 22px; font-weight: 900; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }

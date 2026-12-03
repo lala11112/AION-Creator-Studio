@@ -75,6 +75,8 @@ class LineEditTest(unittest.TestCase):
         self.assertEqual(self.script(), '[하이작]\n기둥 뒤는 안전할까요\n이번엔 진짜예요\n[Claude]\n기둥을 세웠어요')
         self.assertEqual(result['key'], self.key('기둥 뒤는 안전할까요'))
         self.assertEqual(result['project']['scenes'][0]['script'], self.script())
+        self.assertEqual(result['lines'], voice_lines(self.project()))      # the screen redraws from the engine's own list
+        self.assertEqual(result['lines'][0]['key'], result['key'])
 
     def test_remove_takes_one_line_out(self):
         result = self.edit(op='remove', key=self.key('이번엔 진짜예요'))
@@ -287,6 +289,7 @@ class LineEditTest(unittest.TestCase):
         self.assertFalse(self.project()['episode'].get('linesEditedAt'))
         same = self.edit(op='change', key=self.key('기둥 뒤는 안전하겠죠'), text='기둥 뒤는 안전하겠죠')
         self.assertEqual(same['key'], self.key('기둥 뒤는 안전하겠죠'))
+        self.assertEqual(same['lines'], voice_lines(self.project()))
         self.assertFalse(self.project()['episode'].get('linesEditedAt'))                 # nothing changed, nothing to lose
         self.edit(op='change', key=self.key('기둥 뒤는 안전하겠죠'), text='기둥 뒤는 안전할까요')
         self.assertTrue(self.project()['episode']['linesEditedAt'])

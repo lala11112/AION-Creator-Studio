@@ -8,7 +8,7 @@ screen sends as the opposite edit, give every take back.
 """
 from .production import SPEAKER
 from .store import Invalid, now
-from .voice import line_key
+from .voice import line_key, voice_lines
 
 OPS = ('change', 'remove', 'insert')
 MAX_TEXT = 500      # the screen stops at 200; an undo of an older, longer line must still be accepted
@@ -193,5 +193,6 @@ class LineService:
             # Not store.save: an edited line keeps the episode confirmed (design 8.7).
             project = self.studio.store.mutate(project_id, lambda value: done.update(key=_apply(value, op, data, speaker, text)))
         except _Unchanged:
-            return {'project': self.studio.store.get(project_id), 'key': data['key']}
-        return {'project': project, 'key': done['key']}
+            project, done = self.studio.store.get(project_id), {'key': data['key']}
+        # The lines come back as the engine keys them, so the screen never works out a key itself.
+        return {'project': project, 'key': done['key'], 'lines': voice_lines(project, self.studio.creator_of(project))}
