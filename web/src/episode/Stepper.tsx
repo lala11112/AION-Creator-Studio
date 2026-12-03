@@ -1,4 +1,4 @@
-import { STEPS, canEnter, stepLabel } from "./episodeSteps";
+import { STEPS, canEnter, litStep, stepLabel } from "./episodeSteps";
 import type { EpisodeProject, Step } from "./episodeTypes";
 import { Face } from "./Mascot";
 
@@ -8,7 +8,7 @@ export default function Stepper({ step, project, gameMode, go }: {
   step: Step; project: EpisodeProject | null; gameMode: boolean; go: (step: Step) => void;
 }) {
   const steps = STEPS.filter((s) => s.id !== "series");
-  const at = steps.findIndex((s) => s.id === step);
+  const at = steps.findIndex((s) => s.id === litStep(step));
   return (
     <nav className="ep-steps" aria-label="제작 단계">
       <ol className="ep-stepper">

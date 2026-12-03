@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STEPS, canEnter, firstOpenStep, stepLabel } from "./episodeSteps";
+import { STEPS, canEnter, firstOpenStep, litStep, stepLabel } from "./episodeSteps";
 import type { EpisodeProject } from "./episodeTypes";
 
 const project = (episode: Partial<EpisodeProject["episode"]> = {}, scenes = 0): EpisodeProject => ({
@@ -18,11 +18,26 @@ describe("canEnter", () => {
     expect(canEnter("topic", project())).toBe(true);
     expect(canEnter("topic", null)).toBe(false);
   });
-  it("needs a topic for the recipe and a recipe for the script", () => {
+  it("needs a topic for the outline and the mood behind it", () => {
+    expect(canEnter("outline", project())).toBe(false);
     expect(canEnter("recipe", project())).toBe(false);
+    // An old episode with a topic and no mood opens on the outline: the mood is filled in when a draft starts.
+    expect(canEnter("outline", project({ topic }))).toBe(true);
     expect(canEnter("recipe", project({ topic }))).toBe(true);
-    expect(canEnter("script", project({ topic }))).toBe(false);
-    expect(canEnter("script", project({ topic, recipe }))).toBe(true);
+  });
+  it("needs scenes for the script and the line view", () => {
+    expect(canEnter("script", project({ topic, recipe }))).toBe(false);
+    expect(canEnter("lines", project({ topic, recipe }))).toBe(false);
+    expect(canEnter("script", project({ topic, recipe }, 3))).toBe(true);
+    expect(canEnter("lines", project({ topic, recipe }, 3))).toBe(true);
+    expect(canEnter("lines", project({}, 3))).toBe(false);
+  });
+  it("lists what each of the four states may enter", () => {
+    const open = (p: EpisodeProject) => (["topic", "outline", "recipe", "script", "lines", "board", "voice", "final"] as const).filter((s) => canEnter(s, p));
+    expect(open(project())).toEqual(["topic"]);
+    expect(open(project({ topic }))).toEqual(["topic", "outline", "recipe"]);
+    expect(open(project({ topic, recipe }, 3))).toEqual(["topic", "outline", "recipe", "script", "lines"]);
+    expect(open(project({ topic, recipe, confirmedAt: "x" }, 3))).toEqual(["topic", "outline", "recipe", "script", "lines", "board", "voice", "final"]);
   });
   it("opens the board only after confirmation", () => {
     expect(canEnter("board", project({ topic, recipe }, 2))).toBe(false);
@@ -41,9 +56,22 @@ describe("canEnter", () => {
   });
   it("resumes at the furthest open step", () => {
     expect(firstOpenStep(null)).toBe("series");
-    expect(firstOpenStep(project({ topic, recipe }))).toBe("script");
+    expect(firstOpenStep(project())).toBe("topic");
+    expect(firstOpenStep(project({ topic }))).toBe("outline");
+    expect(firstOpenStep(project({ topic, recipe }))).toBe("outline");
+    expect(firstOpenStep(project({ topic, recipe }, 3))).toBe("outline");
     // A confirmed episode reopens on the board; voice and finish are chosen from the chips.
     expect(firstOpenStep(project({ topic, recipe, confirmedAt: "x" }, 1))).toBe("board");
+  });
+});
+
+describe("the header", () => {
+  it("shows five steps of an episode", () => {
+    expect(STEPS.filter((s) => s.id !== "series").map((s) => s.label)).toEqual(["주제", "줄거리", "제작", "목소리", "완성"]);
+  });
+  it("keeps the outline lit on the screens opened from it", () => {
+    expect((["recipe", "script", "lines"] as const).map(litStep)).toEqual(["outline", "outline", "outline"]);
+    expect((["topic", "outline", "board", "voice", "final"] as const).map(litStep)).toEqual(["topic", "outline", "board", "voice", "final"]);
   });
 });
 

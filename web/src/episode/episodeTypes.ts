@@ -44,6 +44,8 @@ export type EpisodeState = {
   recipeSuggestion: Recipe | null;
   flow: string[];
   confirmedAt: string | null;
+  /** Set when a line was edited by hand, cleared when a new draft arrives: a redraft then asks first. */
+  linesEditedAt?: string | null;
 };
 
 export type EpisodeScene = {
@@ -173,7 +175,8 @@ export type HomeHook = {
   shoot: (next?: boolean) => Promise<void>;
 };
 
-export type Step = "series" | "topic" | "recipe" | "script" | "board" | "voice" | "final";
+/** recipe, script and lines are opened from the outline; they are not steps of the header. */
+export type Step = "series" | "topic" | "outline" | "recipe" | "script" | "lines" | "board" | "voice" | "final";
 
 /** studio/voice.py: one spoken line = one audio file (my take or a character's TTS). */
 export type VoiceLine = {

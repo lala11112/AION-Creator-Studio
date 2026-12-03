@@ -50,7 +50,7 @@ export type EpisodeContext = {
 
 const NO_SERIES: SeriesState = { activeId: null, defaultId: null, items: [] };
 /** The colour of each step: its hero, the blobs behind it and its sparkles. */
-const TONE: Record<Step, string> = { series: "sun", topic: "teal", recipe: "pink", script: "mint", board: "sky", voice: "violet", final: "sun" };
+const TONE: Record<Step, string> = { series: "sun", topic: "teal", outline: "mint", recipe: "pink", script: "mint", lines: "mint", board: "sky", voice: "violet", final: "sun" };
 
 export default function EpisodeApp() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
