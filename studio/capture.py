@@ -93,7 +93,7 @@ def submit_capture(game_path, request):
     atomic_json(_box(game_path, 'inbox') / f'{request_id}.json',
                 {'id': request_id, 'kind': 'capture', 'scene': request.get('scene') or '', 'camera': request['camera'],
                  'seconds': float(seconds), 'width': SIZE[0], 'height': SIZE[1], 'fps': FPS, 'output': output,
-                 'demoMenu': menu, 'createdAt': now()})
+                 'demoMenu': menu, 'createdAt': now(), **({'hideUi': True} if request.get('hideUi') else {})})
     return request_id
 
 

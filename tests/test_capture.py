@@ -43,6 +43,12 @@ class CaptureMailboxTest(unittest.TestCase):
         with self.assertRaises(Invalid):
             submit_capture(str(self.game), {**self.request(), 'demoMenu': 'File/Quit'})
 
+    def test_capture_hide_ui(self):
+        box = self.game / 'AionCapture' / 'inbox'
+        read = lambda rid: json.loads((box / f'{rid}.json').read_text(encoding='utf-8'))
+        self.assertIs(read(submit_capture(str(self.game), {**self.request(), 'hideUi': True}))['hideUi'], True)
+        self.assertNotIn('hideUi', read(submit_capture(str(self.game), self.request())))
+
     def test_submit_rejects_bad_request(self):
         for change in ({'seconds': 0}, {'seconds': 31}, {'camera': 'drone'}, {'output': 'relative.mp4'}):
             with self.assertRaises(Invalid, msg=change):
