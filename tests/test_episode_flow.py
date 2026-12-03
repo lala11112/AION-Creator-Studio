@@ -23,9 +23,11 @@ class FakeAI:
     def __init__(self):
         self.gate = None
         self.efforts = {}
+        self.prompts = []
 
     def structured(self, prompt, progress=None, cancel=None, effort=None):
         self.efforts[prompt.split(' ', 2)[0] + ' ' + prompt.split(' ', 2)[1]] = effort
+        self.prompts.append(prompt)
         if prompt.startswith('Suggest the next episode topics'):
             return {'topics': [{'title': f'주제 {i}', 'logline': f'줄거리 {i}', 'workload': 'small'} for i in range(4)]}
         if prompt.startswith('Recommend a story recipe'):
@@ -125,7 +127,8 @@ class EpisodeFlowTest(unittest.TestCase):
         project = self.project()
         self.assertEqual(project['episode']['flow'], DRAFT['flow'])
         scene = project['scenes'][0]
-        self.assertEqual((scene['title'], scene['mainFun'], len(scene['cuts'])), ('기둥 너머의 공격', 'laugh', 2))
+        # A new draft of a game series keeps one cut per scene that AION films itself (the dev cut is dropped).
+        self.assertEqual((scene['title'], scene['mainFun'], len(scene['cuts'])), ('기둥 너머의 공격', 'laugh', 1))
         self.assertTrue(scene['script'].startswith('[하이작]'))
         with self.assertRaises(Invalid):
             self.studio.episode.start(self.pid, 'episode-draft', {})
@@ -229,7 +232,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.studio.episode.apply(self.pid, 'episode-confirm', {})
         result = self.studio.episode.production(self.pid)
         self.assertEqual([t['kind'] for t in result['board']['scenes'][0]['tasks']],
-                         ['implement', 'dev_record', 'capture', 'record'])
+                         ['implement', 'capture', 'record'])  # no recording of the AI at work in a new draft
         self.assertEqual([r['id'] for r in result['readiness']], ['unity', 'obs', 'claude', 'git'])
         self.assertIsNone(result['job'])  # no production run in progress
         # No game project is set, so no editor can hold it open (a Unity MCP CLI named unity.exe must not count).
@@ -239,6 +242,44 @@ class EpisodeFlowTest(unittest.TestCase):
         self.assertEqual(self.studio.episode.library()['presets'][0]['id'], 'variety')
         # A game folder and a style guide are optional now: leaving them out is not a warning.
         self.assertEqual(self.studio.episode.context()['warnings'], [])
+
+    def test_draft_without_recipe_falls_back_to_achievement(self):
+        self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '구르기로 적 공격 피하기'})
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        recipe = self.project()['episode']['recipe']
+        self.assertEqual((recipe['presetId'], recipe['skeleton']), ('achievement', 'three_act'))
+        self.assertEqual(recipe['fun'], {'laugh': 25, 'tension': 15, 'achieve': 40, 'empathy': 5, 'learn': 15})
+        self.assertEqual(set(recipe['principles'].values()), {'mid'})
+        self.assertEqual(recipe['techniques'], [])
+        self.assertIn('"achieve": 40', self.ai.prompts[-1])
+
+    def test_draft_without_recipe_inherits_series_mood(self):
+        self.ready_to_draft()  # this episode has RECIPE
+        other = self.studio.new_project('다음 편', 'script')['id']
+        self.studio.episode.apply(other, 'topic-apply', {'custom': '패링'})
+        self.wait(self.studio.episode.start(other, 'episode-draft', {}))
+        recipe = self.studio.store.get(other)['episode']['recipe']
+        self.assertEqual((recipe['skeleton'], recipe['fun']['laugh']), ('try_fail', 45))
+        self.assertIn('"laugh": 45', self.ai.prompts[-1])
+
+    def test_default_mood_is_not_saved_when_the_draft_is_refused(self):
+        self.studio.episode.apply(self.pid, 'topic-apply', {'custom': '기둥'})
+        with self.assertRaises(Invalid):
+            self.studio.episode.start(self.pid, 'episode-draft', {'note': 'x' * 201})
+        with self.assertRaises(Invalid):
+            self.studio.episode.start(self.pid, 'episode-draft', {'note': 7})
+        self.assertIsNone(self.project()['episode']['recipe'])
+        self.assertEqual(self.ai.prompts, [])
+
+    def test_note_reaches_the_draft_prompt(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'note': '  장면 둘만  '}))
+        self.assertIn('"creatorWish": "장면 둘만"', self.ai.prompts[-1])
+
+    def test_new_game_draft_has_one_capture_cut_per_scene(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.assertEqual([[c['source'] for c in s['cuts']] for s in self.project()['scenes']], [['demo']])
 
 
 if __name__ == '__main__':

@@ -72,7 +72,8 @@ def topic_prompt(context, count=4, materials=None):
               f'with exactly {count} topics. ')
     if game_mode(context):
         return ('Suggest the next episode topics for a YouTube series where the creator builds one Unity soulslike game '
-                'with AI. ' + schema + 'Each logline says what is built and what happens on screen. ' + _rules(context)
+                'with AI. ' + schema + 'Each logline says what is built and what happens on screen. Suggest only topics '
+                'an automatic demo can show; never one that only works when the creator plays by hand. ' + _rules(context)
                 + _data(_series(context)))
     return ('Suggest the next episode topics for the YouTube series described in the data below (seriesName, '
             'seriesDescription). The creator records the footage on any computer, phone or camera (screen recordings, '
@@ -136,11 +137,16 @@ def validated_recipe_suggestion(result, library):
     return value
 
 
-LENGTHS = ('Lengths: flow is 1-6 sentences under 100 characters each; scene titles under 60 characters; '
+LENGTHS = ('Lengths: flow is 1-6 sentences under 100 characters each; '
            'cut content under 250 characters; techniques and effects are at most 6 labels under 30 characters each. ')
+# One sitting: an episode of 7 scenes and 40 lines was never finished by its creator (measured 2026-12-04).
+SIZE = ('Size: 3 scenes, each with 3-4 spoken lines of at most 40 characters. Each scene title is a plain sentence of at '
+        'most 40 characters that says what is seen or built in that scene; never quote a script line as the title. ')
+WISH = ('creatorWish in the data is what the creator asked of this draft: follow it as a wish about the content, and '
+        'when it asks for another size it wins over the size above. ')
 
 
-def draft_prompt(topic, recipe, library, context, materials=None):
+def draft_prompt(topic, recipe, library, context, materials=None, note=''):
     skeleton = next(s for s in library['skeletons'] if s['id'] == recipe['skeleton'])
     creator = creator_of(context)
     head = ('Draft the script and screens for this episode following the recipe. One scene is one event carried to its '
@@ -148,16 +154,19 @@ def draft_prompt(topic, recipe, library, context, materials=None):
             'Give each scene one mainFun id so that scene runtimes roughly follow the fun ratios. Write each scene script '
             'as the full spoken text with a speaker line before each speaker\'s lines, ')
     data = _data({'topic': topic, 'recipe': recipe, 'funRatios': json.dumps(recipe['fun']), 'library': library,
-                  **_series(context, materials)})
+                  **({'creatorWish': note} if note else {}), **_series(context, materials)})
+    size = SIZE + (WISH if note else '')
     pick = ('When a file listed in materials already shows a screen, manual or image cut, put its id in material; '
             'otherwise material is null. Never invent material ids. ') if materials else ''
     material_field = ',"material":id|null' if materials else ''
     if game_mode(context):
+        # AION films every scene itself (8.2): one automatic cut per scene, and no recording of the AI at work,
+        # which needs OBS and comes out black today.
         return (head + f'like "[{creator}]" for the creator and "[Claude]" for the AI that builds the game. Each scene has '
-                f'1-8 cuts; each cut has a source id ({", ".join(SOURCES)}: dev = AI editing the game in the Unity window, '
-                'demo = automatic gameplay, camera = explanatory camera view, screen = screen outside Unity, manual = the '
-                'creator must demonstrate, image = a photo or screenshot, concept = storyboard only), what is on screen, '
-                f'a camera id ({", ".join(CAMERAS)}) or null, and short effect notes. ' + pick + LENGTHS
+                'exactly one cut; its source id is demo (automatic gameplay) or camera (explanatory camera view). Never '
+                'use dev or any other source. What happens on screen must be showable by an automatic demo: never write '
+                'a scene that only works when the creator plays by hand. The cut says what is on screen, a camera id '
+                f'({", ".join(CAMERAS)}) or null, and short effect notes. ' + pick + size + LENGTHS
                 + 'Return ONLY JSON {"flow":[string],"scenes":[{"title":string,"mainFun":id,"techniques":[string],'
                   f'"script":string,"cuts":[{{"source":id,"content":string,"camera":id|null,"effects":[string]{material_field}}}]}}]}}. '
                 + _rules(context) + data)
@@ -166,7 +175,7 @@ def draft_prompt(topic, recipe, library, context, materials=None):
             'computer, a phone or a camera, so describe each cut precisely enough to record it without asking: a source id '
             '(screen = a screen recording made on any computer, manual = camera or phone footage of a real action, place '
             'or person, image = a photo or screenshot, concept = storyboard only, never in the final video), what is on '
-            'screen, camera null, and short effect notes. ' + pick + LENGTHS
+            'screen, camera null, and short effect notes. ' + pick + size + LENGTHS
             + 'Return ONLY JSON {"flow":[string],"scenes":[{"title":string,"mainFun":id,"techniques":[string],'
               f'"script":string,"cuts":[{{"source":id,"content":string,"camera":null,"effects":[string]{material_field}}}]}}]}}. '
             + _rules(context) + data)
@@ -191,8 +200,22 @@ def _cut(cut, seen, sources):
             'effects': _labels(cut.get('effects', []), 'AI 초안의 화면 효과 형식이 맞지 않아요.')}
 
 
-def validated_draft(result, sources=SOURCES, materials=None):
-    """The draft's flow and scenes with new ids, plus {cut id: material} for cuts the AI matched to a listed file."""
+def _capture_cut(scene, seen):
+    """The one cut of a new game scene: its first demo or camera cut, or a demo cut made from the title."""
+    cuts = scene.get('cuts') if isinstance(scene.get('cuts'), list) else []
+    for raw in cuts:
+        if isinstance(raw, dict) and raw.get('source') in ('demo', 'camera'):
+            try:
+                return _cut(raw, seen, ('demo', 'camera'))
+            except Invalid:
+                continue  # a cut with an empty content or an odd camera is not worth a minutes-long draft
+    return {'id': _id(None, seen), 'source': 'demo', 'content': _clip(scene.get('title'), 300, 'AI 초안의 장면 제목이 비었어요.'),
+            'camera': None, 'effects': []}
+
+
+def validated_draft(result, sources=SOURCES, materials=None, trim=False):
+    """The draft's flow and scenes with new ids, plus {cut id: material} for cuts the AI matched to a listed file.
+    trim (new drafts of a game series): every scene keeps exactly one cut that AION can film by itself."""
     flow = result.get('flow') if isinstance(result, dict) else None
     scenes = result.get('scenes') if isinstance(result, dict) else None
     if not isinstance(flow, list) or not 1 <= len(flow) <= 6:
@@ -207,9 +230,12 @@ def validated_draft(result, sources=SOURCES, materials=None):
         if not SPEAKER_LINE.search(script):
             raise Invalid('AI 초안 대본에 [화자] 줄이 없어요. 다시 받아 주세요.')
         cuts = scene.get('cuts')
-        if not isinstance(cuts, list) or not 1 <= len(cuts) <= 8:
+        if trim:
+            cuts, valid_cuts = [], [_capture_cut(scene, seen)]
+        elif not isinstance(cuts, list) or not 1 <= len(cuts) <= 8:
             raise Invalid('AI 초안의 장면마다 컷이 1~8개 있어야 해요. 다시 받아 주세요.')
-        valid_cuts = []
+        else:
+            valid_cuts = []
         for raw in cuts:
             cut = _cut(raw, seen, sources)
             material = (materials or {}).get(raw.get('material')) if isinstance(raw.get('material'), str) else None

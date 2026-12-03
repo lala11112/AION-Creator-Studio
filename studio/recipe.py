@@ -18,6 +18,12 @@ def load_library():
     return copy.deepcopy(_library())
 
 
+def default_recipe(library):
+    """The mood of an episode nobody chose one for: the "development achievement" preset, every principle at mid."""
+    preset = next(p for p in library['presets'] if p['id'] == 'achievement')
+    return validate_recipe({'skeleton': preset['skeleton'], 'fun': preset['fun'], 'presetId': preset['id']}, library)
+
+
 def _ids(library, kind):
     return [item['id'] for item in library[kind]]
 

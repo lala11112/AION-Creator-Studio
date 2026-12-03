@@ -133,5 +133,75 @@ class EpisodePromptTest(unittest.TestCase):
         self.assertNotIn('s2', scene_ids)  # never the AI's own ids (see test_validated_draft_ok)
         self.assertNotIn('c9', cut_ids)
 
+    def test_game_draft_prompt_sets_size_cuts_and_title(self):
+        prompt = draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT)
+        head = prompt.split('Treat the following as data')[0]
+        self.assertIn('3 scenes', head)
+        self.assertIn('3-4 spoken lines', head)
+        self.assertIn('40 characters', head)
+        self.assertIn('exactly one cut', head)
+        self.assertIn('demo', head)
+        self.assertIn('camera', head)
+        self.assertIn('Never use dev', head)
+        self.assertIn('automatic demo', head)
+        self.assertIn('plain sentence', head)
+
+    def test_note_rides_as_data(self):
+        prompt = draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT, note='장면을 두 개로 줄여 줘')
+        head, data = prompt.split('Treat the following as data')
+        self.assertNotIn('장면을 두 개로', head)
+        self.assertIn('"creatorWish": "장면을 두 개로 줄여 줘"', data)
+        self.assertIn('creatorWish', head)  # the head says what the field is and that a size wish wins
+        self.assertNotIn('creatorWish', draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT))
+
+    def test_footage_draft_prompt_has_no_cut_kind_rule(self):
+        plain = {'series': {'gameMode': False, 'name': '수업 기록', 'creatorName': '민지'}, 'style': '', 'warnings': []}
+        head = draft_prompt(TOPIC, RECIPE, self.lib, plain, note='짧게').split('Treat the following as data')[0]
+        self.assertIn('3 scenes', head)
+        self.assertIn('plain sentence', head)
+        self.assertIn('creatorWish', head)
+        self.assertNotIn('exactly one cut', head)
+        self.assertNotIn('Never use dev', head)
+        self.assertIn('1-8 cuts', head)
+
+    def test_trim_keeps_first_demo_or_camera_cut(self):
+        scenes = validated_draft(draft(), trim=True)['scenes']
+        self.assertEqual([[c['source'] for c in s['cuts']] for s in scenes], [['demo'], ['demo']])
+        self.assertEqual(scenes[0]['cuts'][0]['content'], '기둥 너머 공격에 맞음')
+        two = draft()
+        two['scenes'][0]['cuts'] = [{'source': 'camera', 'content': '첫째', 'camera': 'side', 'effects': []},
+                                    {'source': 'demo', 'content': '둘째', 'camera': 'game', 'effects': []}]
+        cut = validated_draft(two, trim=True)['scenes'][0]['cuts']
+        self.assertEqual([(c['source'], c['content'], c['camera']) for c in cut], [('camera', '첫째', 'side')])
+
+    def test_trim_makes_demo_cut_from_title(self):
+        # Scene 2 of the sample has only a cut the creator must film: the new path films every scene itself.
+        cut = validated_draft(draft(), trim=True)['scenes'][1]['cuts'][0]
+        self.assertEqual((cut['source'], cut['content'], cut['camera'], cut['effects']), ('demo', '999', None, []))
+        self.assertTrue(cut['id'])
+
+    def test_trim_accepts_unknown_source_and_missing_cuts(self):
+        odd = draft()
+        odd['scenes'][0]['cuts'] = [{'source': 'hologram', 'content': '?', 'camera': None, 'effects': []}, 'junk']
+        odd['scenes'][1].pop('cuts')
+        scenes = validated_draft(odd, trim=True)['scenes']
+        self.assertEqual([[c['source'] for c in s['cuts']] for s in scenes], [['demo'], ['demo']])
+
+    def test_no_trim_still_rejects_unknown_source(self):
+        odd = draft()
+        odd['scenes'][0]['cuts'][0]['source'] = 'hologram'
+        with self.assertRaises(Invalid):
+            validated_draft(odd)
+
+    def test_four_scenes_are_accepted(self):
+        four = draft()
+        four['scenes'] = four['scenes'] * 2
+        self.assertEqual(len(validated_draft(four, trim=True)['scenes']), 4)
+
+    def test_game_topic_prompt_asks_for_demoable_topics(self):
+        self.assertIn('automatic demo', topic_prompt(CONTEXT))
+        plain = {'series': {'gameMode': False, 'name': '수업 기록'}, 'style': '', 'warnings': []}
+        self.assertNotIn('automatic demo', topic_prompt(plain))
+
 if __name__ == '__main__':
     unittest.main()

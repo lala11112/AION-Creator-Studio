@@ -2,12 +2,12 @@
 import copy
 import json
 
-from .episode_prompts import (draft_prompt, recipe_prompt, sources_for, topic_prompt, validated_draft,
+from .episode_prompts import (draft_prompt, game_mode, recipe_prompt, sources_for, topic_prompt, validated_draft,
                               validated_recipe_suggestion, validated_topics)
 from .capture import unity_project_open, unity_root
 from .materials import for_prompt
 from .production import build_board, needs_game, process_running, readiness
-from .recipe import load_library, validate_recipe
+from .recipe import default_recipe, load_library, validate_recipe
 from .series import describe, series_context
 from .store import DEFAULT_EPISODE, DEFAULT_SCENE, Conflict, Invalid, now, uid
 from .subscriptions import CLAUDE_EXE
@@ -83,6 +83,17 @@ class EpisodeService:
             return []  # an unplugged USB stick must not stop the AI; the series screen shows the warning
         return items[:limit] if limit else items
 
+    def _mood(self, project):
+        """The mood of an episode that has none (8.1): the one of the series' most recently touched other episode,
+        or the "development achievement" preset."""
+        series = self.studio.series.of_project(project)
+        default = self.studio.series.state()['defaultId']
+        for other in self.studio.store.list():  # newest first
+            if other['id'] != project['id'] and other['episode']['recipe'] \
+                    and (other.get('seriesId') or default) == (series or {}).get('id'):
+                return copy.deepcopy(self.studio.store.get(other['id'])['episode']['recipe'])
+        return default_recipe(self.library())
+
     def start(self, project_id, action, data):
         if action not in JOBS:
             raise Invalid('지원하지 않는 작업입니다.')
@@ -90,9 +101,12 @@ class EpisodeService:
         episode = episode_of(snapshot)
         if action in ('recipe-suggest', 'episode-draft') and not episode['topic']:
             raise Invalid('먼저 주제를 골라 주세요.')
+        note = ''
         if action == 'episode-draft':
-            if not episode['recipe']:
-                raise Invalid('먼저 이야기 레시피를 정해 주세요.')
+            note = data.get('note') or ''
+            if not isinstance(note, str) or len(note.strip()) > 200:
+                raise Invalid('바라는 점은 200자 안쪽으로 써 주세요.')
+            note = note.strip()
             if snapshot['scenes'] and data.get('replace') is not True:
                 raise Invalid('이미 장면이 있어요. 새 초안으로 바꾸려면 바꾸기를 확인해 주세요.')
             if snapshot['scenes']:
@@ -104,6 +118,11 @@ class EpisodeService:
                        for sid, r in records.items() if any(s['id'] == sid for s in snapshot['scenes'])):
                     raise Invalid('제작 보드에서 미리보기를 먼저 정해 주세요([이대로 찍기]·[다시 만들기]·[되돌리기]). '
                                   '새 초안으로 바꾸면 그 게임 변경을 정할 곳이 없어져요.')
+        if action == 'episode-draft' and not episode['recipe']:
+            # Nobody is asked for a mood before the first draft (8.1); it is saved so the mood screen shows it.
+            mood = self._mood(snapshot)
+            snapshot = self._set(project_id, lambda project, ep: ep.update(recipe=ep['recipe'] or mood))
+            episode = episode_of(snapshot)
         ai, library, context = self.studio.ai, self.library(), self.context(snapshot)
 
         def run(progress, cancel):
@@ -123,8 +142,9 @@ class EpisodeService:
                 self._set(project_id, keep)
                 return {'recipe': suggestion}
             listed, ids = for_prompt(self._materials(snapshot))
-            prompt = draft_prompt(episode['topic'], episode['recipe'], library, context, listed)
-            draft = validated_draft(ai.structured(prompt, progress, cancel, EFFORT[action]), sources_for(context), ids)
+            prompt = draft_prompt(episode['topic'], episode['recipe'], library, context, listed, note)
+            draft = validated_draft(ai.structured(prompt, progress, cancel, EFFORT[action]), sources_for(context), ids,
+                                    trim=game_mode(context))
             self.studio.check_cancel(cancel)
             scenes = [{**copy.deepcopy(DEFAULT_SCENE), **scene} for scene in draft['scenes']]
             def replace(project, ep):
