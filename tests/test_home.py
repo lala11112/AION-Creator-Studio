@@ -88,10 +88,13 @@ class HomeStateTest(Base):
         sid = self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(self.root / 'gone')})['id']
         self.assertEqual(self.studio.home.state()['game'],
                          {'seriesId': sid, 'folderOk': False, 'packageOk': False, 'clip': None, 'job': None})
-        # A network path is refused by its spelling alone: opening \host makes Windows sign in to that host.
+        # A network path is refused by its spelling alone: opening \\host makes Windows sign in to that host.
         with patch.object(Path, 'is_dir', side_effect=AssertionError('네트워크 경로를 열어 봤다')):
-            self.assertFalse(local_dir(r'\server\share\game'))
+            self.assertFalse(local_dir(r'\\server\share\game'))
             self.assertFalse(local_dir('//server/share/game'))
+        # Only those two spellings are a network path: one leading backslash is a folder on this PC's own drive.
+        with patch.object(Path, 'is_dir', return_value=True):
+            self.assertTrue(local_dir(r'\rooted\folder'))
 
 
 class ConnectTest(Base):
@@ -119,7 +122,7 @@ class ConnectTest(Base):
             with self.assertRaisesRegex(Invalid, '유니티 게임 폴더가 아니에요. Assets 폴더가 있는 곳을 골라 주세요.'):
                 self.studio.home.connect({'path': path})
         with self.assertRaises(Invalid):
-            self.studio.home.connect({'path': r'\server\share\game'})
+            self.studio.home.connect({'path': r'\\server\share\game'})
         for data in ({}, {'path': None}, {'path': 7}, None):
             with self.assertRaises(Invalid, msg=data):
                 self.studio.home.connect(data)
@@ -129,7 +132,8 @@ class ConnectTest(Base):
         cases = [('productName: Haijak Soulslike', set(), 'Haijak Soulslike'),
                  ('PlayerSettings:\n  companyName: Haijak\n  productName: HaijakSoulslikeHome\n  defaultCursor: {fileID: 0}', set(),
                   'HaijakSoulslikeHome'),
-                 ('productName: "\uB538\uAE4D \uAC8C\uC784"', set(), '딸깍 게임'),
+                 ('productName: "\\uB538\\uAE4D \\uAC8C\\uC784"', set(), '딸깍 게임'),
+                 ('productName: "\\uD83D"', set(), 'Folder'),             # half an emoji: nothing left to show
                  ("productName: 'My Game'", set(), 'My Game'),
                  ('productName: ', set(), 'Folder'),
                  ('companyName: Haijak', set(), 'Folder'),
@@ -255,10 +259,22 @@ class ClipTest(Base):
         before = self.studio.home.state()['game']['clip']
         self.ok = False
         failed = self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'], 'failed')
-        self.assertTrue(failed['error'].startswith('내 게임을 찍지 못했어요.'), failed['error'])
+        self.assertEqual(failed['error'], '녹화가 멈췄어요.')
         self.assertEqual(self.studio.home.state()['game']['clip'], before)
         self.assertEqual(len(list((self.studio.root / 'home' / self.sid).glob('clip-*.mp4'))), 1)
         self.assertTrue(self.studio.home.clip_path(self.sid).is_file())
+
+    def test_failed_capture_says_why(self):
+        """The TV shows an error's first sentence, so Unity's reason comes first; the plain sentence is for no reason."""
+        reason = '유니티에 저장하지 않은 씬 변경이 있어 촬영을 멈췄어요. 저장한 뒤 다시 요청해 주세요.'
+        self.ok = False
+        for error, expected in ((reason, reason), (None, '내 게임을 찍지 못했어요.'), ('', '내 게임을 찍지 못했어요.')):
+            self.result_extra = {'error': error}
+            failed = self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'], 'failed')
+            self.assertEqual(failed['error'], expected)
+        self.studio.home.tools.wait = lambda *a, **k: {'ok': True}     # Unity says done, but no file is there
+        failed = self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'], 'failed')
+        self.assertEqual(failed['error'], '내 게임을 찍지 못했어요.')
 
     def test_locked_old_clip_does_not_fail_swap(self):             # Review Focus 3
         self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])

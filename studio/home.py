@@ -16,7 +16,7 @@ CLIP_SECONDS = 8
 CLIP_NAME = re.compile(r'clip-(\d{8}-\d{6}(?:-\d+)?)\.mp4')
 DESCRIPTION = '게임을 만드는 과정을 한 편씩 영상으로 남겨요.'
 NOT_UNITY = '유니티 게임 폴더가 아니에요. Assets 폴더가 있는 곳을 골라 주세요.'
-NETWORK = ('\\', '//')
+NETWORK = ('\\\\', '//')
 
 
 @dataclass
@@ -28,7 +28,7 @@ class HomeTools:
 
 
 def local_dir(path):
-    """True when path is a folder on this PC. A network path is refused by its spelling alone: merely opening
+    r"""True when path is a folder on this PC. A network path is refused by its spelling alone: merely opening
     \\host\share makes Windows sign in to that host."""
     if not isinstance(path, str) or not path or path.startswith(NETWORK):
         return False
@@ -202,7 +202,8 @@ class HomeService:
                                                           'output': str(output), 'demoMenu': menu, 'hideUi': True})
             result = self.tools.wait(game, request_id, timeout=180, cancel=cancel)
             if not result.get('ok') or not output.is_file():
-                raise Invalid('내 게임을 찍지 못했어요. ' + (result.get('error') or '원인을 알 수 없어요.'))
+                # Unity's reason goes first: the home TV shows an error's first sentence only.
+                raise Invalid(result.get('error') or '내 게임을 찍지 못했어요.')
         except Exception:
             try:
                 output.unlink(missing_ok=True)

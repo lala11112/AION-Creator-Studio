@@ -43,8 +43,8 @@ describe("home screen rules", () => {
   it("촬영이 끝난 뒤의 TV", () => {
     expect(shotEnd({ status: "succeeded" }, false)).toEqual({ phase: { kind: "idle" }, fresh: true });
     expect(shotEnd({ status: "succeeded" }, true)).toEqual({ phase: { kind: "idle" }, fresh: false });
-    expect(shotEnd({ status: "failed", error: "내 게임을 찍지 못했어요. 녹화가 멈췄어요." }, false))
-      .toEqual({ phase: { kind: "failed", text: "내 게임을 찍지 못했어요." }, fresh: false });
+    expect(shotEnd({ status: "failed", error: "유니티에 저장하지 않은 씬 변경이 있어 촬영을 멈췄어요. 저장한 뒤 다시 요청해 주세요." }, false))
+      .toEqual({ phase: { kind: "failed", text: "유니티에 저장하지 않은 씬 변경이 있어 촬영을 멈췄어요." }, fresh: false });
     expect(shotEnd({ status: "failed" }, false)).toEqual({ phase: { kind: "failed", text: "내 게임을 찍지 못했어요." }, fresh: false });
     expect(shotEnd({ status: "cancelled", error: "촬영을 취소했어요." }, false)).toEqual({ phase: { kind: "idle" }, fresh: false });
   });
@@ -58,7 +58,7 @@ describe("home screen rules", () => {
   });
   it("첫 문장과 경고", () => {
     expect(firstSentence("유니티가 응답하지 않아요. 유니티에서 게임 프로젝트를 열어 주세요.")).toBe("유니티가 응답하지 않아요.");
-    expect(firstSentence("내 게임을 찍지 못했어요. C:\a.b\clip.mp4 없음")).toBe("내 게임을 찍지 못했어요.");
+    expect(firstSentence("내 게임을 찍지 못했어요. C:\\a.b\\clip.mp4 없음")).toBe("내 게임을 찍지 못했어요.");
     expect(firstSentence("촬영을 취소했어요")).toBe("촬영을 취소했어요");
     const overview = { ...g, context: { series: { id: "g" }, warnings: ["git 저장소가 아니에요"] } } as unknown as SeriesOverview;
     expect(seriesWarnings(overview, "g")).toEqual(["git 저장소가 아니에요"]);
