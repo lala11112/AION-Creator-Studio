@@ -671,6 +671,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(app.home.state())
             if method == 'POST' and parts == ['api', 'home', 'connect']:
                 return self.json(app.home.connect(self.data()))
+            if method == 'POST' and parts == ['api', 'home', 'clip']:
+                return self.json(app.home.start_clip(self.data()), 202)
             if method == 'POST' and parts == ['api', 'shutdown']:
                 self.data()
                 self.json({'closing': True})
@@ -693,6 +695,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.json(app.series_overview())
                 if method == 'GET' and len(parts) == 4 and parts[3] == 'materials':
                     return self.json(app.materials.series_items(identifier(parts[2])))
+                if method == 'GET' and len(parts) == 4 and parts[3] == 'home-clip':
+                    return self.file(app.home.clip_path(parts[2]))
             if method == 'GET' and parts == ['api', 'fonts']:
                 return self.json({'fonts':font_catalog()})
             if method == 'GET' and parts == ['api', 'connections']:

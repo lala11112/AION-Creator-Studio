@@ -1,10 +1,15 @@
 """The home screen's engine side: its light state reply, connecting a game, and the clip the home TV plays."""
+import json
+import os
 import tempfile
+import threading
+import time
 import unittest
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from studio.home import local_dir, series_name
+from studio.home import HomeTools, local_dir, pick_demo, recorded_demo_menus, series_name
 from studio.server import Studio
 from studio.store import Invalid
 
@@ -134,6 +139,188 @@ class ConnectTest(Base):
         for i, (line, taken, expected) in enumerate(cases):
             game = self.unity_game(f'{i}/Folder', settings=line)
             self.assertEqual(series_name(game, taken), expected, line)
+
+
+class ClipTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.game = self.unity_game('G')
+        self.sid = self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(self.game)})['id']
+        self.requests = []
+        self.ok = True                      # False: the capture fails and leaves a half-written file behind
+        self.open = True                    # False: Unity does not have this game open
+        self.gate = None                    # an Event here holds the capture until it is set
+        self.result_extra = {'uiHidden': True}
+        self.studio.home.tools = HomeTools(submit_capture=self.submit, wait=self.wait, editor_open=lambda game: self.open)
+
+    def submit(self, game, request):
+        self.requests.append(request)
+        return f'cap-{len(self.requests)}'
+
+    def wait(self, game, request_id, timeout=120, cancel=None, poll=.5):
+        if self.gate:
+            self.gate.wait(5)
+        output = self.requests[int(request_id.split('-')[1]) - 1]['output']
+        Path(output).write_bytes(b'clip' if self.ok else b'cl')
+        return {'id': request_id, 'ok': self.ok, 'output': output, 'error': None if self.ok else '녹화가 멈췄어요.',
+                **self.result_extra}
+
+    def done(self, job, status='succeeded'):
+        for _ in range(500):
+            state = self.studio.jobs.get(job['id'])
+            if state['status'] not in ('queued', 'running'):
+                self.assertEqual(state['status'], status, state)
+                return state
+            time.sleep(.02)
+        self.fail('job did not finish')
+
+    @contextmanager
+    def broken(self, case):
+        """Break one thing a capture needs, and put it back afterwards."""
+        package = self.game / 'Packages' / 'com.haijak.aion-capture' / 'package.json'
+        release = threading.Event()
+        if case == 'package':
+            package.rename(package.with_name('away.json'))
+        elif case == 'closed':
+            self.open = False
+        elif case == 'busy':                # another capture or build is driving the game
+            other = self.studio.jobs.submit('footage-capture', lambda progress, cancel: release.wait(5), 'p1', 'game')
+        elif case == 'gone':
+            self.game.rename(self.root / 'away')
+        try:
+            yield
+        finally:
+            if case == 'package':
+                package.with_name('away.json').rename(package)
+            elif case == 'closed':
+                self.open = True
+            elif case == 'busy':
+                release.set()
+                self.done(other)
+            elif case == 'gone':
+                (self.root / 'away').rename(self.game)
+
+    @contextmanager
+    def locked(self, path):
+        """Another program holds the file open, as the home TV does while it plays: Windows then refuses to delete it."""
+        with path.open('rb'):
+            yield
+
+    def record_demos(self, demos, series_id=None):
+        """An episode whose scene builds left these (finishedAt, demoMenu) records, stored oldest first."""
+        pid = self.studio.new_project('편', 'script', series_id or self.sid)['id']
+        scenes = {f's{i}': {'status': 'done', 'demoMenu': menu, 'finishedAt': at} for i, (at, menu) in enumerate(reversed(demos))}
+        self.studio.store.mutate(pid, lambda p: p.update(production={'scenes': scenes}))
+
+    def write_cs(self, text, name='Demos.cs'):
+        folder = self.game / 'Assets' / 'Editor'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding='utf-8')
+
+    def test_clip_request_and_state(self):
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        request = self.requests[0]
+        self.assertEqual({k: request[k] for k in ('scene', 'camera', 'seconds', 'demoMenu', 'hideUi')},
+                         {'scene': '', 'camera': 'game', 'seconds': 8, 'demoMenu': '', 'hideUi': True})
+        self.assertEqual(Path(request['output']).parent, self.studio.root / 'home' / self.sid)
+        clip = self.studio.home.state()['game']['clip']
+        self.assertTrue(clip['url'].startswith(f'/api/series/{self.sid}/home-clip?v='))
+        self.assertEqual((clip['uiHidden'], clip['demoMenu']), (True, ''))
+        self.assertTrue(clip['capturedAt'])
+        self.assertTrue(self.studio.home.clip_path(self.sid).is_file())
+
+    def test_clip_refused_before_start(self):
+        cases = [('package', '이 게임에는 아직 촬영 도구가 없어요'), ('closed', '유니티에서 게임을 열어 주세요'),
+                 ('busy', '지금은 다른 촬영 중이에요'), ('gone', '게임 폴더를 찾지 못했어요')]
+        for case, message in cases:
+            with self.subTest(case), self.broken(case):
+                with self.assertRaisesRegex(Invalid, message):
+                    self.studio.home.start_clip({'seriesId': self.sid})
+        with self.assertRaises(Invalid):
+            self.studio.home.start_clip({'seriesId': 'nobody'})
+        self.assertEqual(self.requests, [])
+
+    def test_refusals_come_in_a_fixed_order(self):
+        order = [('gone', '게임 폴더를 찾지 못했어요'), ('package', '이 게임에는 아직 촬영 도구가 없어요'),
+                 ('closed', '유니티에서 게임을 열어 주세요'), ('busy', '지금은 다른 촬영 중이에요')]
+        for first in range(len(order)):
+            with self.subTest(order[first][0]), ExitStack() as stack:
+                for case, _ in reversed(order[first:]):         # 'gone' last: it moves the folder the package sits in
+                    stack.enter_context(self.broken(case))
+                with self.assertRaisesRegex(Invalid, order[first][1]):
+                    self.studio.home.start_clip({'seriesId': self.sid})
+
+    def test_failed_capture_keeps_previous_clip(self):
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        before = self.studio.home.state()['game']['clip']
+        self.ok = False
+        failed = self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'], 'failed')
+        self.assertTrue(failed['error'].startswith('내 게임을 찍지 못했어요.'), failed['error'])
+        self.assertEqual(self.studio.home.state()['game']['clip'], before)
+        self.assertEqual(len(list((self.studio.root / 'home' / self.sid).glob('clip-*.mp4'))), 1)
+        self.assertTrue(self.studio.home.clip_path(self.sid).is_file())
+
+    def test_locked_old_clip_does_not_fail_swap(self):             # Review Focus 3
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        old = self.studio.home.clip_path(self.sid)
+        with self.locked(old):
+            self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+            if os.name == 'nt':
+                self.assertTrue(old.is_file())                      # the lock was real: the old file could not go
+        self.assertNotEqual(self.studio.home.clip_path(self.sid), old)
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        self.assertEqual(len(list((self.studio.root / 'home' / self.sid).glob('clip-*.mp4'))), 1)   # cleared once it is free
+
+    def test_demo_menus_newest_existing_first(self):               # Review Focus 5
+        self.record_demos([('2026-11-02T16:30:00', '하이작/없어진 시연'), ('2026-11-02T16:20:00', 'Tools/Quit'),
+                           ('2026-11-02T16:08:00', '하이작/첫 결투/자동 시연/공격만 하기'),
+                           ('2026-11-02T16:01:00', '하이작/첫 결투/자동 시연/회피 후 반격')])
+        other = self.studio.series.create({'name': '다른 시리즈'})['id']
+        self.studio.series.activate(self.sid)
+        self.record_demos([('2026-11-03T09:00:00', '하이작/첫 결투/자동 시연/회피 후 반격')], other)   # 다른 시리즈의 기록은 쓰지 않는다
+        self.write_cs('[MenuItem("Tools/Quit")] [MenuItem("하이작/첫 결투/자동 시연/공격만 하기")] '
+                      '[MenuItem("하이작/첫 결투/자동 시연/회피 후 반격")]')
+        self.write_cs('[MenuItem("하이작/없어진 시연")]', 'Demos.cs.bak')                               # .cs 파일만 본다
+        for data, expected in (({}, '공격만 하기'), ({'next': True}, '회피 후 반격'), ({'next': True}, '공격만 하기'),
+                               ({}, '공격만 하기')):
+            self.done(self.studio.home.start_clip({'seriesId': self.sid, **data})['job'])
+            self.assertTrue(self.requests[-1]['demoMenu'].endswith(expected), self.requests[-1]['demoMenu'])
+
+    def test_recorded_menus_keep_only_what_a_capture_accepts(self):
+        menus = ['하이작/가', 7, None, 'Tools/Quit', '하이작/' + 'x' * 120, '하이작/줄\n바꿈', '하이작/나', '하이작/가']
+        scenes = {str(i): {'demoMenu': menu, 'finishedAt': f'2026-11-0{i + 1}'} for i, menu in enumerate(menus)}
+        episode = {'production': {'scenes': scenes}}
+        self.assertEqual(recorded_demo_menus([episode, {}]), ['하이작/가', '하이작/나'])
+
+    def test_pick_demo(self):
+        self.assertEqual([pick_demo([], 'x', True), pick_demo(['a', 'b'], '', False), pick_demo(['a', 'b'], 'a', True),
+                          pick_demo(['a', 'b'], 'b', True), pick_demo(['a', 'b'], 'gone', True)], ['', 'a', 'b', 'a', 'a'])
+
+    def test_state_follows_running_job_and_never_starts_one(self):   # Review Focus 2
+        self.studio.home.state()
+        self.assertEqual(self.requests, [])
+        self.gate = threading.Event()
+        job = self.studio.home.start_clip({'seriesId': self.sid})['job']
+        self.assertEqual(self.studio.home.state()['game']['job']['id'], job['id'])
+        self.gate.set()
+        self.done(job)
+        self.assertIsNone(self.studio.home.state()['game']['job'])
+        self.assertEqual(len(self.requests), 1)
+
+    def test_clip_record_cannot_point_outside_its_folder(self):
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        folder = self.studio.root / 'home' / self.sid
+        (self.root / 'secret.mp4').write_bytes(b'x')
+        for name in ('../../../secret.mp4', str(self.root / 'secret.mp4'), 'clip.json', 7):
+            (folder / 'clip.json').write_text(json.dumps({'file': name}), encoding='utf-8')
+            self.assertIsNone(self.studio.home.state()['game']['clip'], name)
+            with self.assertRaises(Invalid, msg=name):
+                self.studio.home.clip_path(self.sid)
+
+    def test_old_package_result_still_shows(self):
+        self.result_extra = {}                                     # uiHidden이 없는 결과
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        self.assertIs(self.studio.home.state()['game']['clip']['uiHidden'], False)
 
 
 if __name__ == '__main__':

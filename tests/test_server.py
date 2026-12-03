@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from studio.home import HomeTools
 from studio.server import Studio, make_server
 from studio.store import Invalid
 
@@ -103,6 +104,22 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, json.loads(body)['error']),
                          (400, '유니티 게임 폴더가 아니에요. Assets 폴더가 있는 곳을 골라 주세요.'))
         self.assertEqual(self.studio.series.state()['items'], [])
+
+    def test_home_clip_routes(self):
+        self.login()
+        sid = self.studio.series.create({'name': '내 게임', 'gameProjectPath': self.temp.name})['id']
+        self.assertEqual(self.request('GET', f'/api/series/{sid}/home-clip')[0], 400)       # nothing filmed yet
+        self.assertEqual(self.request('GET', '/api/series/../home-clip')[0], 400)
+        def wait(game, output, timeout=120, cancel=None, poll=.5):
+            Path(output).write_bytes(b'0123456789')
+            return {'ok': True}
+        self.studio.home.tools = HomeTools(submit_capture=lambda game, request: request['output'], wait=wait,
+                                           editor_open=lambda game: True)
+        self.studio.home._shoot(self.studio.series.get(sid), False, threading.Event())
+        status, headers, data = self.request('GET', f'/api/series/{sid}/home-clip', extra={'Range': 'bytes=0-1'})
+        self.assertEqual((status, data, headers['Content-Type']), (206, b'01', 'video/mp4'))
+        self.assertEqual(self.request('POST', '/api/home/clip', {'seriesId': 'nobody'})[0], 400)
+        self.assertEqual(self.request('GET', '/api/home')[0], 200)
 
     def test_the_obs_password_is_write_only(self):
         self.login()
