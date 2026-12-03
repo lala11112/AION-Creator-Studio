@@ -91,6 +91,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, data), (206, b'3456'))
         self.assertEqual(headers['Content-Range'], 'bytes 2-5/9')
 
+    def test_home_state_route(self):
+        self.assertEqual(self.request('GET', '/api/home')[0], 401)
+        self.login()
+        status, _, body = self.request('GET', '/api/home')
+        self.assertEqual((status, set(json.loads(body))), (200, {'series', 'projects', 'game'}))
+
     def test_the_obs_password_is_write_only(self):
         self.login()
         with patch('studio.secret_store.protect', side_effect=lambda b, *a: b), patch('studio.secret_store.unprotect', side_effect=lambda b: b):

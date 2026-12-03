@@ -31,6 +31,7 @@ from .episode import ACTIONS as EPISODE_ACTIONS, JOBS as EPISODE_JOBS, EpisodeSe
 from .tts import MODELS as TTS_MODELS, TtsService
 from .assemble import EpisodeAssembler
 from .footage import FootageService
+from .home import HomeService
 from .materials import MaterialsService
 from .production import CREATOR
 from .series_store import SeriesStore
@@ -76,6 +77,7 @@ class Studio:
         self.footage = FootageService(self)
         self.materials = MaterialsService(self)
         self.assembly = EpisodeAssembler(self)
+        self.home = HomeService(self)
 
     def series_setting(self, project, key):
         """The episode's series value; with no series at all (episodes from before series), the old global setting."""
@@ -665,6 +667,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             method = self.command
             if method == 'GET' and parts == ['api', 'bootstrap']:
                 return self.json(app.bootstrap())
+            if method == 'GET' and parts == ['api', 'home']:
+                return self.json(app.home.state())
             if method == 'POST' and parts == ['api', 'shutdown']:
                 self.data()
                 self.json({'closing': True})
