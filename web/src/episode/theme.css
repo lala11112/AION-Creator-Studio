@@ -462,14 +462,22 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-clip-busy { position: absolute; left: 12px; top: 12px; display: inline-flex; gap: 9px; align-items: center; padding: 7px 14px; border-radius: 999px; background: rgba(27, 22, 48, .86); color: #fff; font-size: 14px; font-weight: 800; }
 .ep-clip-busy::before { content: ""; width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .35); border-top-color: #fff; animation: ep-spin .8s linear infinite; }
 .ep-scene-check .ep-error, .ep-scene-check .ep-wide { justify-self: stretch; }
-.ep-board-more { grid-column: 2 / -1; color: var(--muted); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+/* The scene list: one line a scene (number, title, state). A row opens to its details, one row at a time. */
+.ep-board-more { display: grid; gap: 4px; padding: 0 8px 12px 48px; color: var(--muted); font-weight: 600; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; animation: ep-rise .3s var(--ease) both; }
+.ep-board-said { color: var(--ink-2); font-weight: 700; }
 .ep-mine-list { display: grid; gap: 8px; }
-.ep-board-list { display: grid; gap: 10px; }
+.ep-board-list { display: grid; }
 .ep-shots h2 { font-size: 18px; font-weight: 900; }
-.ep-board-row { display: grid; grid-template-columns: auto 170px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1.5px dashed var(--hair); }
-.ep-board-row:last-child { border-bottom: none; }
-.ep-board-row .ep-row { gap: 6px; }
+.ep-board-item { border-bottom: 1.5px dashed var(--hair); }
+.ep-board-item:last-child { border-bottom: none; }
+.ep-board-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: center; width: 100%; padding: 10px 8px; border: none; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ep-board-row:hover { background: rgba(43, 37, 64, .04); }
+.ep-board-row strong { word-break: keep-all; overflow-wrap: anywhere; }
 .ep-board-row .ep-chip { font-size: 12.5px; }
+.ep-board-caret { color: var(--muted); font-size: 18px; font-weight: 900; transition: transform .25s var(--spring); }
+.ep-board-row[aria-expanded="true"] .ep-board-caret { transform: rotate(90deg); }
+/* The scene the screen above is about. */
+.ep-board-item.now .ep-num { background: var(--violet); color: #fff; }
 .ep-todo { display: flex; gap: 10px; align-items: center; background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 9px 12px; font-weight: 700; }
 .ep-shots { display: grid; gap: 12px; }
 .ep-shot-list { display: grid; gap: 8px; }

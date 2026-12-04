@@ -5,8 +5,8 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, recordOf, reshootChoice, startLabel,
-  statusOf, uiNotice, undoLabel,
+  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems, recordOf,
+  reshootChoice, sceneDetails, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
 } from "./productionRules";
 import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
@@ -26,8 +26,10 @@ const FILMING_NOTE = `${expectedFor(FILMING).title} · 보통 ${expectedFor(FILM
 const fileName = (path: string) => path.split(/[\\/]/).pop();
 
 /** Production. A game series shows one state at a time with one dark button: waiting, the AI at work, a scene clip
- *  to check, a stopped scene, or all made. The scene list, the readiness checks and (for episodes with cuts to film
- *  by hand) the shot list sit in folds. A series without a game shows the shot list itself. */
+ *  to check, a stopped scene, or all made. The scene list and (for episodes with cuts to film by hand) the shot list
+ *  sit in folds. The list is one line a scene (number, title, state); a row opens to its details, one row at a
+ *  time, and of the readiness checks only the failed ones are shown. A series without a game shows the shot list
+ *  itself. */
 export default function BoardStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const [production, setProduction] = useState<Production | null>(null);
@@ -38,6 +40,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [redoOpen, setRedoOpen] = useState(false);
+  /** The one row of the scene list that is open. */
+  const [openScene, setOpenScene] = useState("");
   const following = useRef("");
   // The poll stops when the board unmounts; coming back mounts a new board that picks the job up again.
   const mounted = useRef(true);
@@ -99,6 +103,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       setError((e as Error).message);
       // A refused start can still have changed records (an interrupted commit comes back as a scene to decide on).
       await context.reload(project.id).catch(() => null);
+      // And the scene list must not go on saying "ready" under the reason the start was refused for.
+      await api<Production>(path("production")).then(setProduction).catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -167,6 +173,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   // Accepting runs straight on to the next scene, the way [다시 만들기] already does; the last one goes to the voices.
   const accept = (id: string) => decide(id, "accept", isLastScene(project, id) ? (updated) => context.go("voice", updated) : start);
   const hasFiles = cuts.some((c) => c.kind === "file");
+  const problems = readinessProblems(production.readiness, project);
 
   return (
     <main className="ep-page narrow">
@@ -254,36 +261,43 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
         </StepHero>
       )}
 
-      <Disclosure title="장면 목록" hint={`장면 ${production.board.scenes.length}개`}>
-        <div className="ep-ready">
-          {production.readiness.map((r) => (
-            <span key={r.id} className={`ep-chip${r.ok ? " on" : " bad"}`} title={r.message}>{r.ok ? "✓" : "!"} {r.message}</span>
-          ))}
-          <button className="ep-link" onClick={load}>↻ 다시 확인</button>
-        </div>
+      <Disclosure title="장면 목록" hint={sceneListHint(project)}>
+        {problems.length > 0 && (
+          <div className="ep-ready">
+            {problems.map((r) => <span key={r.id} className="ep-chip bad" title={r.message}>! {r.message}</span>)}
+            {/* Like every button here, it takes the last message with it: the reason a start was refused for must
+                not stay on screen above a list that now says "ready". */}
+            <button className="ep-link" onClick={() => { setError(""); load(); }}>↻ 다시 확인</button>
+          </div>
+        )}
         <div className="ep-board-list">
           {production.board.scenes.map((s, i) => {
             const listed = project.scenes.find((x) => x.id === s.sceneId);
             const status = statusOf(project, s.sceneId);
-            const built = recordOf(project, s.sceneId);
-            const more = [
-              built?.tests?.passed ? `테스트 ${built.tests.passed}개 통과` : "",
-              built?.recording?.path ? `개발 과정 녹화: ${built.recording.path}` : "",
-              built?.stash ? `실패한 시도는 git stash(${built.stash})에 있어요` : "",
-            ].filter(Boolean).join(" · ");
+            const details = sceneDetails(recordOf(project, s.sceneId), s.tasks);
+            const open = openScene === s.sceneId;
             return (
-              <div key={s.sceneId} className="ep-board-row">
-                <span className="ep-num">{i + 1}</span>
-                <strong>{s.title}</strong>
-                <div className="ep-row">{s.tasks.map((t) => <span key={t.id} className={`ep-chip${["record", "manual", "screen", "image"].includes(t.kind) ? " mine" : ""}`}>{KIND[t.kind]} {t.code ? `${t.code} ` : ""}{t.label}</span>)}</div>
-                {listed && needsBuild(listed)
-                  ? <span className={`ep-chip status-${status}`} title={built?.summary || built?.error || ""}>{STATUS_LABEL[status]}</span>
-                  : <span className="ep-chip quiet">게임 작업 없음</span>}
-                {more && <span className="ep-board-more">{more}</span>}
+              <div key={s.sceneId} className={`ep-board-item${scene?.id === s.sceneId ? " now" : ""}`}>
+                <button className="ep-board-row" aria-expanded={open} onClick={() => setOpenScene(open ? "" : s.sceneId)}>
+                  <span className="ep-num">{i + 1}</span>
+                  <strong>{s.title}</strong>
+                  {listed && needsBuild(listed)
+                    ? <span className={`ep-chip status-${status}`}>{STATUS_LABEL[status]}</span>
+                    : <span className="ep-chip quiet">게임 작업 없음</span>}
+                  <span className="ep-board-caret" aria-hidden>›</span>
+                </button>
+                {open && (
+                  <div className="ep-board-more">
+                    {details.said && <p className="ep-board-said">{details.said}</p>}
+                    {details.tasks && <p>{details.tasks}</p>}
+                    {details.more && <p>{details.more}</p>}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
+        {production.readiness.length > 0 && !problems.length && <p className="ep-muted">✓ 만들 준비가 됐어요</p>}
       </Disclosure>
 
       {hasFiles && (

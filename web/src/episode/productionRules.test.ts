@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
-  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision, reshootChoice,
-  startLabel, statusOf, uiNotice, undoLabel,
+  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision, readinessProblems,
+  reshootChoice, sceneDetails, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
 } from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
@@ -85,6 +85,46 @@ describe("productionRules", () => {
     expect(reshootChoice(build({ clip: { ...clip, uiHidden: false } }))).toEqual({ label: "글자 빼고 다시 찍기", showUi: false });
     expect(reshootChoice(build({ clip: null }))).toEqual({ label: "다시 찍기", showUi: false });
     expect(reshootChoice(build({ showUi: true }))).toEqual({ label: "다시 찍기", showUi: true });
+  });
+
+  it("says in the fold's own line how far the scenes are, so the list rarely needs opening", () => {
+    expect(sceneListHint(project())).toBe("장면 3개");
+    expect(sceneListHint(project({ s1: { status: "preview" } }))).toBe("장면 3개");
+    expect(sceneListHint(project({ s1: { status: "done" } }))).toBe("장면 3개 · 1개 완료");
+    // a skipped scene was not made
+    expect(sceneListHint(project({ s1: { status: "done" }, s3: { status: "reverted" } }))).toBe("장면 3개 · 1개 완료");
+    expect(sceneListHint(project({ s1: { status: "done" }, s3: { status: "done" } }))).toBe("장면 3개 · 모두 완료");
+    // an episode without any game cut has nothing to count
+    expect(sceneListHint({ ...project(), scenes: [project().scenes[1]] })).toBe("장면 1개");
+  });
+
+  it("shows only the readiness checks that failed and matter to this episode", () => {
+    const rows = [
+      { id: "unity", ok: true, message: "유니티가 켜져 있어요." }, { id: "obs", ok: false, message: "OBS를 켜 주세요." },
+      { id: "claude", ok: false, message: "Claude Code를 설치해 주세요." }, { id: "git", ok: true, message: "깨끗해요." },
+    ];
+    // s1 has a development cut still to make: OBS records it, so a closed OBS is a problem
+    expect(readinessProblems(rows, project()).map((r) => r.id)).toEqual(["obs", "claude"]);
+    expect(readinessProblems(rows, project({ s1: { status: "needs_check" } })).map((r) => r.id)).toEqual(["obs", "claude"]);
+    // once that scene is made (or skipped) nothing is left for OBS to record
+    expect(readinessProblems(rows, project({ s1: { status: "done" } })).map((r) => r.id)).toEqual(["claude"]);
+    expect(readinessProblems(rows, project({ s1: { status: "reverted" } })).map((r) => r.id)).toEqual(["claude"]);
+    expect(readinessProblems(rows.map((r) => ({ ...r, ok: true })), project())).toEqual([]);
+    expect(readinessProblems([], project())).toEqual([]);
+  });
+
+  it("keeps a scene's details in three short lines for the row that is opened", () => {
+    const tasks = [
+      { id: "a", kind: "implement", cutId: null, label: "AI가 게임 고치기", status: "waiting" },
+      { id: "b", kind: "screen", cutId: "c1", label: "화면 녹화", status: "waiting", code: "S2-C1" },
+      { id: "c", kind: "record", cutId: null, label: "내 대사 녹음 3줄", status: "waiting" },
+    ];
+    expect(sceneDetails(null, tasks)).toEqual({ said: "", tasks: "AI가 게임 고치기 · S2-C1 화면 녹화 · 내 대사 녹음 3줄", more: "" });
+    expect(sceneDetails({ status: "done", summary: "구르기를 넣었어요.", tests: { passed: 14, failed: 0 }, recording: { path: "D:/rec/a.mkv" } }, tasks))
+      .toEqual({ said: "구르기를 넣었어요.", tasks: "AI가 게임 고치기 · S2-C1 화면 녹화 · 내 대사 녹음 3줄", more: "테스트 14개 통과 · 개발 과정 녹화: D:/rec/a.mkv" });
+    // what went wrong comes before what the AI said
+    expect(sceneDetails({ status: "needs_check", summary: "고쳤어요.", error: "테스트를 통과하지 못했어요.", stash: "stash@{0}" }, []))
+      .toEqual({ said: "테스트를 통과하지 못했어요.", tasks: "", more: "실패한 시도는 git stash(stash@{0})에 있어요" });
   });
 
   it("picks the particle after a scene number", () => {

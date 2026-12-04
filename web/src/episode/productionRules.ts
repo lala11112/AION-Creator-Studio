@@ -93,5 +93,36 @@ export function reshootChoice(record: SceneBuild): { label: string; showUi: bool
   return record.clip.uiHidden ? { label: "글자 넣어 다시 찍기", showUi: true } : { label: "글자 빼고 다시 찍기", showUi: false };
 }
 
+/** The scene list's own line while it is folded: how many scenes, and how many of the AI's are made. */
+export function sceneListHint(project: EpisodeProject) {
+  const builds = project.scenes.filter(needsBuild);
+  const made = builds.filter((s) => statusOf(project, s.id) === "done").length;
+  const all = `장면 ${project.scenes.length}개`;
+  if (!made) return all;
+  return `${all} · ${made === builds.length ? "모두" : `${made}개`} 완료`;
+}
+
+type Check = { id: string; ok: boolean; message: string };
+/** The readiness checks worth showing: the ones that failed. OBS only records development cuts (studio/build.py
+ *  start), so a closed OBS is no problem unless a scene with such a cut is still to be made. */
+export function readinessProblems(readiness: Check[], project: EpisodeProject) {
+  const obsNeeded = project.scenes.some((s) => (s.cuts ?? []).some((c) => c.source === "dev") && OPEN.includes(statusOf(project, s.id)));
+  return readiness.filter((r) => !r.ok && (r.id !== "obs" || obsNeeded));
+}
+
+/** What an opened row of the scene list says, each an empty string when there is nothing: what went wrong or what
+ *  the AI did, the work the scene needs, and the small print (tests, the development recording, a kept attempt). */
+export function sceneDetails(record: SceneBuild | null, tasks: { label: string; code?: string }[]) {
+  return {
+    said: record?.error || record?.summary || "",
+    tasks: tasks.map((t) => (t.code ? `${t.code} ${t.label}` : t.label)).join(" · "),
+    more: [
+      record?.tests?.passed ? `테스트 ${record.tests.passed}개 통과` : "",
+      record?.recording?.path ? `개발 과정 녹화: ${record.recording.path}` : "",
+      record?.stash ? `실패한 시도는 git stash(${record.stash})에 있어요` : "",
+    ].filter(Boolean).join(" · "),
+  };
+}
+
 /** 을/를 after a number read in Korean (장면 2를, 장면 3을). */
 export const objectParticle = (n: number) => ([2, 4, 5, 9].includes(n % 10) ? "를" : "을");
