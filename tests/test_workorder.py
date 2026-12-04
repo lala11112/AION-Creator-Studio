@@ -46,6 +46,14 @@ class WorkOrderTest(unittest.TestCase):
         self.assertIn('AION이 그 시연을 17초 동안 찍는다. 17초 내내 움직임이 이어져야 한다.', text)
         self.assertNotIn('8초', text)
 
+    def test_the_demo_is_asked_to_fill_the_length_in_one_pass(self):
+        # The demos of the real run filled their 8 s by starting over (BeginSwingDemo after 8 swings): filmed longer,
+        # such a demo shows the same action twice, which is the repeat the longer clip is there to remove.
+        text = work_order(PROJECT, SCENE, CONTEXT, seconds=17)
+        for rule in ('시연 한 바퀴가 17초를 채우게 만든다', '같은 동작을 처음부터 다시 돌려서 시간을 채우지 않는다',
+                     '그래도 일찍 끝나면 멈추지 말고 처음부터 되풀이한다'):
+            self.assertIn(rule, text)
+
     def test_note_and_failure_only_when_given(self):
         plain = work_order(PROJECT, SCENE, CONTEXT)
         self.assertNotIn('다시 만들기 요청', plain)
