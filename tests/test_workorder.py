@@ -1,5 +1,6 @@
 import unittest
 
+from studio.build import PREVIEW_SECONDS
 from studio.workorder import work_order
 
 SCENE = {'id': 's1', 'title': '기둥 너머의 공격', 'script': '[하이작]\n기둥 뒤에 숨으면 안전하겠죠?\n[Claude]\n기둥을 세웠어요',
@@ -32,6 +33,12 @@ class WorkOrderTest(unittest.TestCase):
         # Clips are filmed without the game's text (8.5): a demo that explains itself with a text panel shows nothing.
         text = work_order(PROJECT, SCENE, CONTEXT)
         for rule in ('설명 글자판을 새로 그리지 않는다', '글자가 아니라 게임 화면에서 보여야 한다', '원래 있는 UI는 그대로 둔다'):
+            self.assertIn(rule, text)
+
+    def test_rules_keep_the_demo_moving_for_the_whole_clip(self):
+        # Real run 2026-12-04: a demo that stopped itself at 2.4 s left 5.6 s of a still picture in the clip.
+        text = work_order(PROJECT, SCENE, CONTEXT)
+        for rule in (f'{PREVIEW_SECONDS}초 동안 찍는다', '내내 움직임이 이어져야 한다', '멈춰 세우지 않는다', '처음부터 되풀이한다'):
             self.assertIn(rule, text)
 
     def test_note_and_failure_only_when_given(self):
