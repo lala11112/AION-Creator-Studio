@@ -14,7 +14,7 @@ import { materialsLine, shotListText } from "./seriesRules";
 import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
-import { isVoiced } from "./voiceRules";
+import { isVoiced, voiceChip } from "./voiceRules";
 
 const KIND: Record<string, string> = {
   implement: "🛠", dev_record: "⏺", capture: "🎮", screen: "🖥", manual: "🙋", image: "📷", record: "🎙", tts: "🤖",
@@ -376,7 +376,7 @@ function ShotList({ context, cuts, lines, production, primary }: {
           <span className="ep-chip quiet">내 대사</span>
           <span className="ep-shot-text">{l.text}</span>
           {isVoiced(l)
-            ? <span className="ep-chip on">✓ {l.voice?.source === "file" ? l.voice.file ?? "파일" : "녹음됨"}</span>
+            ? <span className="ep-chip on">✓ {l.voice?.source === "file" ? l.voice.file ?? "파일" : voiceChip(l)}</span>
             : <span className="ep-chip bad">녹음 전</span>}
         </div>
       ))}

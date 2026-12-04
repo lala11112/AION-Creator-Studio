@@ -10,7 +10,7 @@ import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { useLineEdits } from "./useLineEdits";
-import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceStage } from "./voiceRules";
+import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceChip, voiceStage } from "./voiceRules";
 
 const MIC_ERRORS: Record<string, string> = {
   NotAllowedError: "마이크 사용이 막혀 있어요. 윈도우 설정 › 개인 정보 › 마이크에서 앱의 마이크 접근을 켜 주세요.",
@@ -19,7 +19,8 @@ const MIC_ERRORS: Record<string, string> = {
 };
 
 /** Voice: one line of mine at a time, on the same card as the lines view (record, stop, next line). After my last
- *  line come the other speakers' voices in one go, then the way to the finish. Everything else is folded away. */
+ *  line come the other speakers' voices in one go, then the way to the finish. A quiet link on my card sends my
+ *  lines to TTS too, for an episode with nothing to record. Everything else is folded away. */
 export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const job = useEpisodeJob(context);
@@ -31,15 +32,17 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const [uploading, setUploading] = useState(false);
   const [askedAt, setAskedAt] = useState<number | null>(null);  // when the price was asked for; null until then
   const [picking, setPicking] = useState(false);
+  const [withMine, setWithMine] = useState(false);              // my lines without a take go to TTS too
   const [error, setError] = useState("");
   const series = context.currentSeries;
   const recorder = useRef<MediaRecorder | null>(null);
   const starting = useRef(false);
   const leaving = useRef(false);
   const path = (part: string) => `/api/projects/${encodeURIComponent(project.id)}/${part}`;
+  const quotePath = (mine: boolean) => path(`voice-tts-quote${mine ? "?mine=1" : ""}`);
 
   async function load() {
-    const [got, price] = await Promise.all([api<{ lines: VoiceLine[] }>(path("voice")), api<TtsQuote>(path("voice-tts-quote")).catch(() => null)]);
+    const [got, price] = await Promise.all([api<{ lines: VoiceLine[] }>(path("voice")), api<TtsQuote>(quotePath(withMine)).catch(() => null)]);
     setVoice(got.lines);
     setQuote(price);
     // Only the first time: a take saved or a line changed later keeps the place.
@@ -63,7 +66,7 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const lines = voice ? allLines(project, voice) : [];
   const queue = myQueue(lines);
   const at = Math.min(index ?? 0, queue.length);
-  const stage = voiceStage(lines, at);
+  const stage = voiceStage(lines, at, withMine);
   const line = stage === "mine" ? queue[at] : null;
   const busy = recording || uploading;
 
@@ -132,10 +135,22 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     const desktop = window.aionDesktop;
     await attach(desktop?.chooseFile ? await desktop.chooseFile("audio") : window.prompt("녹음 파일 경로를 붙여 넣어 주세요"));
   }
+  /** No recording: my lines without a take join the TTS card. The price shown there is asked for first, so the
+   *  card never opens on the smaller amount. */
+  async function ttsInstead() {
+    try {
+      setQuote(await api<TtsQuote>(quotePath(true)));
+      setWithMine(true);
+      setAskedAt(null);
+      move(queue.length);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function makeTts() {
     if (!quote || !payArmed(askedAt, Date.now())) return;
     setAskedAt(null);
-    await job.start("voice-tts", { confirmUsd: quote.usd });
+    await job.start("voice-tts", { confirmUsd: quote.usd, ...(withMine ? { mine: true } : {}) });
   }
 
   const failed = error || job.error;
@@ -144,8 +159,9 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const button = line ? recordButton(line, recording, at === queue.length - 1) : null;
   const press = { record: () => void startRecording(), stop: stopRecording, next: () => move(at + 1) };
   const code = line ? voice.find((v) => v.key === line.key)?.code : null;
-  const others = lines.filter((l) => !l.mine);
   const missing = unrecorded(queue);
+  const mineToo = withMine && missing > 0;
+  const others = lines.filter((l) => !l.mine || (withMine && !isVoiced(l)));
   const backToMine = <button className="ep-link" disabled={!queue.length} onClick={() => move(queue.length - 1)}>← 앞 줄</button>;
   // A line of mine taken out as the last thing on its card: the way back stays on the card that follows.
   const undo = edits.notice?.undo && (
@@ -168,6 +184,7 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
               {isVoiced(line)
                 ? <button className="ep-link" disabled={busy} onClick={() => void startRecording()}>다시 녹음</button>
                 : <button className="ep-link" disabled={busy} onClick={() => move(at + 1)}>건너뛰기 →</button>}
+              {!isVoiced(line) && <button className="ep-link" disabled={busy || edits.busy} onClick={() => void ttsInstead()}>녹음 대신 TTS</button>}
             </>
           )}>
           {recording && <span className="ep-rec-wave" aria-hidden><i /><i /><i /><i /><i /></span>}
@@ -176,7 +193,7 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
           {failed && <div className="ep-error" role="alert">{failed}</div>}
         </LineCard>
       ) : stage === "others" ? (
-        <StepHero compact mood={failed ? "sorry" : "recording"} title="다른 목소리를 만들어요">
+        <StepHero compact mood={failed ? "sorry" : "recording"} title={mineToo ? "목소리를 TTS로 만들어요" : "다른 목소리를 만들어요"}>
           {job.view && <JobProgress job={job.view} />}
           {failed && <div className="ep-error" role="alert">{failed}</div>}
           {undo}
@@ -261,11 +278,7 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                   <button key={l.key} className={`ep-line${l.key === line?.key ? " sel" : ""}`} disabled={!l.mine || busy} onClick={() => move(queue.indexOf(l))}>
                     <span>{l.mine ? "🎙" : "🤖"}</span>
                     <span className="ep-line-text">{l.mine ? "" : `${l.speaker}: `}{l.text}</span>
-                    <span className={`ep-chip${isVoiced(l) ? " on" : " quiet"}`}>
-                      {isVoiced(l) ? (l.voice?.source === "file" ? "파일 연결됨" : l.mine ? "녹음됨" : "TTS 완료") : l.voice?.source === "tts_pending" ? "결과 기다림"
-                        : l.voice?.source === "tts_submitting" ? "접수 확인 필요" : l.voice?.source === "tts_failed" ? "TTS 실패"
-                        : l.mine ? "녹음 전" : "TTS 전"}
-                    </span>
+                    <span className={`ep-chip${isVoiced(l) ? " on" : " quiet"}`}>{voiceChip(l, withMine)}</span>
                   </button>
                 ))}
               </div>

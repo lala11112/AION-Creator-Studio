@@ -1,4 +1,5 @@
-"""Character lines (everyone but the creator) as fal text-to-speech, one paid request per line.
+"""Character lines (everyone but the creator) as fal text-to-speech, one paid request per line. The creator's own
+lines join only when asked for (an episode with nothing to record); a take already on a line is never replaced.
 
 The amount is quoted from the published per-character price and must be confirmed as is. Each request is
 saved before AION waits for it, so a lost connection is recovered by fetching that same request, never by
@@ -52,9 +53,9 @@ class TtsService:
             raise Invalid('TTS 모델을 고급 설정에서 다시 골라 주세요.')
         return model
 
-    def quote(self, project_id):
+    def quote(self, project_id, mine=False):
         project = self.studio.store.get(project_id)
-        todo = [l for l in voice_lines(project, self.studio.creator_of(project)) if not l['mine'] and not l['voice']]
+        todo = [l for l in voice_lines(project, self.studio.creator_of(project)) if (mine or not l['mine']) and not l['voice']]
         stored = ((project.get('voice') or {}).get('lines')) or {}
         records = stored.values()
         voices = self.studio.settings.get('ttsVoices') or {}
@@ -73,13 +74,14 @@ class TtsService:
 
     def start(self, project_id, data):
         refuse_while_drafting(self.studio.jobs, project_id)
-        quote = self.quote(project_id)
+        mine = data.get('mine') is True
+        quote = self.quote(project_id, mine)
         if quote['pending']:
             raise Invalid('결과를 기다리는 TTS가 있어요. [결과 가져오기]를 먼저 눌러 주세요.')
         if quote['uncertain']:
             raise Invalid('fal.ai에 접수됐는지 모르는 대사가 있어요. fal.ai 대시보드에서 확인한 뒤 [다시 만들어도 돼요]를 눌러 주세요.')
         if not quote['keys']:
-            raise Invalid('TTS로 만들 캐릭터 대사가 없어요.')
+            raise Invalid('TTS로 만들 대사가 없어요.' if mine else 'TTS로 만들 캐릭터 대사가 없어요.')
         if quote['missingVoices']:
             raise Invalid(', '.join(quote['missingVoices']) + ' 목소리를 고급 설정에서 먼저 골라 주세요.')
         if data.get('confirmUsd') != quote['usd']:
@@ -95,7 +97,7 @@ class TtsService:
                 line = next((l for l in voice_lines(current, self.studio.creator_of(current)) if l['key'] == key), None)
                 if not line:
                     continue  # rewritten while waiting; never pay for a line that no longer exists
-                progress((i + .2) / len(keys), f'캐릭터 대사 {i + 1}/{len(keys)} 만드는 중')
+                progress((i + .2) / len(keys), f'{"대사" if mine else "캐릭터 대사"} {i + 1}/{len(keys)} 만드는 중')
                 record = {'source': 'tts_submitting', 'speaker': line['speaker'], 'text': line['text'], 'model': model,
                           'voiceName': voices[line['speaker']], 'usd': estimate([line['text']], model), 'at': now()}
                 # Marked before sending: if fal's answer is lost, the line is never quoted (and paid) again by itself.

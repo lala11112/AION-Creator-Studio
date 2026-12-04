@@ -29,9 +29,11 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   const [expertMode, setExpertMode] = useState(!!settings.expertMode);
   const [previewCheck, setPreviewCheck] = useState(settings.previewCheck !== false);
   const [ttsModel, setTtsModel] = useState(settings.ttsModel ?? TTS_MODELS[0].id);
-  // One voice per character speaker: the open episode's speakers (the server's rule) plus any saved before.
+  // One voice per speaker: the open episode's speakers plus any saved before. Mine comes last and is used only
+  // when I ask for TTS instead of recording.
   const [voices, setVoices] = useState<Record<string, string>>({ ...(settings.ttsVoices ?? {}) });
   const [speakers, setSpeakers] = useState<string[]>(Object.keys(settings.ttsVoices ?? {}));
+  const [me, setMe] = useState("");
   const [falKey, setFalKey] = useState("");
   const [fal, setFal] = useState<FalKey | null>(null);
   const [obsPassword, setObsPassword] = useState("");
@@ -41,7 +43,11 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
     api<FalKey>("/api/fal").then(setFal).catch(() => undefined);
     if (!projectId) return;
     api<{ lines: VoiceLine[] }>(`/api/projects/${encodeURIComponent(projectId)}/voice`)
-      .then((v) => setSpeakers((known) => [...new Set([...v.lines.filter((l) => !l.mine).map((l) => l.speaker), ...known])]))
+      .then((v) => {
+        const by = (mine: boolean) => v.lines.filter((l) => l.mine === mine).map((l) => l.speaker);
+        setMe(by(true)[0] ?? "");
+        setSpeakers((known) => [...new Set([...by(false), ...known, ...by(true)])]);
+      })
       .catch(() => undefined);
   }, [projectId]);
   const modelChanged = ttsModel !== (settings.ttsModel ?? TTS_MODELS[0].id) && Object.values(voices).some((v) => v.trim());
@@ -98,6 +104,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
                 {s} 목소리
                 <input value={voices[s] ?? ""} placeholder={TTS_MODELS.find((m) => m.id === ttsModel)?.hint}
                   onChange={(e) => setVoices({ ...voices, [s]: e.target.value })} />
+                {s === me && <small className="ep-muted">내 대사를 녹음 대신 TTS로 만들 때만 써요</small>}
               </label>
             ))}
           </div>

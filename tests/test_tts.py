@@ -103,6 +103,38 @@ class TtsTest(unittest.TestCase):
         self.assertEqual(quote['usd'], estimate(['기둥을 세웠어요', '그런데 기둥이 투명해요'], MINIMAX))
         self.assertEqual(quote['missingVoices'], [])
 
+    def test_my_lines_join_the_quote_only_when_asked(self):
+        # Asked 2026-12-04: an episode with nothing to record. My own lines go to TTS only when I say so.
+        self.assertEqual(len(self.service.quote(self.pid)['keys']), 2)
+        quote = self.service.quote(self.pid, mine=True)
+        self.assertEqual(len(quote['keys']), 3)
+        self.assertEqual(quote['usd'], estimate(['기둥 뒤는 안전하겠죠', '기둥을 세웠어요', '그런데 기둥이 투명해요'], MINIMAX))
+        self.assertEqual(quote['missingVoices'], ['하이작'])  # my voice is picked like any other speaker's
+
+    def test_my_lines_are_made_with_my_voice_when_asked(self):
+        self.studio.settings.update(ttsVoices={'Claude': 'Casual_Guy', '하이작': 'Lively_Girl'})
+        usd = self.service.quote(self.pid, mine=True)['usd']
+        with self.assertRaises(Invalid):  # a yes to the amount of every line is not a yes to the other speakers alone
+            self.service.start(self.pid, {'confirmUsd': usd})
+        self.assertEqual(self.fal.submitted, [])
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': usd, 'mine': True}))
+        self.assertEqual(state['status'], 'succeeded', state)
+        self.assertEqual([(body['prompt'], body['voice_setting']['voice_id']) for _, body in self.fal.submitted],
+                         [('기둥 뒤는 안전하겠죠', 'Lively_Girl'), ('기둥을 세웠어요', 'Casual_Guy'), ('그런데 기둥이 투명해요', 'Casual_Guy')])
+        mine = [l for l in voice_lines(self.studio.store.get(self.pid)) if l['mine']][0]
+        self.assertEqual(mine['voice']['source'], 'tts')
+        self.assertEqual(self.service.quote(self.pid, mine=True)['keys'], [])
+
+    def test_a_take_of_mine_is_never_made_again_by_tts(self):
+        key = [l for l in voice_lines(self.studio.store.get(self.pid)) if l['mine']][0]['key']
+        take = Path(self.temp.name) / 'take.mp3'
+        self.fal.download('', take)
+        self.studio.voice.attach(self.pid, key, take, 'record')
+        quote = self.service.quote(self.pid, mine=True)
+        self.assertEqual(len(quote['keys']), 2)
+        self.assertNotIn(key, quote['keys'])
+        self.assertEqual(quote['missingVoices'], [])  # nothing of mine is left to make, so my voice is not asked for
+
     def test_nothing_is_paid_while_a_draft_is_on_its_way(self):
         import threading
         gate = threading.Event()

@@ -760,7 +760,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if len(parts) == 4 and parts[3] == 'voice' and method == 'GET':
                     return self.json(app.voice.lines(pid))
                 if len(parts) == 4 and parts[3] == 'voice-tts-quote' and method == 'GET':
-                    return self.json(app.tts.quote(pid))
+                    return self.json(app.tts.quote(pid, mine=query.get('mine', [''])[0] == '1'))
                 if len(parts) == 4 and parts[3] == 'footage' and method == 'GET':
                     return self.json(app.footage.plan(pid))
                 if len(parts) >= 4 and parts[3] == 'video-generations' and method == 'POST':

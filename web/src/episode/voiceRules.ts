@@ -14,10 +14,21 @@ export function firstUnrecorded(queue: ScriptLine[]) {
   return at < 0 ? queue.length : at;
 }
 
-/** One line of mine until I am past the last one; then the other voices while one has no audio; then done. */
-export function voiceStage(lines: ScriptLine[], index: number): "mine" | "others" | "done" {
+/** One line of mine until I am past the last one; then the voices TTS makes while one has no audio (the other
+ *  speakers', and mine too once I asked for TTS instead of recording); then done. */
+export function voiceStage(lines: ScriptLine[], index: number, withMine = false): "mine" | "others" | "done" {
   if (index < myQueue(lines).length) return "mine";
-  return lines.some((l) => !l.mine && !isVoiced(l)) ? "others" : "done";
+  return lines.some((l) => (withMine || !l.mine) && !isVoiced(l)) ? "others" : "done";
+}
+
+/** The small label on a line: where its voice came from, or what it still waits for. */
+export function voiceChip(line: { mine: boolean; voice: VoiceLine["voice"] }, withMine = false): string {
+  const source = line.voice?.source;
+  if (isVoiced(line)) return source === "file" ? "파일 연결됨" : source === "record" ? "녹음됨" : "TTS 완료";
+  if (source === "tts_pending") return "결과 기다림";
+  if (source === "tts_submitting") return "접수 확인 필요";
+  if (source === "tts_failed") return "TTS 실패";
+  return line.mine && !withMine ? "녹음 전" : "TTS 전";
 }
 
 /** The dim line above mine: what was said just before in the same scene, only when someone else said it. */

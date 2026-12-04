@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, VoiceLine } from "./episodeTypes";
 import { allLines } from "./lineRules";
-import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceStage } from "./voiceRules";
+import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceChip, voiceStage } from "./voiceRules";
 
 const ME = "하이작";
 const TAKE: VoiceLine["voice"] = { source: "record", assetId: "x", duration: 1 };
@@ -58,6 +58,28 @@ describe("voiceRules", () => {
     expect(voiceStage(lines(said("a", "s1", 0, ME, TAKE), said("b", "s1", 1, "Claude", TTS)), 1)).toBe("done");
     expect(voiceStage(lines(said("a", "s1", 0, ME)), 1)).toBe("done");          // nobody else speaks
     expect(voiceStage([], 0)).toBe("done");
+  });
+
+  it("keeps the TTS card while a line of mine has no audio, once I asked for TTS instead of recording", () => {
+    const solo = lines(said("a", "s1", 0, ME), said("b", "s1", 1, "Claude", TTS));
+    expect(voiceStage(solo, 1)).toBe("done");                                   // not asked: my line waits for a take
+    expect(voiceStage(solo, 1, true)).toBe("others");
+    expect(voiceStage(solo, 0, true)).toBe("mine");                             // my cards stay reachable
+    expect(voiceStage(lines(said("a", "s1", 0, ME, TTS), said("b", "s1", 1, "Claude", TTS)), 1, true)).toBe("done");
+  });
+
+  it("labels a line by where its voice came from, not by who says it", () => {
+    const line = (speaker: string, voice: VoiceLine["voice"] = null) => lines(said("a", "s1", 0, speaker, voice))[0];
+    expect(voiceChip(line(ME, TAKE))).toBe("녹음됨");
+    expect(voiceChip(line(ME, TTS))).toBe("TTS 완료");                            // my line made by TTS
+    expect(voiceChip(line(ME, { source: "file", assetId: "z", duration: 3 }))).toBe("파일 연결됨");
+    expect(voiceChip(line("Claude", TTS))).toBe("TTS 완료");
+    expect(voiceChip(line("Claude", { source: "tts_pending" }))).toBe("결과 기다림");
+    expect(voiceChip(line("Claude", { source: "tts_submitting" }))).toBe("접수 확인 필요");
+    expect(voiceChip(line("Claude", { source: "tts_failed" }))).toBe("TTS 실패");
+    expect(voiceChip(line("Claude"))).toBe("TTS 전");
+    expect(voiceChip(line(ME))).toBe("녹음 전");
+    expect(voiceChip(line(ME), true)).toBe("TTS 전");                             // asked for TTS instead of recording
   });
 
   it("shows the line before mine only when someone else says it, in the same scene", () => {
