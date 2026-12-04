@@ -280,6 +280,49 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(clip['path'], request['output'])
         self.assertFalse(self.scene('s1').get('showUi'))
 
+    def test_clip_runs_as_long_as_the_scene_speaks(self):
+        # Real run 2026-12-04: four lines spoke for 15 s over an 8 s clip, so every scene's picture played twice.
+        def longer(project):
+            # Four lines of 3 s and one cut: .4 + 12 + .9 + .4 = 13.7 s on screen.
+            project['scenes'][0].update(script='\n'.join(['[하이작]', *['가' * 21] * 4]), cuts=[{**DEMO, 'id': 'c2'}])
+        self.studio.store.mutate(self.pid, longer)
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(self.game.captures[0]['seconds'], 15)
+        # The agent is told the same length, so its demo keeps moving for all of it.
+        self.assertIn('AION이 그 시연을 15초 동안 찍는다. 15초 내내 움직임이 이어져야 한다.', self.game.prompts[0])
+        # The length stays with the scene: its demo is filmed again for as long as it was made to move, also after
+        # the lines grew (a longer demo takes building the scene again).
+        self.assertEqual(self.scene('s1').get('demoSeconds'), 15)
+        self.studio.store.mutate(self.pid, lambda p: p['scenes'][0].update(script='\n'.join(['[하이작]', *['가' * 21] * 8])))
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}))
+        self.assertEqual(self.game.captures[1]['seconds'], 15)
+
+    def test_reshoot_of_a_scene_from_before_clips_followed_the_lines_runs_8_seconds(self):
+        # Its demo was made for 8 s (or stops sooner): filmed longer, the rest of the clip would be a still picture.
+        def longer(project):
+            project['scenes'][0].update(script='\n'.join(['[하이작]', *['가' * 21] * 4]), cuts=[{**DEMO, 'id': 'c2'}])
+        self.studio.store.mutate(self.pid, longer)
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.studio.store.mutate(self.pid, lambda p: p['production']['scenes']['s1'].pop('demoSeconds', None))
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}))
+        self.assertEqual(self.game.captures[1]['seconds'], 8)
+
+    def test_clip_length_falls_back_to_the_requested_seconds(self):
+        def longer(project):
+            project['scenes'][0].update(script='\n'.join(['[하이작]', *['가' * 21] * 4]), cuts=[{**DEMO, 'id': 'c2'}])
+        self.studio.store.mutate(self.pid, longer)
+        answer = self.game.wait
+        self.game.wait = lambda *a, **k: {k2: v for k2, v in answer(*a, **k).items() if k2 != 'frames'}
+        self.service.tools = self.game.tools()
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(self.scene('s1')['clip']['seconds'], 15.0)  # an editor that reports no frame count
+
     def test_accept_writes_clip_as_first_empty_capture_cut(self):
         mine = {'source': 'file', 'path': 'D:/mine.mp4', 'media': 'video', 'duration': 3, 'via': 'pick', 'at': now()}
         def prepare(project):

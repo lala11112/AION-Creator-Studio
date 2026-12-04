@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from studio.footage import CAPTURE_SECONDS, FootageService, FootageTools, cut_plan
+from studio.footage import FootageService, FootageTools, cut_plan
 from studio.home import HomeTools
 from studio.media import MediaEngine
 from studio.server import Studio
@@ -106,7 +106,7 @@ class FootageTest(unittest.TestCase):
     def test_capture_films_every_demo_and_camera_cut_with_the_scene_demo(self):
         self.run_job(self.service.capture(self.pid, {}))
         self.assertEqual(len(self.requests), 2)
-        self.assertEqual({r['seconds'] for r in self.requests}, {CAPTURE_SECONDS})
+        self.assertEqual({r['seconds'] for r in self.requests}, {8})
         self.assertEqual({r['demoMenu'] for r in self.requests}, {'하이작/첫 결투/자동 시연/회피 후 반격'})
         self.assertEqual({r['camera'] for r in self.requests}, {'game'})
         plan = self.plan()
@@ -115,6 +115,21 @@ class FootageTest(unittest.TestCase):
         with self.assertRaises(Invalid):
             self.service.capture(self.pid, {})  # nothing left to film: said plainly, nothing filmed twice
         self.assertEqual(len(self.requests), 2)
+
+    def test_capture_films_a_cut_for_as_long_as_its_scene_demo_was_made_to_move(self):
+        # The scene was built for 11 s clips (the work order named that length and the scene kept it).
+        self.studio.store.mutate(self.pid, lambda p: p['production']['scenes']['s1'].update(demoSeconds=11))
+        self.run_job(self.service.capture(self.pid, {}))
+        self.assertEqual([r['seconds'] for r in self.requests], [11, 11])
+
+    def test_capture_of_a_scene_from_before_clips_followed_the_lines_runs_8_seconds(self):
+        # Four lines of 7 s would keep each cut on screen 9.9 s, but this scene's demo was made for 8 s (or stops
+        # sooner): filmed longer, the rest of the clip would be a still picture. Assembly repeats the clip instead.
+        def longer(project):
+            project['scenes'][0]['script'] = '\n'.join(['[하이작]', *['가' * 49] * 4])
+        self.studio.store.mutate(self.pid, longer)
+        self.run_job(self.service.capture(self.pid, {}))
+        self.assertEqual([r['seconds'] for r in self.requests], [8, 8])
 
     def test_capture_hides_ui_unless_scene_shows_ui(self):
         self.run_job(self.service.capture(self.pid, {}))

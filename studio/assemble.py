@@ -15,6 +15,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
+from .capture import MAX_SECONDS, SCENE_CLIP_SECONDS
 from .footage import cut_plan, media_kind
 from .fonts import prepare_render_font
 from .store import Invalid
@@ -24,6 +25,7 @@ LEAD, GAP, TAIL = .4, .3, .4
 CHARS_PER_SECOND = 7
 EMPTY_SCENE = 3.0
 MAX_SPEEDUP = 16
+CAPTURE_SLACK = 1  # seconds filmed on top of the time a cut is expected to be on screen
 WIDTH, HEIGHT, FPS = 1920, 1080, 30
 CARD_LABELS = {'capture': '자동 촬영', 'recording': '개발 과정', 'file': '직접 고를 영상',
                'screen': '화면 녹화', 'manual': '직접 촬영', 'image': '사진·스크린샷'}
@@ -85,6 +87,18 @@ def frame_slots(duration, count):
 class EpisodeAssembler:
     def __init__(self, studio):
         self.studio = studio
+
+    def capture_seconds(self, project, scene_id):
+        """How long the demo of a scene about to be built should move, and so how long its clips are filmed: the time
+        one automatic cut will be on screen (the scene's lines as they stand, with real voice lengths where there are
+        voices, shared by its cuts) plus a second of slack, so the clip need not play twice (real run 2026-12-04: 15 s
+        of lines over an 8 s clip). Never under SCENE_CLIP_SECONDS, never over what a capture takes."""
+        own = [l for l in voice_lines(project) if l['sceneId'] == scene_id]
+        timeline = scene_timeline([{**l, 'duration': l['voice']['duration'] if (l['voice'] or {}).get('assetId') else None}
+                                   for l in own])
+        count = sum(1 for c in cut_plan(project) if c['sceneId'] == scene_id and c['kind'] != 'skip') or 1
+        on_screen = max(frame_slots(timeline['duration'], count)) / FPS
+        return max(SCENE_CLIP_SECONDS, min(MAX_SECONDS, math.ceil(on_screen + CAPTURE_SLACK)))
 
     def _ffmpeg(self, args, cwd, cancel):
         self.studio.check_cancel(cancel)
@@ -201,9 +215,11 @@ class EpisodeAssembler:
             self._ffmpeg(['-ss', f'{start:.3f}', '-i', source, *silence, '-vf', f'setpts=PTS/{speed:.4f},{size}',
                           '-map', '0:v', '-map', '1:a', *out], work, cancel)
             return
-        # A short capture plays again from its start: a new episode's scene speaks about 15 s over an 8 s clip, and
-        # half a scene of one still picture reads as a broken video. A short file the creator attached holds its last
-        # frame as before. Either way its own sound (game audio) stays under the voice.
+        # A short capture plays again from its start: half a scene of one still picture reads as a broken video.
+        # A scene's clips are filmed for as long as its lines were expected to keep them on screen when it was built
+        # (capture_seconds), so this is for a voice slower than estimated, lines that grew afterwards and the 8 s
+        # clips of scenes built before that. A short file the creator attached holds its last frame as before.
+        # Either way its own sound (game audio) stays under the voice.
         loop = footage.get('source') == 'capture' and 0 < info['duration'] < seconds
         audio = ['-map', '0:a:0', '-af', 'apad'] if info['audioStreams'] else ['-map', '1:a']
         self._ffmpeg([*(['-stream_loop', '-1'] if loop else []), '-i', source, *silence,

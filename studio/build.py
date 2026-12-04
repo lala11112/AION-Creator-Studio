@@ -14,8 +14,8 @@ from typing import Callable
 
 from .agent import run_claude, unity_mcp_config
 from .ai import AIError
-from .capture import (FPS, register_capture, submit_capture, submit_tests, unity_project_open, unity_root,
-                      unity_window_minimized, wait_capture)
+from .capture import (FPS, SCENE_CLIP_SECONDS, register_capture, submit_capture, submit_tests, unity_project_open,
+                      unity_root, unity_window_minimized, wait_capture)
 from .episode import episode_of, refuse_while_drafting
 from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
 from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
@@ -30,7 +30,6 @@ DECISIONS = ('accept', 'redo', 'revert')
 BUILD_SOURCES = ('dev', 'demo', 'camera')
 CLIP_SOURCES = ('demo', 'camera')
 OPEN_STATES = ('waiting', 'running', 'interrupted', 'needs_check')
-PREVIEW_SECONDS = 8
 AGENT_TIMEOUT = 2400
 TESTS_TIMEOUT = 1200
 CAPTURE_TIMEOUT = 300
@@ -194,6 +193,9 @@ class BuildService:
         index, scene = next((i, s) for i, s in enumerate(project['scenes']) if s['id'] == scene_id)
         label = f'장면 {index + 1}'
         note = production_of(project)['scenes'].get(scene_id, {}).get('note') or ''
+        # As long as the scene's lines keep its picture on screen: the agent is told the length that will be filmed,
+        # and the scene keeps it (demoSeconds) so its demo is always filmed for as long as it was made to move.
+        seconds = self.studio.assembly.capture_seconds(project, scene_id)
         events = self.studio.root / 'production' / project_id / f'{scene_id}-{datetime.now():%Y%m%d-%H%M%S}.jsonl'
         events.parent.mkdir(parents=True, exist_ok=True)
         self._put(project_id, scene_id, status='running', checkpoint=head(game), commit=None, stash=None, attempts=0,
@@ -219,7 +221,7 @@ class BuildService:
             context = series_context(str(game), self.studio.series_setting(project, 'styleDocPath'))
             for attempt in (1, 2):
                 self._put(project_id, scene_id, attempts=attempt)
-                result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure), game,
+                result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure, seconds=seconds), game,
                                           mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT)
                 on_event(time.time(), 'tests', '딸깍 PD가 유니티 테스트를 돌려요')
                 tests = self.tools.wait(str(game), self.tools.submit_tests(str(game)), timeout=TESTS_TIMEOUT, cancel=cancel)
@@ -265,28 +267,29 @@ class BuildService:
         # every one stops for the creator's answer, also one whose clip could not be filmed.
         stop = self.settings.get('previewCheck', True)
         fields = {'commit': commit, 'summary': result.get('summary'), 'demoMenu': result.get('demoMenu'),
+                  'demoSeconds': seconds,
                   'model': result.get('model'), 'tests': {'passed': tests.get('passed'), 'failed': tests.get('failed')},
                   'note': None, 'status': 'preview' if stop else 'done'}
         try:
             fields.update(self._film(project_id, self._media_root(project), game, index, result.get('demoMenu'),
-                                     bool(record.get('showUi')), cancel))
+                                     bool(record.get('showUi')), seconds, cancel))
         except (AIError, Invalid, RuntimeError, OSError) as exc:
             fields['previewError'] = str(exc)  # the scene stands; the user can still accept or undo it
         self._put(project_id, scene_id, footage=None if stop else 'use', **fields, finishedAt=now())
         return fields['status']
 
-    def _film(self, project_id, root, game, index, demo_menu, show_ui, cancel):
+    def _film(self, project_id, root, game, index, demo_menu, show_ui, seconds, cancel):
         """The scene clip: the game picture running the scene's demo, without the game's own text unless asked for."""
         folder = root / 'Sources' / f'{datetime.now():%Y-%m-%d}-aion-{project_id[:8]}'
         output = folder / f'scene-{index + 1}-preview-{datetime.now():%H%M%S}.mp4'
         folder.mkdir(parents=True, exist_ok=True)
-        request = {'scene': '', 'camera': 'game', 'seconds': PREVIEW_SECONDS, 'output': str(output),
+        request = {'scene': '', 'camera': 'game', 'seconds': seconds, 'output': str(output),
                    'demoMenu': demo_menu or '', **({} if show_ui else {'hideUi': True})}
         result = self.tools.wait(str(game), self.tools.submit_capture(str(game), request), timeout=CAPTURE_TIMEOUT,
                                  cancel=cancel)
         asset = register_capture(self.studio.store, project_id, result)
         return {'previewAssetId': asset['id'], 'previewError': None, 'showUi': show_ui,
-                'clip': {'path': result['output'], 'seconds': (result.get('frames') or 0) / FPS or float(PREVIEW_SECONDS),
+                'clip': {'path': result['output'], 'seconds': (result.get('frames') or 0) / FPS or float(seconds),
                          'demoRan': bool(result.get('demoRan')), 'uiHidden': bool(result.get('uiHidden')),
                          'demoMenu': demo_menu or ''}}
 
@@ -309,10 +312,13 @@ class BuildService:
         if not self.tools.editor_open(str(game)):
             raise Invalid('유니티에서 게임 프로젝트를 열어 주세요.')
         root = self._media_root(project)
+        # A scene from before clips followed the lines has a demo made for 8 s: filmed longer, it would stand still.
+        seconds = record.get('demoSeconds') or SCENE_CLIP_SECONDS
 
         def run(progress, cancel):
             progress(.2, f'장면 {index + 1} · 장면 영상을 다시 찍어요')
-            self._put(project_id, scene_id, **self._film(project_id, root, game, index, record.get('demoMenu'), show_ui, cancel))
+            self._put(project_id, scene_id, **self._film(project_id, root, game, index, record.get('demoMenu'), show_ui,
+                                                         seconds, cancel))
             return {'sceneId': scene_id}
 
         return self.studio.jobs.submit('production-reshoot', run, project_id, 'game')

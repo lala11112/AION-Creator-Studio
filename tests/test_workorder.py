@@ -1,6 +1,5 @@
 import unittest
 
-from studio.build import PREVIEW_SECONDS
 from studio.workorder import work_order
 
 SCENE = {'id': 's1', 'title': '기둥 너머의 공격', 'script': '[하이작]\n기둥 뒤에 숨으면 안전하겠죠?\n[Claude]\n기둥을 세웠어요',
@@ -38,8 +37,14 @@ class WorkOrderTest(unittest.TestCase):
     def test_rules_keep_the_demo_moving_for_the_whole_clip(self):
         # Real run 2026-12-04: a demo that stopped itself at 2.4 s left 5.6 s of a still picture in the clip.
         text = work_order(PROJECT, SCENE, CONTEXT)
-        for rule in (f'{PREVIEW_SECONDS}초 동안 찍는다', '내내 움직임이 이어져야 한다', '멈춰 세우지 않는다', '처음부터 되풀이한다'):
+        for rule in ('8초 동안 찍는다', '내내 움직임이 이어져야 한다', '멈춰 세우지 않는다', '처음부터 되풀이한다'):
             self.assertIn(rule, text)
+
+    def test_the_demo_is_asked_to_fill_the_length_that_will_be_filmed(self):
+        # Real run 2026-12-04: the lines of a scene ran 15 s, so its 8 s clip played twice in the finished video.
+        text = work_order(PROJECT, SCENE, CONTEXT, seconds=17)
+        self.assertIn('AION이 그 시연을 17초 동안 찍는다. 17초 내내 움직임이 이어져야 한다.', text)
+        self.assertNotIn('8초', text)
 
     def test_note_and_failure_only_when_given(self):
         plain = work_order(PROJECT, SCENE, CONTEXT)

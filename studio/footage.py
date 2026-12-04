@@ -9,11 +9,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .capture import submit_capture, wait_capture
+from .capture import SCENE_CLIP_SECONDS, submit_capture, wait_capture
 from .materials import cut_code
 from .store import EXTENSIONS, Invalid, now
 
-CAPTURE_SECONDS = 8
 KINDS = {'demo': 'capture', 'camera': 'capture', 'dev': 'recording', 'screen': 'file', 'manual': 'file', 'image': 'file',
          'concept': 'skip'}
 VIA = ('pick', 'ai', 'code')
@@ -84,9 +83,11 @@ class FootageService:
                 output = folder / f'scene-{scene_no}-cut-{cut_no}-{datetime.now():%H%M%S}.mp4'
                 # Other camera presets arrive with 11/5; every capture uses the game camera for now.
                 # Without the game's own text, unless the creator chose the text for this scene's clip.
+                # For as long as the scene's demo was made to move (build.py): 8 s for a scene from before that.
                 build = builds.get(cut['sceneId']) or {}
                 request_id = self.tools.submit_capture(str(game), {
-                    'scene': '', 'camera': 'game', 'seconds': CAPTURE_SECONDS, 'output': str(output),
+                    'scene': '', 'camera': 'game', 'output': str(output),
+                    'seconds': build.get('demoSeconds') or SCENE_CLIP_SECONDS,
                     'demoMenu': build.get('demoMenu') or '', **({} if build.get('showUi') else {'hideUi': True})})
                 result = self.tools.wait(str(game), request_id, timeout=180, cancel=cancel)
                 if not result.get('ok'):

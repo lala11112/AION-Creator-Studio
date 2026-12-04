@@ -17,15 +17,16 @@ RULES = '''규칙
 - 게임에 원래 있는 UI는 그대로 둔다. 나누거나 지우지 않는다.
 - 지금 게임으로 이 장면을 이미 보여 줄 수 있으면 아무것도 바꾸지 않는다.
 - 이 장면을 보여 줄 자동 시연 메뉴를 고른다. Play 모드 중에 실행하면 6초 안에 장면의 핵심이 보여야 한다. 없으면 `하이작/` 아래에 새로 만든다.
-- AION이 그 시연을 8초 동안 찍는다. 8초 내내 움직임이 이어져야 한다. 화면을 멈춰 세우지 않는다. 시연이 짧으면 처음부터 되풀이한다.
+- AION이 그 시연을 {seconds}초 동안 찍는다. {seconds}초 내내 움직임이 이어져야 한다. 화면을 멈춰 세우지 않는다. 시연이 짧으면 처음부터 되풀이한다.
 - 바꿨다면 Docs/PROJECT_STATUS.md에 실제로 바꾸고 확인한 것을 한두 줄로 적는다.'''
 
 CONTRACT = ('마지막 줄에는 JSON 한 줄만 쓴다: {"summary": "무엇을 바꿨는지 한국어로 한두 문장", "changed": true 또는 false, '
             '"demoMenu": "하이작/…" 또는 null}')
 
 
-def work_order(project, scene, context, note='', failure=''):
-    """Korean work order for one scene: what the video needs, the game as it is, the rules and the result contract."""
+def work_order(project, scene, context, note='', failure='', seconds=8):
+    """Korean work order for one scene: what the video needs, the game as it is, the rules and the result contract.
+    seconds is how long AION will film the scene's demo (EpisodeAssembler.capture_seconds)."""
     topic = ((project.get('episode') or {}).get('topic') or {}).get('title') or project.get('title', '')
     game = context.get('game') or {}
     cuts = '\n'.join(f'{i}. [{SOURCE_NAMES.get(c["source"], c["source"])}] {c.get("content", "").strip()}'
@@ -39,7 +40,7 @@ def work_order(project, scene, context, note='', failure=''):
         f'화면(컷)\n{cuts or "없음"}',
         f'게임의 지금 상태\n{(game.get("status") or "").strip()[:STATUS_LIMIT]}',
         f'최근 커밋\n{commits or "없음"}',
-        RULES,
+        RULES.format(seconds=seconds),
     ]
     if note:
         parts.append(f'다시 만들기 요청\n{note.strip()}')

@@ -15,6 +15,8 @@ from .store import CUT_CAMERAS, Invalid, atomic_json, now, uid
 SIZE = (1920, 1080)
 DEMO_MENU_PREFIX = '하이작/'
 FPS = 60
+MAX_SECONDS = 30
+SCENE_CLIP_SECONDS = 8  # the shortest clip of a scene's demo; what demos from before clips followed the lines were made for
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
@@ -78,8 +80,8 @@ def submit_capture(game_path, request):
     if not game_path or not Path(game_path).is_dir():
         raise Invalid('게임 프로젝트 폴더를 고급 설정에서 지정해 주세요.')
     seconds = request.get('seconds')
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 1 <= seconds <= 30:
-        raise Invalid('촬영 길이는 1~30초로 정해 주세요.')
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 1 <= seconds <= MAX_SECONDS:
+        raise Invalid(f'촬영 길이는 1~{MAX_SECONDS}초로 정해 주세요.')
     if request.get('camera') not in CUT_CAMERAS:
         raise Invalid('카메라 프리셋을 다시 골라 주세요.')
     output = request.get('output')

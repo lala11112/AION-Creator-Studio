@@ -11,7 +11,8 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from studio.assemble import CARD_FONT_SIZE, CARD_LINES, CARD_MARGIN, CARD_WIDTH, FPS, WIDTH, frame_slots, scene_timeline, wrap_text
+from studio.assemble import (CARD_FONT_SIZE, CARD_LINES, CARD_MARGIN, CARD_WIDTH, FPS, WIDTH, EpisodeAssembler, frame_slots,
+                             scene_timeline, wrap_text)
 from studio.fonts import BUNDLED
 from studio.media import MediaEngine
 from studio.server import Studio
@@ -55,6 +56,42 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(len(slots), 3)
         self.assertEqual(sum(slots), math.ceil(4.91 * FPS) + 3)
         self.assertLessEqual(max(slots) - min(slots), 3)
+
+
+class CaptureSecondsTest(unittest.TestCase):
+    """How long an automatic cut is filmed. Real run 2026-12-04: every scene spoke for 15 s over an 8 s clip, so the
+    finished video showed each clip twice."""
+    LINE = '가' * 21  # three seconds at the reading speed the timeline assumes
+
+    def project(self, lines, cuts=('demo',)):
+        scene = {**copy.deepcopy(DEFAULT_SCENE), 'id': 's1', 'script': '\n'.join(['[하이작]', *lines]),
+                 'cuts': [{'id': f'c{i}', 'source': source, 'content': '', 'camera': None, 'effects': []}
+                          for i, source in enumerate(cuts)]}
+        return {'scenes': [scene]}
+
+    def seconds(self, project):
+        return EpisodeAssembler(None).capture_seconds(project, 's1')
+
+    def test_a_cut_is_filmed_as_long_as_its_scene_speaks(self):
+        # .4 + four lines of 3 s + three gaps of .3 + .4 = 13.7 s on screen; a second of slack, rounded up.
+        self.assertEqual(self.seconds(self.project([self.LINE] * 4)), 15)
+
+    def test_a_short_scene_is_still_filmed_for_eight_seconds(self):
+        self.assertEqual(self.seconds(self.project(['끝'])), 8)
+        self.assertEqual(self.seconds(self.project([])), 8)
+
+    def test_a_long_scene_stops_at_the_capture_limit(self):
+        self.assertEqual(self.seconds(self.project([self.LINE] * 12)), 30)
+
+    def test_cuts_that_reach_the_video_share_the_scene(self):
+        lines = ['가' * 49] * 4  # 29.7 s on screen
+        self.assertEqual(self.seconds(self.project(lines, ('dev', 'demo'))), 16)
+        self.assertEqual(self.seconds(self.project(lines, ('dev', 'demo', 'concept'))), 16)  # a storyboard cut takes no time
+
+    def test_voices_that_exist_set_the_length(self):
+        project = self.project([self.LINE] * 4)
+        project['voice'] = {'lines': {line['key']: {'assetId': 'a', 'duration': 5.0} for line in voice_lines(project)}}
+        self.assertEqual(self.seconds(project), 23)  # .4 + 20 + .9 + .4 = 21.7 s
 
 
 class CardTextTest(unittest.TestCase):
