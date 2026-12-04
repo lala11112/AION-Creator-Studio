@@ -54,6 +54,14 @@ class WorkOrderTest(unittest.TestCase):
                      '그래도 일찍 끝나면 멈추지 말고 처음부터 되풀이한다'):
             self.assertIn(rule, text)
 
+    def test_the_demo_is_not_filled_by_standing_and_waiting(self):
+        # Real check 2026-12-04 (evening): told not to start over, the demo did its rolls in 8 s and then stood for 8 s
+        # while the dust faded; the last 2 s of the 16 s clip were a still picture. A rule that only forbids leaves
+        # the agent without a way to fill the time, so the same line says what to show instead.
+        text = work_order(PROJECT, SCENE, CONTEXT, seconds=16)
+        for rule in ('서서 기다리는 것으로 시간을 채우지 않는다', '시간이 남으면 장면의 핵심을 다른 방향이나 다른 상황에서 더 보여 준다'):
+            self.assertIn(rule, text)
+
     def test_note_and_failure_only_when_given(self):
         plain = work_order(PROJECT, SCENE, CONTEXT)
         self.assertNotIn('다시 만들기 요청', plain)
