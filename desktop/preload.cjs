@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld('aionDesktop', {
   chooseOAuthClient: () => ipcRenderer.invoke('aion:choose-oauth-client'),
   openExternal: url => ipcRenderer.invoke('aion:open-external', String(url)),
   setDirty: dirty => ipcRenderer.send('aion:dirty', !!dirty),
+  notify: payload => ipcRenderer.invoke('aion:notify', payload),
 });

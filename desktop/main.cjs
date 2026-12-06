@@ -1,5 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } = require('electron');
 const { spawn } = require('node:child_process');
+const { createNotifier } = require('./notify.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -116,6 +117,9 @@ async function createWindow() {
     item.setSaveDialogOptions({title:'영상 저장',defaultPath:path.join(app.getPath('videos'),item.getFilename())});
   });
   ipcMain.on('aion:dirty', (event,value) => {if (ownsSender(event)) dirty = !!value;});
+  // Two short lines of text only; it flashes the taskbar and shows a toast while the window is in the back.
+  const notify = createNotifier({ Notification, getWindow: () => window });
+  ipcMain.handle('aion:notify', (event, payload) => (ownsSender(event) ? notify(payload) : false));
   ipcMain.handle('aion:choose-folder', async (event, title) => {
     // Read-only selection: the app scans the chosen folder and never writes into it.
     if (!ownsSender(event)) throw Error('허용되지 않은 폴더 선택 요청입니다.');
