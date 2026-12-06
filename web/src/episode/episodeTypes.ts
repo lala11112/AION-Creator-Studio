@@ -222,6 +222,8 @@ export type TtsAttention = { key: string; speaker: string; text: string; state: 
 export type TtsQuote = {
   keys: string[]; usd: number; model: string; modelName: string; missingVoices: string[]; falConnected: boolean;
   pending: number; uncertain: number; failed: number; attention: TtsAttention[];
+  /** The free PC voice (Windows' Korean voice): no key, no voice names, no amount. localReady/localProblem come only with it. */
+  local?: boolean; localReady?: boolean; localProblem?: string;
 };
 /** studio/footage.py: what each cut shows in the final video. */
 export type FootageCut = {

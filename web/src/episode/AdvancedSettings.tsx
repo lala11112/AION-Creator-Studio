@@ -6,6 +6,7 @@ import AiSettings from "./AiSettings";
 import type { VoiceLine } from "./episodeTypes";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
+import { PC_VOICE } from "./voiceRules";
 
 // Folders, the style guide and the OBS scene belong to each series (SeriesSettings); these are app-wide.
 export type EpisodeSettings = Settings & {
@@ -20,6 +21,7 @@ export type EpisodeSettings = Settings & {
 const TTS_MODELS = [
   { id: "fal-ai/minimax/speech-2.8-hd", label: "MiniMax Speech 2.8 HD · 1000자당 $0.10", hint: "예: Patient_Man, Calm_Woman" },
   { id: "elevenlabs/tts/eleven-v4", label: "ElevenLabs v4 · 1000자당 $0.08", hint: "예: Brian, Liam, Charlotte" },
+  { id: PC_VOICE, label: "PC 목소리 (무료)", hint: "" },
 ];
 
 type FalKey = { connected: boolean; last4?: string };
@@ -56,7 +58,8 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       })
       .catch(() => undefined);
   }, [projectId]);
-  const modelChanged = ttsModel !== (settings.ttsModel ?? TTS_MODELS[0].id) && Object.values(voices).some((v) => v.trim());
+  // The PC voice uses no voice names, so switching to it needs no warning about them.
+  const modelChanged = ttsModel !== PC_VOICE && ttsModel !== (settings.ttsModel ?? TTS_MODELS[0].id) && Object.values(voices).some((v) => v.trim());
   async function save() {
     try {
       const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));

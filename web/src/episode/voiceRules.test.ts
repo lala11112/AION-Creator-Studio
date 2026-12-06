@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, VoiceLine } from "./episodeTypes";
 import { allLines } from "./lineRules";
-import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceChip, voiceStage } from "./voiceRules";
+import {
+  cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, offerPcVoice, PC_VOICE, payArmed, recordButton, ttsAction, ttsSummary, unrecorded,
+  voiceChip, voiceStage,
+} from "./voiceRules";
 
 const ME = "하이작";
 const TAKE: VoiceLine["voice"] = { source: "record", assetId: "x", duration: 1 };
@@ -102,6 +105,27 @@ describe("voiceRules", () => {
 
   it("sums the other voices up in one line", () => {
     expect(ttsSummary({ keys: ["b", "f", "g"], usd: 0.04 })).toBe("3줄 · 약 $0.040");
+  });
+
+  it("shows no amount for the free PC voice", () => {
+    expect(ttsSummary({ keys: ["b", "f"], usd: 0, local: true })).toBe("2줄");
+    expect(ttsSummary({ keys: ["b", "f"], usd: 0, local: false })).toBe("2줄 · 약 $0.000");
+  });
+
+  it("makes the PC voice with one free button, off while this PC has no Korean voice", () => {
+    expect(ttsAction({ local: true, localReady: true, localProblem: "" }))
+      .toEqual({ label: "PC 목소리로 만들기", note: "무료예요. 이 PC의 목소리로 읽어요.", disabled: false });
+    const problem = "이 PC에 한국어 목소리가 없어요. Windows 설정의 음성에서 한국어를 더해 주세요.";
+    expect(ttsAction({ local: true, localReady: false, localProblem: problem }))
+      .toEqual({ label: "PC 목소리로 만들기", note: problem, disabled: true });
+  });
+
+  it("offers the free PC voice only to a paid model without a fal key", () => {
+    expect(offerPcVoice({ local: false, falConnected: false })).toBe(true);
+    expect(offerPcVoice({ local: false, falConnected: true })).toBe(false);
+    expect(offerPcVoice({ local: true, falConnected: false })).toBe(false);
+    expect(offerPcVoice({ falConnected: false })).toBe(true);       // a quote from before the PC voice existed
+    expect(PC_VOICE).toBe("pc-voice");
   });
 
   it("does not take the second click of a double click as the go-ahead to pay", () => {

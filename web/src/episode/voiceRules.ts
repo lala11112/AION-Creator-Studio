@@ -49,4 +49,18 @@ export function recordButton(line: ScriptLine, recording: boolean, last: boolean
 export const payArmed = (askedAt: number | null, now: number) => askedAt !== null && now - askedAt >= 500;
 
 export const formatUsd = (usd: number) => `$${usd.toFixed(3)}`;
-export const ttsSummary = (quote: Pick<TtsQuote, "keys" | "usd">) => `${quote.keys.length}줄 · 약 ${formatUsd(quote.usd)}`;
+/** The free PC voice shows no amount: nothing is paid. */
+export const ttsSummary = (quote: Pick<TtsQuote, "keys" | "usd" | "local">) =>
+  quote.local ? `${quote.keys.length}줄` : `${quote.keys.length}줄 · 약 ${formatUsd(quote.usd)}`;
+
+/** studio/tts.py PC_VOICE: Windows' own Korean voice, free, needs no fal key. */
+export const PC_VOICE = "pc-voice";
+
+/** The PC voice's one button: no amount and no confirm step; off with the reason while this PC lacks a Korean voice. */
+export function ttsAction(quote: Pick<TtsQuote, "local" | "localReady" | "localProblem">): { label: string; note: string; disabled: boolean } {
+  const ready = !!quote.localReady;
+  return { label: "PC 목소리로 만들기", note: ready ? "무료예요. 이 PC의 목소리로 읽어요." : quote.localProblem ?? "", disabled: !ready };
+}
+
+/** A paid model without a fal key: the quiet way to switch to the free PC voice instead. */
+export const offerPcVoice = (quote: Pick<TtsQuote, "local" | "falConnected">) => !quote.local && !quote.falConnected;

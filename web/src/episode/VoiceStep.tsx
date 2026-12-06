@@ -10,7 +10,11 @@ import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { useLineEdits } from "./useLineEdits";
-import { cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, payArmed, recordButton, ttsSummary, unrecorded, voiceChip, voiceStage } from "./voiceRules";
+import {
+  cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, offerPcVoice, PC_VOICE, payArmed, recordButton, ttsAction, ttsSummary, unrecorded,
+  voiceChip, voiceStage,
+} from "./voiceRules";
+import type { EpisodeSettings } from "./AdvancedSettings";
 
 const MIC_ERRORS: Record<string, string> = {
   NotAllowedError: "마이크 사용이 막혀 있어요. 윈도우 설정 › 개인 정보 › 마이크에서 앱의 마이크 접근을 켜 주세요.",
@@ -152,6 +156,25 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     setAskedAt(null);
     await job.start("voice-tts", { confirmUsd: quote.usd, ...(withMine ? { mine: true } : {}) });
   }
+  /** The free PC voice: one press makes the lines, no amount to confirm (the engine still checks the quote's 0). */
+  async function makePcVoice() {
+    if (!quote?.local || !quote.localReady) return;
+    await job.start("voice-tts", { confirmUsd: quote.usd, ...(withMine ? { mine: true } : {}) });
+  }
+  /** No fal key: choose the free PC voice in settings, then read the (now free) quote again. */
+  async function switchToPcVoice() {
+    setError("");
+    try {
+      const saved = await api<EpisodeSettings>("/api/settings", "PUT", { provider: context.settings.provider, ttsModel: PC_VOICE });
+      // The context offers no way to replace the app's settings, so the saved model is written into the object the
+      // settings dialog reads; otherwise its next save would send the old model back.
+      Object.assign(context.settings, saved);
+      setQuote(await api<TtsQuote>(quotePath(withMine)));
+      setAskedAt(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   const failed = error || job.error;
   if (!voice) return <main className="ep-page narrow">{failed && <div className="ep-error" role="alert">{failed}</div>}</main>;
@@ -159,6 +182,7 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
   const button = line ? recordButton(line, recording, at === queue.length - 1) : null;
   const press = { record: () => void startRecording(), stop: stopRecording, next: () => move(at + 1) };
   const code = line ? voice.find((v) => v.key === line.key)?.code : null;
+  const pcAction = ttsAction(quote ?? {});
   const missing = unrecorded(queue);
   const mineToo = withMine && missing > 0;
   const others = lines.filter((l) => !l.mine || (withMine && !isVoiced(l)));
@@ -225,10 +249,18 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                   </>
                 ) : quote.uncertain > 0 ? null : quote.pending > 0 ? (
                   <button className="ep-btn big cta" disabled={!!job.busy} onClick={() => job.start("voice-tts-fetch")}>결과 가져오기 ({quote.pending}줄)</button>
-                ) : quote.keys.length === 0 ? null : !quote.falConnected ? (
+                ) : quote.keys.length === 0 ? null : quote.local ? (
+                  <>
+                    <button key="pc" className="ep-btn big cta" disabled={pcAction.disabled || !!job.busy} onClick={() => void makePcVoice()}>
+                      {job.busy ? "만드는 중…" : pcAction.label}
+                    </button>
+                    <span className="ep-muted">{pcAction.note}</span>
+                  </>
+                ) : !quote.falConnected ? (
                   <>
                     <span className="ep-muted">TTS를 만들려면 fal.ai 키가 필요해요.</span>
                     <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>설정에서 키 넣기</button>
+                    {offerPcVoice(quote) && <button className="ep-link" onClick={() => void switchToPcVoice()}>무료 PC 목소리로 바꾸기</button>}
                   </>
                 ) : askedAt !== null ? (
                   <>
