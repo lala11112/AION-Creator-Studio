@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 from pathlib import Path
 
 from .pygame_safety import ALLOWED_MODULES, check_source, read_title
@@ -31,6 +32,23 @@ GAME_FILE = 'game.py'
 BLOCKED_EVENTS = ('open', 'compile', 'sys._getframe', 'sys.settrace', 'sys.setprofile')
 BLOCKED_PREFIXES = ('os.', 'subprocess.', 'socket.', 'shutil.', 'ctypes.', 'winreg.', 'msvcrt.', '_winapi.', 'webbrowser.',
                     'urllib.', 'http.')
+# Functions that read or write files, fonts, sounds or the clipboard without an audit event, or that bring a disarmed
+# extension module's original functions back (_imp, reload). Replaced before the game runs (see _disarm).
+FILE_FUNCTIONS = {
+    'pygame.image': ('load', 'load_animation', 'load_basic', 'load_extended', 'load_sized_svg', 'save', 'save_extended'),
+    'pygame.imageext': ('load_extended', 'save_extended'),
+    'pygame.font': ('Font', 'SysFont', 'match_font', 'get_fonts'),
+    'pygame.sysfont': ('SysFont', 'match_font', 'get_fonts', 'font_constructor', 'create_aliases', 'initsysfonts',
+                       'initsysfonts_win32', 'initsysfonts_unix', 'initsysfonts_darwin'),
+    'pygame.mixer': ('Sound', 'init', 'pre_init', 'set_soundfont', 'get_soundfont'),
+    'pygame.mixer_music': ('load', 'queue', 'play', 'get_metadata'),
+    'pygame.scrap': ('init', 'get', 'get_text', 'put', 'put_text', 'set_mode', 'contains', 'get_types', 'has_text', 'lost'),
+    'pygame.pkgdata': ('getResource', 'resource_stream', 'resource_exists'),
+    'pygame.system': ('get_pref_path',),
+    'pygame.cursors': ('load_xbm',),
+    '_imp': ('create_dynamic', 'exec_dynamic', 'create_builtin', 'exec_builtin'),
+    'importlib': ('reload',),
+}
 
 
 class FfmpegStopped(Exception):
@@ -77,19 +95,41 @@ def _detail():
     return traceback.format_exc()[-DETAIL_LIMIT:]
 
 
+def _bare(function, **names):
+    """The same function, but its globals hold only the given builtins: not this module, not pygame."""
+    return types.FunctionType(function.__code__, {'__builtins__': names}, function.__name__, function.__defaults__,
+                              function.__closure__)
+
+
+def _refused(*args, **kwargs):
+    raise PermissionError('The game may not read or write files.')
+
+
+def _disarm():
+    """Second layer for pygame: its file functions go through SDL in C and raise no audit event, so they are swapped
+    for a refusing stub everywhere a loaded module names them. Runs after the runner made everything it needs."""
+    refused = _bare(_refused, PermissionError=PermissionError)
+    originals = [getattr(sys.modules[module], name) for module, names in FILE_FUNCTIONS.items() if module in sys.modules
+                 for name in names if hasattr(sys.modules[module], name)]
+    for module_name, module in list(sys.modules.items()):
+        if not (module_name.startswith('pygame') or module_name in FILE_FUNCTIONS):
+            continue
+        for key, value in list(vars(module).items()):
+            if any(value is original for original in originals):
+                setattr(module, key, refused)
+
+
 def _text_function(pygame, data):
-    fonts = {}
+    # Every size is made now, before the guard and _disarm; the function the game gets closes over this dict only.
+    fonts = {size: pygame.font.Font(io.BytesIO(data), size) for size in range(12, 121)}
 
     def text(screen, words, pos, size=28, color=(255, 255, 255), center=False):
-        size = max(12, min(120, int(size)))
-        if size not in fonts:
-            fonts[size] = pygame.font.Font(io.BytesIO(data), size)
-        image = fonts[size].render(str(words), True, color)
+        image = fonts[max(12, min(120, int(size)))].render(str(words), True, color)
         rect = image.get_rect(center=pos) if center else image.get_rect(topleft=pos)
         screen.blit(image, rect)
         return rect
 
-    return text
+    return _bare(text, max=max, min=min, int=int, str=str)
 
 
 def _start_ffmpeg(ffmpeg, output, log):
@@ -205,6 +245,7 @@ def _run(args, result):
     compiled = compile(code, GAME_FILE, 'exec')
     linecache.cache[GAME_FILE] = (len(code), None, code.splitlines(True), GAME_FILE)
     os.chdir(folder)
+    _disarm()
     install_guard(compiled)
     sys.stdout = sys.stderr
     game = demo = None

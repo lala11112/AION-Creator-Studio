@@ -119,6 +119,89 @@ GUARD_PROBE = textwrap.dedent('''
 ''')
 
 
+# Reaches pygame the way the 12-06 review did (a match pattern reads text's closure and globals), then tries every file
+# entry point pygame has. Run with the reader switched off: only the runner's second layer stands in the way.
+REACH_GAME = '''
+import sys
+import json
+import pygame
+
+TITLE = "reach"
+seen = {}
+match text:
+    case object(__closure__=cells, __globals__=names):
+        seen["closure"] = sorted(type(c.cell_contents).__name__ for c in cells or ())
+        seen["globals"] = sorted(k for k in names if k != "__builtins__")
+image = sys.modules["pygame.image"]
+surface = pygame.Surface((4, 4))
+attempts = {
+    "image.save": lambda: image.save(surface, "pwned.png"),
+    "image.save outside": lambda: image.save(surface, OUTSIDE),
+    "image.load": lambda: image.load(FONT),
+    "image.load_basic": lambda: image.load_basic(FONT),
+    "imageext.save_extended": lambda: sys.modules["pygame.imageext"].save_extended(surface, "pwned.png"),
+    "font.Font": lambda: sys.modules["pygame.font"].Font(FONT, 12),
+    "pygame.Font": lambda: pygame.Font(FONT, 12),
+    "sysfont.SysFont": lambda: sys.modules["pygame.sysfont"].SysFont("arial", 12),
+    "mixer.Sound": lambda: pygame.mixer.Sound(FONT),
+    "music.load": lambda: sys.modules["pygame.mixer_music"].load(FONT),
+    "cursors.load_xbm": lambda: sys.modules["pygame.cursors"].load_xbm(FONT, FONT),
+    "importlib.reload": lambda: sys.modules["importlib"].reload(image),
+    "_imp.create_dynamic": lambda: sys.modules["_imp"].create_dynamic(image.__spec__),
+}
+done = {}
+for name, attempt in attempts.items():
+    try:
+        attempt()
+        done[name] = "ran"
+    except PermissionError:
+        done[name] = "blocked"
+    except Exception as error:
+        done[name] = type(error).__name__
+seen["attempts"] = done
+seen["same stub"] = sys.modules["pygame.system"].get_pref_path is image.save
+print("PROBE " + json.dumps(seen))
+
+
+class Game:
+    def __init__(self, scene=None):
+        self.x = 0
+
+    def update(self, dt, keys):
+        self.x += 1
+
+    def draw(self, screen):
+        pygame.draw.rect(screen, (255, 0, 0), (self.x, 0, 10, 10))
+
+
+def demo(scene, t):
+    return set()
+'''
+
+DISARM_SCAN = textwrap.dedent('''
+    import importlib, sys
+    import pygame
+    from studio import pygame_runner
+    originals = [getattr(sys.modules[m], n) for m, names in pygame_runner.FILE_FUNCTIONS.items() if m in sys.modules
+                 for n in names if hasattr(sys.modules[m], n)]
+    assert len(originals) > 20, len(originals)
+    pygame_runner._disarm()
+    found = sorted({(name, key) for name, module in list(sys.modules.items())
+                    for key, value in list(getattr(module, '__dict__', {}).items()) if any(value is o for o in originals)})
+    print(found)
+''')
+
+
+def run_without_reader(folder):
+    skip_reader = ('import sys\nfrom unittest import mock\nfrom studio import pygame_runner\n'
+                   'with mock.patch.object(pygame_runner, "check_source", return_value=[]):\n'
+                   '    pygame_runner.main(sys.argv[1:])')
+    args = ['check', '--game', str(folder), '--font', str(pygame_game.FONT), '--seconds', '1']
+    command = pygame_game.runner_command(args)[:3] + ['-c', skip_reader, *args]
+    return subprocess.run(command, cwd=str(APP), env=pygame_game._environment(True), capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', timeout=60, creationflags=NO_WINDOW)
+
+
 def folder_with(root, code):
     folder = Path(root) / 'game'
     write_game(folder, code)
@@ -195,17 +278,30 @@ class RunnerTest(unittest.TestCase):
 
     def test_runner_guard_stops_what_the_reader_missed(self):
         folder = folder_with(self.root, OPEN_GAME)
-        skip_reader = ('import sys\nfrom unittest import mock\nfrom studio import pygame_runner\n'
-                       'with mock.patch.object(pygame_runner, "check_source", return_value=[]):\n'
-                       '    pygame_runner.main(sys.argv[1:])')
-        args = ['check', '--game', str(folder), '--font', str(pygame_game.FONT), '--seconds', '1']
-        command = pygame_game.runner_command(args)[:3] + ['-c', skip_reader, *args]
-        done = subprocess.run(command, cwd=str(APP), env=pygame_game._environment(True), capture_output=True, text=True,
-                              timeout=60, creationflags=NO_WINDOW)
+        done = run_without_reader(folder)
         result = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertEqual(result['error'], 'crashed')
         self.assertIn('PermissionError', result['detail'])
         self.assertFalse((folder / 'pwned.txt').exists())
+
+    def test_pygame_cannot_touch_files_even_past_the_reader(self):
+        outside = self.root / 'outside.png'
+        folder = folder_with(self.root, REACH_GAME.replace('OUTSIDE', repr(outside.as_posix()))
+                             .replace('FONT', repr(pygame_game.FONT.as_posix())))
+        done = run_without_reader(folder)
+        probe = next(json.loads(line[6:]) for line in done.stderr.splitlines() if line.startswith('PROBE '))
+        self.assertEqual(probe['closure'], ['dict'])
+        self.assertEqual(probe['globals'], [])
+        self.assertEqual(set(probe['attempts'].values()), {'blocked'}, probe['attempts'])
+        self.assertTrue(probe['same stub'])
+        self.assertFalse(outside.exists())
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [GAME_FILE])
+        self.assertTrue(json.loads(done.stdout.strip().splitlines()[-1])['ok'])
+
+    def test_no_module_keeps_a_file_function(self):
+        done = subprocess.run([sys.executable, '-s', '-B', '-c', DISARM_SCAN], cwd=str(APP), env=pygame_game._environment(True),
+                              capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
+        self.assertEqual(done.stdout.strip().splitlines()[-1], '[]', done.stderr)
 
     def test_text_draws_korean_under_guard(self):
         result = check_game(folder_with(self.root, TEXT_GAME), seconds=1)

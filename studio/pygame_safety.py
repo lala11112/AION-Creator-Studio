@@ -172,6 +172,10 @@ class _Reader(ast.NodeVisitor):
 
     visit_Nonlocal = visit_Global
 
+    def visit_Match(self, node):
+        # Class patterns read attributes by plain-string names the checks above never see, so match is refused whole.
+        self.refuse(node, 'do not use the match statement. Write the same choice with if/elif/else.')
+
     def visit_Constant(self, node):
         value = node.value
         if isinstance(value, (str, bytes)) and (b'__' if isinstance(value, bytes) else '__') in value and value != '__main__':

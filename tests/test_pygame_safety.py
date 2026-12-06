@@ -37,12 +37,19 @@ class PygameSafetyTest(unittest.TestCase):
         cases = ["open('x', 'w')", 'import os', 'import socket', 'from typing import List', "__import__('os')",
                  "getattr(pygame, 'image')", "pygame.image.save(s, 'a.png')", 'import pygame.image', 'from pygame import *',
                  'random._os', 'random.SystemRandom()', '().__class__.__bases__', '"{0.__class__}".format(1)',
-                 'g.gi_frame.f_globals', "eval('1')"]
+                 'g.gi_frame.f_globals', "eval('1')",
+                 'match text:\n    case object(__closure__=cells):\n        pass',
+                 'match text:\n    case object(__globals__=g, gi_frame=x):\n        pass']
         for line in cases:
             with self.subTest(line=line):
                 reasons = check_source(game(line))
                 self.assertTrue(reasons, line)
                 self.assertTrue(all(isinstance(r, str) and r for r in reasons))
+
+    def test_match_is_refused_with_if_elif_advice(self):
+        reasons = check_source(game('match 1:\n    case 1:\n        pass'))
+        self.assertEqual(len(reasons), 1)
+        self.assertIn('if/elif', reasons[0])
 
     def test_alias_is_followed(self):
         self.assertTrue(check_source(game('import pygame as pg\npg.display.set_mode((1, 1))')))
