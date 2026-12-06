@@ -274,6 +274,8 @@ export type DesktopBridge = {
   chooseVideo?: () => Promise<string | null>;
   chooseOAuthClient?: () => Promise<string | null>;
   openExternal?: (url: string) => Promise<void>;
+  /** A Windows notice and a flashing taskbar button when the window is not in front; false when nothing was shown. */
+  notify?: (payload: { title: string; body: string }) => Promise<boolean>;
 };
 declare global {
   interface Window {

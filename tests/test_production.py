@@ -1,6 +1,6 @@
 import unittest
 
-from studio.production import build_board, process_running, readiness
+from studio.production import build_board, process_running, readiness, scene_time
 
 CUT = lambda source, i: {'id': f'c{i}', 'source': source, 'content': '화면', 'camera': None, 'effects': []}
 
@@ -65,6 +65,18 @@ class ProductionTest(unittest.TestCase):
         self.assertIn('게임 프로젝트', rows[3]['message'])
         self.assertIn('유니티', rows[0]['message'])
         self.assertIn('OBS', rows[1]['message'])
+
+    def test_scene_time_needs_two_scenes(self):
+        self.assertIsNone(scene_time([]))
+        self.assertIsNone(scene_time([600]))
+
+    def test_scene_time_low_high_and_median(self):
+        self.assertEqual(scene_time([600, 480, 960]), {'low': 480, 'high': 960, 'typical': 600, 'count': 3})
+        self.assertEqual(scene_time([480, 960]), {'low': 480, 'high': 960, 'typical': 720, 'count': 2})
+
+    def test_scene_time_drops_one_shortest_and_longest_from_five(self):
+        self.assertEqual(scene_time([100, 200, 300, 400, 5000]), {'low': 200, 'high': 400, 'typical': 300, 'count': 5})
+        self.assertEqual(scene_time([300.4, 299.6, 301.2, 1, 9000]), {'low': 300, 'high': 301, 'typical': 300, 'count': 5})
 
 
 if __name__ == '__main__':

@@ -51,6 +51,20 @@ class MediaTests(unittest.TestCase):
              "-c:a", "pcm_s16le", str(cls.assets["mkv"])])
         run(["-i", str(cls.assets["mkv"]), "-map", "0:v:0", "-c:v", "copy", "-an",
              str(cls.assets["silent_mkv"])])
+        # Effect fixtures: a white clip, a black clip with a centred white square, a dark still, sine voices.
+        cls.assets["white"] = cls.root / "synthetic-white.mp4"
+        run(["-f", "lavfi", "-i", "color=c=white:s=320x180:r=30:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             str(cls.assets["white"])])
+        cls.assets["square"] = cls.root / "synthetic-square.mp4"
+        run(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=4", "-f", "lavfi", "-i", "color=c=white:s=66x66:r=30:d=4",
+             "-filter_complex", "[0][1]overlay=(W-w)/2:(H-h)/2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             str(cls.assets["square"])])
+        cls.assets["dark"] = cls.root / "synthetic-dark.bmp"
+        run(["-f", "lavfi", "-i", "color=c=0x202020:s=640x360", "-frames:v", "1", str(cls.assets["dark"])])
+        for seconds in (2, 3):
+            cls.assets[f"tone{seconds}"] = cls.root / f"synthetic-tone-{seconds}.wav"
+            run(["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={seconds}",
+                 str(cls.assets[f"tone{seconds}"])])
 
     @classmethod
     def tearDownClass(cls):
@@ -311,6 +325,247 @@ class MediaTests(unittest.TestCase):
     def test_preview_refuses_audio_only_input(self):
         with self.assertRaisesRegex(ValueError, "video"):
             self._preview(self.assets["voice"], self.root / "proxies")
+
+    def _recorded_render(self, project):
+        calls = []
+        class Recording(MediaEngine):
+            def _run(self, args, **kwargs):
+                words = [str(a) for a in args]
+                found = [words[i + 1] for i, w in enumerate(words) if w in ("-filter_complex", "-vf")]
+                if found:
+                    calls.append(found)
+                return super()._run(args, **kwargs)
+        engine = Recording(FFMPEG, FFPROBE, config_path=self.config)
+        result = engine.render(project, self.assets.__getitem__, self.root / "renders")
+        return calls, (Path(result["path"]).parent / "captions.ass").read_text(encoding="utf-8-sig")
+
+    def test_render_without_effect_data_builds_todays_commands(self):
+        self.project["scenes"].append({"id": "two", "imageAssetId": "image", "duration": .5,
+                                       "captions": [{"start": 0, "end": .5, "text": "이미지"}]})
+        plain = self._recorded_render(self.project)
+        self.assertEqual(plain, (TODAYS_FILTERS, TODAYS_ASS))
+        empty = json.loads(json.dumps(self.project))
+        empty["fx"] = {}
+        for scene in empty["scenes"]:
+            scene["fx"] = {}
+        zeros = json.loads(json.dumps(self.project))
+        zeros["fx"] = {"fadeIn": 0, "fadeInAudio": 0, "fadeOut": 0, "fadeOutAudio": 0}
+        for scene in zeros["scenes"]:
+            scene["fx"] = {"fadeIn": 0, "fadeOut": 0, "zooms": [], "texts": [], "sfx": []}
+        for variant in (empty, zeros):
+            with self.subTest(fx=variant["fx"]):
+                self.assertEqual(self._recorded_render(variant), plain)
+
+    # Effects. Frames are decoded to RGB; brightness is the mean luma on 0..255, bright pixels are above 127.5.
+    def _fx_render(self, scenes, fx=None, **style):
+        project = {"id": "fx-test", "style": {"outputWidth": 320, "outputHeight": 180, "fontSize": 22, **style},
+                   "scenes": scenes}
+        if fx is not None:
+            project["fx"] = fx
+        return self.engine.render(project, self.assets.__getitem__, self.root / "fx-renders")
+
+    @staticmethod
+    def _frame(result, seconds):
+        return subprocess.run([str(FFMPEG), "-v", "error", "-ss", str(seconds), "-i", result["path"], "-frames:v", "1",
+                               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
+
+    @staticmethod
+    def _lumas(frame):
+        return [(frame[i] * 299 + frame[i + 1] * 587 + frame[i + 2] * 114) / 1000 for i in range(0, len(frame), 3)]
+
+    def _brightness(self, result, seconds):
+        lumas = self._lumas(self._frame(result, seconds))
+        return sum(lumas) / len(lumas)
+
+    def _bright_pixels(self, result, seconds):
+        return sum(1 for value in self._lumas(self._frame(result, seconds)) if value > 127.5)
+
+    @staticmethod
+    def _rms(result, start, end=None):
+        import array
+        import math
+        raw = subprocess.run([str(FFMPEG), "-v", "error", "-i", result["path"], "-map", "0:a:0", "-f", "f32le", "-ac", "1",
+                              "-ar", "8000", "-"], check=True, capture_output=True).stdout
+        samples = array.array("f", raw)
+        window = samples[round(start * 8000):] if end is None else samples[round(start * 8000):round(end * 8000)]
+        return math.sqrt(sum(v * v for v in window) / len(window))
+
+    @staticmethod
+    def _region_difference(a, b, width, height, left, top, right, bottom):
+        # Mean absolute RGB difference inside a box given in fractions of the frame.
+        total = count = 0
+        for y in range(round(top * height), round(bottom * height)):
+            row = y * width * 3
+            for i in range(row + round(left * width) * 3, row + round(right * width) * 3):
+                total += abs(a[i] - b[i])
+                count += 1
+        return total / count
+
+    def _white_scene(self, seconds, **fx):
+        scene = {"videoAssetId": "white", "videoIn": 0, "videoOut": seconds, "voiceAssetId": f"tone{seconds}", "captions": []}
+        if fx:
+            scene["fx"] = fx
+        return scene
+
+    def test_whole_video_fades(self):
+        result = self._fx_render([self._white_scene(3)],
+                                 {"fadeIn": .5, "fadeInAudio": .4, "fadeOut": .8, "fadeOutAudio": .35})
+        total = result["duration"]
+        self.assertLess(self._brightness(result, 0), 16)
+        self.assertGreater(self._brightness(result, 1.5), 200)
+        self.assertLess(self._brightness(result, total - .04), 40)
+        middle = self._rms(result, 1.0, 1.1)
+        self.assertLess(self._rms(result, 0, .1), middle * .25)
+        self.assertLess(self._rms(result, total - .1), middle * .25)
+
+    def test_sound_fade_also_applies_with_background_music(self):
+        self.project["scenes"][0]["captions"] = []
+        self.project["fx"] = {"fadeInAudio": .4, "fadeOutAudio": .35}
+        result = self.engine.render(self.project, self.assets.__getitem__, self.root / "fx-renders")
+        self.assertLess(self._rms(result, 0, .1), self._rms(result, .5, .6) * .25)
+
+    def test_audio_fade_can_be_left_out(self):
+        result = self._fx_render([self._white_scene(3)],
+                                 {"fadeIn": .5, "fadeInAudio": 0, "fadeOut": .8, "fadeOutAudio": 0})
+        middle = self._rms(result, 1.0, 1.1)
+        self.assertAlmostEqual(self._rms(result, 0, .1), middle, delta=middle * .2)
+
+    def test_scene_change_darkens_only_the_picture(self):
+        result = self._fx_render([self._white_scene(2, fadeOut=.25), self._white_scene(2, fadeIn=.25)])
+        self.assertLess(self._brightness(result, 1.97), 60)
+        self.assertLess(self._brightness(result, 2.03), 60)
+        self.assertGreater(self._brightness(result, 1.0), 200)
+        self.assertGreater(self._brightness(result, 3.0), 200)
+        middle = self._rms(result, .9, 1.1)
+        self.assertAlmostEqual(self._rms(result, 1.9, 2.1), middle, delta=middle * .2)
+
+    def test_zoom_enlarges_the_centre_for_its_window(self):
+        size = {"outputWidth": 640, "outputHeight": 360}
+        scene = {"videoAssetId": "square", "videoIn": 0, "videoOut": 4, "captions": []}
+        plain = self._fx_render([scene], **size)
+        zoomed = self._fx_render([{**scene, "fx": {"zooms": [{"start": 1.0, "end": 3.0}]}}], **size)
+        before = self._bright_pixels(zoomed, .5)
+        self.assertAlmostEqual(self._bright_pixels(zoomed, 2.0), before * 1.2544, delta=before * 1.2544 * .06)
+        for seconds in (.5, 3.5):
+            expected = self._bright_pixels(plain, seconds)
+            self.assertAlmostEqual(self._bright_pixels(zoomed, seconds), expected, delta=expected * .01)
+        self.assertTrue(before < self._bright_pixels(zoomed, 1.1) < self._bright_pixels(zoomed, 2.0))
+        self.assertAlmostEqual(zoomed["duration"], 4, delta=1 / 30)
+        info = self.engine.probe(Path(zoomed["path"]))
+        self.assertEqual((info["width"], info["height"]), (640, 360))
+
+    def _text_scenes(self, texts=None):
+        second = {"imageAssetId": "dark", "duration": 5, "captions": []}
+        if texts is not None:
+            second["fx"] = {"texts": texts}
+        return [{"imageAssetId": "dark", "duration": 1, "captions": []}, second]
+
+    def test_titles_and_keywords_are_written_and_drawn(self):
+        size = {"outputWidth": 640, "outputHeight": 360}
+        texts = [{"kind": "title", "start": .2, "end": 2.6, "text": "보스 등장"},
+                 {"kind": "keyword", "start": 3.0, "end": 4.2, "text": "진짜 됐다"}]
+        plain = self._fx_render(self._text_scenes(), **size)
+        shown = self._fx_render(self._text_scenes(texts), **size)
+        ass = (Path(shown["path"]).parent / "captions.ass").read_text(encoding="utf-8-sig")
+        self.assertRegex(ass, r"\nStyle: fxTitle,")
+        self.assertRegex(ass, r"\nStyle: fxKeyword,")
+        self.assertRegex(ass, r"\nDialogue: \d+,0:00:01\.20,0:00:03\.60,fxTitle,[^\n]*보스 등장\n")
+        self.assertRegex(ass, r"\nDialogue: \d+,0:00:04\.00,0:00:05\.20,fxKeyword,[^\n]*진짜 됐다\n")
+        title, before = self._frame(shown, 2.0), self._frame(plain, 2.0)
+        self.assertGreater(self._region_difference(title, before, 640, 360, 0, 0, .5, .5), 5)
+        self.assertLess(self._region_difference(title, before, 640, 360, .5, .5, 1, 1), .5)
+        keyword, before = self._frame(shown, 4.6), self._frame(plain, 4.6)
+        self.assertGreater(self._region_difference(keyword, before, 640, 360, 1 / 3, 0, 2 / 3, 1 / 3), 5)
+
+    def test_keyword_moves_down_when_captions_are_on_top(self):
+        size = {"outputWidth": 640, "outputHeight": 360, "captionPosition": "top"}
+        texts = [{"kind": "keyword", "start": 3.0, "end": 4.2, "text": "진짜 됐다"}]
+        plain = self._fx_render(self._text_scenes(), **size)
+        shown = self._fx_render(self._text_scenes(texts), **size)
+        keyword, before = self._frame(shown, 4.6), self._frame(plain, 4.6)
+        self.assertGreater(self._region_difference(keyword, before, 640, 360, 0, .5, 1, 1), 1)
+        self.assertLess(self._region_difference(keyword, before, 640, 360, 0, 0, 1, 1 / 3), .5)
+
+    def test_effect_text_cannot_carry_ass_tags(self):
+        scenes = self._text_scenes([{"kind": "keyword", "start": 1, "end": 2, "text": "{\\fs200}쾅"}])
+        result = self._fx_render(scenes)
+        ass = (Path(result["path"]).parent / "captions.ass").read_text(encoding="utf-8-sig")
+        dialogue = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogue), 1)
+        self.assertNotIn("{\\fs200}", dialogue[0])
+        self.assertIn("｛＼fs200｝쾅", dialogue[0])
+
+    def test_fixed_point_numbers_never_use_an_exponent(self):
+        from studio.media import _fixed
+        for value, text in [(1e-05, "0.00001"), (5e-05, "0.00005"), (1234.5, "1234.5"), (0.25, "0.25"), (2, "2")]:
+            with self.subTest(value=value):
+                self.assertEqual(_fixed(value), text)
+
+    def test_fades_shorter_than_a_frame_are_left_out(self):
+        scenes = [{"imageAssetId": "dark", "duration": 1, "captions": []}]
+        plain = self._recorded_render({"id": "tiny", "style": {"outputWidth": 320, "outputHeight": 180}, "scenes": scenes})
+        tiny_scene = [{**scenes[0], "fx": {"fadeIn": .00001, "fadeOut": .00001,
+                                           "zooms": [{"start": .5, "end": .51}],
+                                           "texts": [{"kind": "title", "start": .5, "end": .51, "text": "x"}]}}]
+        tiny = {"fadeIn": .00001, "fadeOut": .00001, "fadeInAudio": .00001, "fadeOutAudio": .00001}
+        for project in [{"id": "tiny", "style": {"outputWidth": 320, "outputHeight": 180}, "scenes": tiny_scene},
+                        {"id": "tiny", "style": {"outputWidth": 320, "outputHeight": 180}, "scenes": scenes, "fx": tiny}]:
+            with self.subTest(project=project):
+                self.assertEqual(self._recorded_render(project), plain)
+
+    def test_sound_fade_with_a_tiny_start_still_renders(self):
+        # total - fadeOutAudio = 0.00005 s: the afade start must be written without an exponent.
+        result = self._fx_render([{"imageAssetId": "dark", "duration": 1, "captions": []}], {"fadeOutAudio": .99995})
+        self.assertEqual(result["validation"]["fullDecode"], "passed")
+
+    def test_bad_effect_data_is_refused(self):
+        cases = [({"texts": [{"kind": "title", "start": 4, "end": 6, "text": "x"}]}, "effect text end"),
+                 ({"texts": [{"kind": "keyword", "start": 2, "end": 2, "text": "x"}]}, "range"),
+                 ({"texts": [{"kind": "sticker", "start": 1, "end": 2, "text": "x"}]}, "kind"),
+                 ({"zooms": [{"start": 3, "end": 1}]}, "range"),
+                 ({"zooms": [{"start": 1, "end": 9}]}, "zoom end"),
+                 ({"fadeOut": 9}, "fade")]
+        for fx, phrase in cases:
+            with self.subTest(fx=fx):
+                scenes = [{"imageAssetId": "dark", "duration": 5, "captions": [], "fx": fx}]
+                with self.assertRaisesRegex(ValueError, phrase):
+                    self._fx_render(scenes)
+        with self.assertRaisesRegex(ValueError, "fade"):
+            self._fx_render([{"imageAssetId": "dark", "duration": 5, "captions": []}], {"fadeIn": 6})
+
+    def test_other_output_size_keeps_its_size(self):
+        scenes = [{"imageAssetId": "dark", "duration": 2, "captions": [], "fx": {
+            "zooms": [{"start": .3, "end": 1.5}], "texts": [{"kind": "title", "start": .2, "end": 1.8, "text": "제목"}]}}]
+        result = self._fx_render(scenes, {"fadeIn": .5, "fadeOut": .5}, outputWidth=1280, outputHeight=720)
+        self.assertEqual(result["validation"]["fullDecode"], "passed")
+        info = self.engine.probe(Path(result["path"]))
+        self.assertEqual((info["width"], info["height"], info["videoCodec"]), (1280, 720, "h264"))
+        self.assertAlmostEqual(info["frameRate"], 30, delta=.01)
+
+
+TODAYS_FILTERS = [
+    ["[0:v:0]setpts=PTS-STARTPTS,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,"
+     "setsar=1,fps=30,trim=duration=1.5[v];[0:a:1]asetpts=PTS-STARTPTS,aresample=48000,"
+     "aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.3,apad,atrim=duration=1.5[orig];[1:a:0]asetpts=PTS-STARTPTS,"
+     "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0,apad,atrim=duration=1.5,asplit=2[voice][duck];"
+     "[orig][voice]amix=inputs=2:normalize=0:duration=longest[mix]"],
+    ["[0:v:0]setpts=PTS-STARTPTS,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,"
+     "setsar=1,fps=30,trim=duration=0.5[v];anullsrc=r=48000:cl=stereo,atrim=duration=0.5[orig];"
+     "anullsrc=r=48000:cl=stereo,atrim=duration=0.5,asplit=2[voice][duck];[orig][voice]amix=inputs=2:normalize=0:duration=longest[mix]"],
+    ["[1:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.16,atrim=duration=2.0,afade=t=in:d=1,"
+     "afade=t=out:st=1.0:d=1[bg];[bg][0:a:1]sidechaincompress=threshold=0.015:ratio=6:attack=15:release=300[ducked];"
+     "[0:a:0][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0[a]",
+     "subtitles=captions.ass:fontsdir=fonts"],
+]
+TODAYS_ASS = (
+    "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\nWrapStyle: 0\n[V4+ Styles]\n"
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
+    "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    "Style: caption,Malgun Gothic,22.0,&H00ffffff,&H00ffffff,&H00110C08,&H98110C08,0,0,0,0,100,100,0,0,1,3.0,0,2,11,11,11,1\n"
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    "Dialogue: 0,0:00:00.00,0:00:01.30,caption,,0,0,0,,합성 테스트 ｛＼pos(0,0)｝\\N둘째 줄\n"
+    "Dialogue: 0,0:00:01.50,0:00:02.00,caption,,0,0,0,,이미지\n"
+)
 
 
 if __name__ == "__main__":

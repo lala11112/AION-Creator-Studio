@@ -6,6 +6,11 @@ import sys
 import threading
 
 _job = None
+KILL_ON_JOB_CLOSE = 0x2000
+# Only a process started with CREATE_BREAKAWAY_FROM_JOB leaves the job: the Unity editor or OBS the user asked for
+# (studio/toolstart.py). Every other child (AI tools, ffmpeg, the game runner) stays in it and ends with the engine.
+BREAKAWAY_OK = 0x800
+JOB_LIMITS = KILL_ON_JOB_CLOSE | BREAKAWAY_OK
 
 def own_process_tree():
     global _job
@@ -27,7 +32,7 @@ def own_process_tree():
     kernel.GetCurrentProcess.restype=wintypes.HANDLE
     kernel.AssignProcessToJobObject.argtypes=[wintypes.HANDLE,wintypes.HANDLE];kernel.AssignProcessToJobObject.restype=wintypes.BOOL
     handle=kernel.CreateJobObjectW(None,None)
-    limits=Extended();limits.BasicLimitInformation.LimitFlags=0x2000
+    limits=Extended();limits.BasicLimitInformation.LimitFlags=JOB_LIMITS
     if not handle or not kernel.SetInformationJobObject(handle,9,ctypes.byref(limits),ctypes.sizeof(limits)) or not kernel.AssignProcessToJobObject(handle,kernel.GetCurrentProcess()):
         raise RuntimeError('PC 앱의 작업 프로세스 보호를 시작하지 못했습니다.')
     # Do not close it during normal cleanup; OS closure on process exit kills descendants.

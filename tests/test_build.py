@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import subprocess
 import tempfile
 import time
@@ -8,17 +9,18 @@ from pathlib import Path
 from studio.ai import AIError
 from studio.build import BuildService, BuildTools
 from studio.gamegit import head, is_clean
-from studio.obs import ObsRecorder
+from studio.obs import ObsAuthError, ObsRecorder
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
+from studio.toolopen import ToolClosed
 
 from studio import ai_router
 
 try:
-    from test_obs import FakeObs
+    from test_obs import FakeObs, refused
     from ai_fixture import legacy_settings
 except ImportError:  # run as tests.test_build
-    from tests.test_obs import FakeObs
+    from tests.test_obs import FakeObs, refused
     from tests.ai_fixture import legacy_settings
 
 
@@ -58,6 +60,8 @@ class Game:
         self.obs = FakeObs()
         self.editor = True
         self.minimized = False
+        self.obs_up = False     # whether an obs64.exe process runs: never this PC's real state
+        self.pauses = []
 
     def agent(self, prompt, cwd, *, mcp_config_path, cancel=None, on_event=None, **options):
         self.prompts.append(prompt)
@@ -91,7 +95,8 @@ class Game:
         return BuildTools(agent=self.agent, submit_tests=self.submit_tests, submit_capture=self.submit_capture,
                           wait=self.wait, obs=lambda scene: ObsRecorder(lambda: self.obs, scene),
                           editor_open=lambda game: self.editor, editor_minimized=lambda game: self.minimized, claude_ready=lambda: True,
-                          mcp_config=lambda game: {'mcpServers': {}})
+                          mcp_config=lambda game: {'mcpServers': {}}, obs_running=lambda: self.obs_up,
+                          pause=self.pauses.append)
 
 
 PASS = {'ok': True, 'passed': 14, 'failed': 0, 'error': '', 'failures': ''}
@@ -589,6 +594,65 @@ class BuildFlowTest(unittest.TestCase):
         with self.assertRaises(Invalid) as caught:
             self.service.start(self.pid, {})
         self.assertIn('최소화', str(caught.exception))
+
+    def test_closed_unity_refusals_carry_a_code(self):
+        # The screen answers this code with [유니티 열기]; the sentence stays the one shown before.
+        self.game.editor = False
+        with self.assertRaises(ToolClosed) as caught:
+            self.service.start(self.pid, {})
+        self.assertEqual((str(caught.exception), caught.exception.code), ('유니티에서 게임 프로젝트를 열어 주세요.', 'unity_closed'))
+        self.game.editor = True
+        self.previewed()
+        self.game.editor = False
+        with self.assertRaises(ToolClosed) as caught:
+            self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True})
+        self.assertEqual((str(caught.exception), caught.exception.code), ('유니티에서 게임 프로젝트를 열어 주세요.', 'unity_closed'))
+
+    def test_unreachable_obs_says_closed_only_when_no_obs_runs(self):
+        # The websocket can fail with OBS running (websocket off): then [OBS 열기] would open nothing new.
+        # A running OBS whose websocket never answers is tried 3 more times, 2 s apart, then refused as before.
+        message = 'OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.'
+        for running, code, pauses in ((False, 'obs_closed', []), (True, None, [2, 2, 2])):
+            with self.subTest(running=running):
+                self.game.obs_up, self.game.pauses[:] = running, []
+                self.service.tools = dataclasses.replace(self.game.tools(), obs=lambda scene: ObsRecorder(refused, scene))
+                with self.assertRaises(Invalid) as caught:
+                    self.service.start(self.pid, {})
+                self.assertEqual((str(caught.exception), getattr(caught.exception, 'code', None)), (message, code))
+                self.assertEqual(self.game.pauses, pauses)
+
+        def wrong_password():
+            raise RuntimeError('failed to identify client with the server, please check connection settings')
+        self.game.obs_up, self.game.pauses[:] = True, []
+        self.service.tools = dataclasses.replace(self.game.tools(), obs=lambda scene: ObsRecorder(wrong_password, scene))
+        with self.assertRaises(ObsAuthError) as caught:
+            self.service.start(self.pid, {})
+        self.assertIsNone(getattr(caught.exception, 'code', None))
+        self.assertEqual((self.game.prompts, self.game.pauses), ([], []))      # a wrong password is not retried
+
+    def test_obs_that_just_came_up_is_tried_again(self):
+        # OBS's process exists a few seconds before its websocket answers (the board already says "OBS가 켜졌어요").
+        tries = []
+
+        def slow_websocket():
+            tries.append(1)
+            if len(tries) == 1:
+                refused()
+            return self.game.obs
+        self.game.obs_up = True
+        self.service.tools = dataclasses.replace(self.game.tools(), obs=lambda scene: ObsRecorder(slow_websocket, scene))
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(self.game.pauses, [2])
+        self.assertEqual(self.scene('s1')['status'], 'preview')
+
+    def test_missing_obs_scene_is_not_retried(self):
+        self.game.obs_up = True
+        self.studio.settings['obsScene'] = ''
+        with self.assertRaisesRegex(Invalid, 'OBS 장면'):
+            self.service.start(self.pid, {})
+        self.assertEqual(self.game.pauses, [])
 
     def test_obs_already_recording_is_left_alone(self):
         self.game.obs = FakeObs(recording=True)

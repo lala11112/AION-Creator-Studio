@@ -1,5 +1,7 @@
+import array
 import copy
 import io
+import json
 import math
 import shutil
 import subprocess
@@ -7,10 +9,13 @@ import tempfile
 import threading
 import time
 import unittest
+import wave
 from pathlib import Path
 
 from PIL import ImageFont
 
+from studio import ai_router, fx
+from studio.ai import AIError
 from studio.assemble import (CARD_FONT_SIZE, CARD_LINES, CARD_MARGIN, CARD_WIDTH, FPS, WIDTH, EpisodeAssembler, frame_slots,
                              scene_timeline, wrap_text)
 from studio.fonts import BUNDLED
@@ -18,6 +23,11 @@ from studio.media import MediaEngine
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, now
 from studio.voice import voice_lines
+
+try:
+    from ai_fixture import FakeAI as RouterFake
+except ImportError:  # run as tests.test_assemble
+    from tests.ai_fixture import FakeAI as RouterFake
 
 FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
 PRETENDARD = BUNDLED / 'Pretendard-Regular.ttf'
@@ -238,6 +248,379 @@ class EpisodeRenderTest(unittest.TestCase):
         cut = {'kind': 'file', 'content': '체력 50% · 100%{pts} 남음', 'footage': None}
         self.studio.assembly._cut(card, cut, 2 / FPS, font, work, threading.Event())
         self.assertTrue(card.is_file())
+
+
+def ai_block(main):
+    empty = {'ai': '', 'model': '', 'effort': ''}
+    return {'main': main, 'model': '', 'effort': '', 'parts': {p: dict(empty) for p in ai_router.PARTS}}
+
+
+def sfx_cue(scene, line, at='start'):
+    return {'kind': 'sfx', 'scene': scene, 'line': line, 'at': at, 'sound': 'beep'}
+
+
+class WaitingAI(RouterFake):
+    """Answers only when the job is cancelled, as a slow AI that the user stops."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked = threading.Event()
+
+    def text(self, ai, part, prompt, *, model, effort, output, progress, cancel):
+        self.calls.append((ai, part))
+        self.asked.set()
+        cancel.wait(60)
+        raise AIError('작업을 취소했어요.', code='cancelled')
+
+
+@unittest.skipUnless(FFMPEG.is_file(), 'real FFmpeg is required')
+class EffectsRenderTest(unittest.TestCase):
+    """AI 꾸미기 inside the episode render: two scenes (2.3 s and 1.4 s), every line voiced for 0.6 s from 0.4 s."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.studio = Studio(self.root / 'data', ai=FakeAI(), media=MediaEngine(ffmpeg=FFMPEG), youtube=FakeYouTube())
+        self.addCleanup(self.studio.jobs.shutdown)
+        self.studio.set_settings({'ai': ai_block('gemini')})
+        self.fake = RouterFake(answer={'cues': []})
+        previous = ai_router.FAKE
+        ai_router.FAKE = self.fake
+        self.addCleanup(setattr, ai_router, 'FAKE', previous)
+        self.sounds = self.root / 'sfx'
+        self.sounds.mkdir()
+        self.make('sfx/beep.wav', ['-f', 'lavfi', '-i', 'sine=frequency=2000:sample_rate=48000:duration=0.3', '-c:a', 'pcm_s16le'])
+        (self.sounds / 'library.json').write_text(json.dumps({'version': 'test-1', 'sounds': [
+            {'id': 'beep', 'file': 'beep.wav', 'name': '삑', 'use': '놀랄 때', 'duration': .3}]}, ensure_ascii=False),
+            encoding='utf-8')
+        self.studio.assembly.sfx_folder = self.sounds
+        self.pid = self.studio.new_project('편', 'script')['id']
+        scenes = [{**copy.deepcopy(DEFAULT_SCENE), 'id': 's1', 'title': '시작', 'script': '[하이작]\n첫 줄이에요\n둘째 줄이에요',
+                   'cuts': [{'id': 'c1', 'source': 'manual', 'content': '', 'camera': None, 'effects': []}]},
+                  {**copy.deepcopy(DEFAULT_SCENE), 'id': 's2', 'title': '끝', 'script': '[하이작]\n셋째 줄이에요',
+                   'cuts': [{'id': 'c2', 'source': 'manual', 'content': '', 'camera': None, 'effects': []}]}]
+
+        def setup(p):
+            p['scenes'] = scenes
+            p['episode'] = {**p['episode'], 'confirmedAt': now()}
+        self.studio.store.mutate(self.pid, setup)
+        for line in voice_lines(self.studio.store.get(self.pid)):
+            self.voice(line['key'], .6)
+
+    def make(self, name, args):
+        path = self.root / name
+        subprocess.run([str(FFMPEG), '-v', 'error', '-y', *args, str(path)], check=True, capture_output=True)
+        return path
+
+    def voice(self, key, seconds):
+        data = self.make(f'voice-{key}-{seconds}.wav',
+                         ['-f', 'lavfi', '-i', f'sine=frequency=440:sample_rate=48000:duration={seconds}']).read_bytes()
+        self.studio.voice.record(self.pid, key, io.BytesIO(data), len(data))
+
+    def switches(self, sound=False, screen=False):
+        self.studio.set_settings({'fxSound': sound, 'fxScreen': screen})
+
+    def render(self, data=None):
+        job = self.studio.assembly.start(self.pid, data if data is not None else {})
+        return self.wait(job)
+
+    def wait(self, job):
+        for _ in range(3000):
+            state = self.studio.jobs.get(job['id'])
+            if state['status'] not in ('queued', 'running'):
+                return state
+            time.sleep(.05)
+        self.fail('the render did not end')
+
+    def rendered(self, data=None):
+        state = self.render(data)
+        self.assertEqual(state['status'], 'succeeded', state)
+        return state['result']['export']
+
+    def path(self, export):
+        return self.studio.store.resolve_export(self.pid, export['id'])
+
+    def rms(self, path, start, end):
+        """Root mean square of the sound from start to end (seconds), as a share of full scale."""
+        raw = subprocess.run([str(FFMPEG), '-v', 'error', '-i', str(path), '-ss', str(start), '-t', str(end - start), '-vn',
+                              '-ac', '1', '-ar', '48000', '-f', 's16le', '-'], check=True, capture_output=True).stdout
+        samples = array.array('h', raw)
+        return math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768
+
+    def capture_render(self, fail=0):
+        """Wraps media.render: records what it got, raises on its first `fail` calls (-1: every call)."""
+        real, seen = self.studio.media.render, []
+
+        def render(project, *args, **kwargs):
+            seen.append(copy.deepcopy(project))
+            if fail < 0 or len(seen) <= fail:
+                raise RuntimeError('ffmpeg could not draw the effects')
+            return real(project, *args, **kwargs)
+        self.studio.media.render = render
+        return seen
+
+    def stop_capturing(self):
+        del self.studio.media.render
+
+    def test_switches_off_asks_nobody_and_writes_no_fx(self):
+        self.fake.answer = lambda prompt: self.fail('the AI was asked')
+        seen = self.capture_render()
+        export = self.rendered()
+        self.assertEqual(self.fake.calls, [])
+        self.assertNotIn('fx', export)
+        project = self.studio.store.get(self.pid)
+        self.assertNotIn('fx', project)
+        self.assertNotIn('fx', project['exports'][-1])
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn('fx', seen[0])
+        self.assertTrue(all('fx' not in scene for scene in seen[0]['scenes']))
+
+    def test_a_sound_is_heard_where_the_cue_points(self):
+        plain = self.path(self.rendered())
+        self.assertLess(self.rms(plain, .17, .38), .001)
+        self.switches(sound=True)
+        self.fake.answer = {'cues': [sfx_cue(1, 0)]}
+        export = self.rendered()
+        items = export['fx']['items']
+        self.assertEqual([(i['kind'], i['label']) for i in items], [('sfx', '삑')])
+        self.assertAlmostEqual(items[0]['at'], .15, delta=.02)
+        self.assertNotIn('error', export['fx'])
+        self.assertGreater(self.rms(self.path(export), .17, .38), .01)
+        record = self.studio.store.get(self.pid)['fx']
+        self.assertEqual(record['cues'], [sfx_cue(1, 0)])
+        self.assertEqual((record['ai'], record['lastError']), ('gemini', None))
+        self.assertEqual(len(record['fingerprint']), 40)
+        self.assertTrue(record['pickedAt'])
+
+    def test_the_same_script_is_not_asked_twice(self):
+        self.switches(sound=True)
+        self.fake.answer = {'cues': [sfx_cue(1, 0)]}
+        self.rendered()
+        again = self.rendered()
+        self.assertEqual(len(self.fake.calls), 1)
+        self.assertEqual([i['kind'] for i in again['fx']['items']], ['sfx'])  # the remembered pick is used
+        self.studio.store.mutate(self.pid, lambda p: p['scenes'][1].update(script='[하이작]\n바뀐 줄이에요'))
+        self.rendered()
+        self.assertEqual(len(self.fake.calls), 2)
+        self.rendered({'fxRefresh': True})
+        self.assertEqual(len(self.fake.calls), 3)
+        self.rendered({'fxRefresh': 'yes'})  # only exactly true asks again
+        self.assertEqual(len(self.fake.calls), 3)
+
+    def test_a_longer_voice_keeps_the_pick(self):
+        self.switches(sound=True)
+        self.fake.answer = {'cues': [sfx_cue(1, 1)]}
+        before = self.rendered()['fx']['items'][0]['at']
+        self.voice(voice_lines(self.studio.store.get(self.pid))[0]['key'], 1.2)
+        after = self.rendered()['fx']['items'][0]['at']
+        self.assertEqual(len(self.fake.calls), 1)
+        self.assertAlmostEqual(after - before, .6, delta=.02)
+
+    def test_ai_failure_still_makes_the_video(self):
+        self.switches(sound=True, screen=True)
+        self.fake.error = AIError('느려요', code='timeout')
+        export = self.rendered()
+        self.assertGreater(self.studio.media.probe(self.path(export))['duration'], 3)
+        # The router puts the AI's name in front of its message; the record keeps the message as it came.
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': 'Gemini: 느려요', 'code': 'timeout'}})
+        record = self.studio.store.get(self.pid)['fx']
+        self.assertEqual(record['lastError']['code'], 'timeout')
+        self.assertEqual((record['cues'], record['fingerprint'], record['ai'], record['pickedAt']), ([], '', '', None))
+        self.assertTrue(record['lastError']['at'])
+        self.assertEqual(len(self.fake.calls), 1)
+        self.rendered()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_a_wrong_answer_counts_as_a_failure(self):
+        self.switches(screen=True)
+        self.fake.answer = {'cues': 'x'}
+        export = self.rendered()
+        self.assertEqual(export['fx']['error'], {'message': ai_router.WRONG_SHAPE, 'code': 'invalid_output'})
+        self.assertEqual(export['fx']['items'], [])
+        self.assertTrue(self.path(export).is_file())
+
+    def test_missing_sound_set_leaves_only_the_sounds_out(self):
+        self.switches(sound=True, screen=True)
+        self.studio.assembly.sfx_folder = self.root / 'empty'
+        self.studio.assembly.sfx_folder.mkdir()
+        self.fake.answer = {'cues': [{'kind': 'title', 'scene': 1, 'text': '보스 등장'}, sfx_cue(1, 0)]}
+        export = self.rendered()
+        self.assertEqual([(i['kind'], i['label']) for i in export['fx']['items']], [('title', '보스 등장')])
+        self.assertEqual(export['fx']['error'], {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'})
+        self.assertNotIn('beep', self.fake.prompts[0])
+        self.assertNotIn('"sounds"', self.fake.prompts[0])
+        self.assertIsNone(self.studio.store.get(self.pid)['fx']['lastError'])
+
+    def test_only_sound_on_and_no_set_asks_nobody(self):
+        self.switches(sound=True)
+        self.studio.assembly.sfx_folder = self.root / 'empty'
+        self.studio.assembly.sfx_folder.mkdir()
+        self.fake.answer = lambda prompt: self.fail('the AI was asked')
+        export = self.rendered()
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'}})
+        self.assertNotIn('fx', self.studio.store.get(self.pid))
+
+    def test_encode_failure_falls_back_to_no_effects(self):
+        self.switches(sound=True, screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_in'}, sfx_cue(1, 0)]}
+        seen = self.capture_render(fail=1)
+        export = self.rendered()
+        self.assertEqual(len(seen), 2)
+        self.assertIn('fx', seen[0])
+        self.assertNotIn('fx', seen[1])
+        self.assertTrue(all('fx' not in scene for scene in seen[1]['scenes']))
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': '효과를 입히다가 문제가 생겼어요.', 'code': 'fx_encode'}})
+        self.assertLess(self.rms(self.path(export), .17, .38), .001)  # the second run left the sound out too
+        record = self.studio.store.get(self.pid)['fx']
+        self.assertEqual(record['lastError']['code'], 'fx_encode')
+        self.assertEqual(record['lastError']['detail'], 'ffmpeg could not draw the effects')  # kept, never shown
+        self.assertEqual(record['cues'], [{'kind': 'fade_in'}, sfx_cue(1, 0)])  # the pick is kept for the next press
+        self.stop_capturing()
+        self.rendered()
+        self.assertEqual(len(self.fake.calls), 1)
+
+    def assert_effects_left_out(self, export, detail):
+        """The video is made with no effect, the export says so in a sentence, the project keeps the cause."""
+        self.assertGreater(self.studio.media.probe(self.path(export))['duration'], 3)
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': '효과 자리를 고르다가 문제가 생겼어요.', 'code': 'failed'}})
+        record = self.studio.store.get(self.pid)['fx']
+        self.assertEqual((record['cues'], record['fingerprint'], record['ai'], record['pickedAt']), ([], '', '', None))
+        self.assertEqual(record['lastError']['code'], 'failed')
+        self.assertEqual(record['lastError']['message'], '효과 자리를 고르다가 문제가 생겼어요.')
+        self.assertEqual(record['lastError']['detail'], detail)
+        self.assertTrue(record['lastError']['at'])
+
+    def test_an_unexpected_error_of_the_ai_still_makes_the_video(self):
+        self.switches(sound=True, screen=True)
+        self.fake.error = RuntimeError('boom')
+        self.assert_effects_left_out(self.rendered(), 'boom')
+        self.rendered()
+        self.assertEqual(len(self.fake.calls), 2)  # the next press asks again
+
+    def test_an_error_while_placing_still_makes_the_video(self):
+        self.switches(sound=True, screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_in'}, sfx_cue(1, 0)]}
+        real = fx.place
+
+        def broken(*args, **kwargs):
+            raise KeyError('x' * 400 + 'the end')
+        fx.place = broken
+        self.addCleanup(setattr, fx, 'place', real)
+        self.assert_effects_left_out(self.rendered(), str(KeyError('x' * 400 + 'the end'))[-300:])
+
+    def test_an_unreadable_sound_list_leaves_only_the_sounds_out(self):
+        self.switches(sound=True, screen=True)
+        (self.sounds / 'library.json').write_text(json.dumps({'version': 'test-1', 'sounds': [
+            {'id': 'beep', 'file': 5, 'name': '삑', 'use': '놀랄 때', 'duration': .3}]}), encoding='utf-8')
+        self.fake.answer = {'cues': [{'kind': 'title', 'scene': 1, 'text': '보스 등장'}]}
+        export = self.rendered()
+        self.assertEqual([(i['kind'], i['label']) for i in export['fx']['items']], [('title', '보스 등장')])
+        self.assertEqual(export['fx']['error'], {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'})
+
+    def test_a_scene_picture_that_failed_once_is_made_again(self):
+        # The first run's picture of scene 2 fails half-way; the run without effects must make it again, not reuse it.
+        self.switches(screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_in'}]}
+        real, calls = self.studio.assembly._picture, []
+
+        def picture(target, *args, **kwargs):
+            calls.append(target.name)
+            if target.name == 'scene-2.mp4' and calls.count('scene-2.mp4') == 1:
+                target.write_bytes(b'half')
+                raise RuntimeError('영상 조립에 실패했어요: ' + 'y' * 400 + 'card refused')
+            return real(target, *args, **kwargs)
+        self.studio.assembly._picture = picture
+        export = self.rendered()
+        self.assertEqual(calls, ['scene-1.mp4', 'scene-2.mp4', 'scene-2.mp4'])
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': '효과를 입히다가 문제가 생겼어요.', 'code': 'fx_encode'}})
+        self.assertGreater(self.studio.media.probe(self.path(export))['duration'], 3)
+        detail = self.studio.store.get(self.pid)['fx']['lastError']['detail']
+        self.assertEqual(len(detail), 300)
+        self.assertTrue(detail.endswith('card refused'))
+
+    def test_cancel_while_the_ai_is_asked_ends_the_job(self):
+        self.switches(screen=True)
+        waiting = WaitingAI()
+        ai_router.FAKE = waiting
+        revision = self.studio.store.get(self.pid)['revision']
+        job = self.studio.assembly.start(self.pid, {})
+        self.assertTrue(waiting.asked.wait(30))
+        self.assertEqual(self.studio.jobs.get(job['id'])['message'], 'AI가 효과 자리를 고르고 있어요')
+        self.studio.jobs.cancel(job['id'])
+        state = self.wait(job)
+        self.assertEqual(state['status'], 'cancelled', state)
+        project = self.studio.store.get(self.pid)
+        self.assertEqual((project['revision'], project['exports']), (revision, []))
+        self.assertNotIn('fx', project)
+
+    def test_a_job_that_fails_changes_nothing(self):
+        self.switches(screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_in'}]}
+        revision = self.studio.store.get(self.pid)['revision']
+        seen = self.capture_render(fail=-1)
+        state = self.render()
+        self.assertEqual(state['status'], 'failed', state)
+        self.assertEqual(len(seen), 2)
+        project = self.studio.store.get(self.pid)
+        self.assertEqual(project['revision'], revision)
+        self.assertNotIn('fx', project)
+        self.stop_capturing()
+        self.rendered()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_screen_effects_reach_the_file(self):
+        self.switches(screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_out'}, {'kind': 'dip', 'scene': 2}, {'kind': 'fade_in'},
+                                     {'kind': 'title', 'scene': 1, 'text': '보스 등장'}]}
+        state = self.render()
+        self.assertEqual(state['status'], 'succeeded', state)
+        export = state['result']['export']
+        self.assertEqual([i['kind'] for i in export['fx']['items']], ['fade_in', 'title', 'dip', 'fade_out'])
+        frame = subprocess.run([str(FFMPEG), '-v', 'error', '-i', str(self.path(export)), '-frames:v', '1', '-vf', 'scale=32:18',
+                                '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], check=True, capture_output=True).stdout
+        self.assertLess(sum(frame) / len(frame), 16)
+        captions = (Path(state['result']['metadataPath']).parent / 'captions.ass').read_text(encoding='utf-8-sig')
+        self.assertIn('fxTitle', captions)
+
+
+@unittest.skipUnless(FFMPEG.is_file(), 'real FFmpeg is required')
+class SoundMixTest(unittest.TestCase):
+    """A sound that the scene's end cuts: measured on the voice track _audio writes (the MP4's AAC smears the edge)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.work = Path(self.temp.name)
+        self.assembler = EpisodeAssembler(Studio(self.work / 'data', ai=FakeAI(), media=MediaEngine(ffmpeg=FFMPEG),
+                                                 youtube=FakeYouTube()))
+        self.addCleanup(self.assembler.studio.jobs.shutdown)
+
+    def frames(self, path):
+        with wave.open(str(path), 'rb') as track:
+            self.assertEqual((track.getframerate(), track.getnchannels()), (48000, 2))
+            return array.array('h', track.readframes(track.getnframes()))
+
+    def rms(self, samples):
+        return math.sqrt(sum(s * s for s in samples) / len(samples))
+
+    def test_a_cut_sound_fades_over_its_last_hundredths(self):
+        tone = self.work / 'tone.wav'
+        subprocess.run([str(FFMPEG), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=2000:sample_rate=48000:duration=1',
+                        '-c:a', 'pcm_s16le', str(tone)], check=True, capture_output=True)
+        timeline = scene_timeline([{'speaker': '하이작', 'text': 'x', 'mine': True, 'duration': .5}])  # 1.3 s
+        plain, mixed = self.work / 'plain.wav', self.work / 'mixed.wav'
+        self.assembler._audio(plain, timeline, [None], self.work, threading.Event())
+        self.assembler._audio(mixed, timeline, [None], self.work, threading.Event(),
+                              [{'start': .6, 'path': tone, 'duration': 1.0}])  # would end at 1.6 s
+        quiet, track = self.frames(plain), self.frames(mixed)
+        self.assertEqual(len(track), len(quiet))
+        per_ms = 48 * 2
+        last = self.rms(track[-5 * per_ms:])
+        before = self.rms(track[-60 * per_ms:-30 * per_ms])
+        self.assertGreater(before, 32768 * .02)  # the sound plays at 0.45 of its level up to the fade
+        self.assertLess(last, before * .3)
 
 
 if __name__ == '__main__':

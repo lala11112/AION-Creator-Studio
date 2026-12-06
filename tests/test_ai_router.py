@@ -1,6 +1,7 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -29,6 +30,27 @@ class FakeCodex:
 
     def status(self):
         return {'available': True, 'capabilities': {'planning': True}}
+
+
+class RecordingCodex:
+    """A Codex service stand-in: records the keyword arguments of each call; 'wait' runs out the given limit the way
+    the real session does (on the monotonic clock) and then fails, 'fail' fails at once."""
+    provider = 'codex'
+
+    def __init__(self, mode):
+        self.mode, self.options = mode, []
+
+    def _call(self, prompt, progress=None, cancel=None, effort=None, **options):
+        self.options.append(options)
+        if self.mode == 'wait':
+            deadline = time.monotonic() + options['timeout']
+            while time.monotonic() < deadline:
+                time.sleep(.01)
+        if self.mode in ('wait', 'fail'):
+            raise AIError('AI operation timed out')
+        return '{"ok": true}'
+
+    structured = answer = _call
 
 
 class FakeMedia:
@@ -122,6 +144,40 @@ class RouterTest(unittest.TestCase):
             ai_router.run(studio, part, 'prompt')
         self.assertEqual([r['effort'] for r in self.fake.received], ['medium', 'high', ''])
         self.assertEqual([r['model'] for r in self.fake.received], ['', '', ''])
+
+    def test_auto_effort_is_used_only_when_the_user_chose_none(self):
+        studio = self.studio(block('claude'))
+        ai_router.run(studio, 'draft', 'prompt', auto_effort='low')
+        ai_router.run(studio, 'draft', 'prompt')
+        studio.settings['ai'] = block('claude', draft={'effort': 'high'})
+        ai_router.run(studio, 'draft', 'prompt', auto_effort='low')
+        self.assertEqual([r['effort'] for r in self.fake.received], ['low', ai_router.AUTO_EFFORT['draft'], 'high'])
+
+    def codex_studio(self, mode='answer'):
+        ai_router.FAKE = None
+        studio = self.studio(block('codex'))
+        studio.ai = RecordingCodex(mode)
+        return studio
+
+    def test_codex_gets_a_limit_only_when_asked(self):
+        studio = self.codex_studio()
+        ai_router.run(studio, 'draft', 'prompt', timeout=600)
+        ai_router.run(studio, 'game', 'prompt', output='text', timeout=600)
+        ai_router.run(studio, 'draft', 'prompt', codex_timeout=180)
+        ai_router.run(studio, 'game', 'prompt', output='text', codex_timeout=180)
+        self.assertEqual(studio.ai.options, [{}, {}, {'timeout': 180}, {'timeout': 180}])
+
+    def test_codex_ending_at_its_limit_is_a_timeout(self):
+        studio = self.codex_studio('wait')
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'prompt', codex_timeout=.2)
+        self.assertEqual(caught.exception.code, 'timeout')
+        self.assertEqual(str(caught.exception), 'Codex: ' + ai_router.TIMED_OUT)
+        studio.ai.mode = 'fail'  # the same error before the limit keeps today's code and sentence
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'prompt', codex_timeout=30)
+        self.assertEqual(caught.exception.code, 'failed')
+        self.assertEqual(str(caught.exception), 'Codex: AI operation timed out')
 
     def test_legacy_settings_read_as_codex_text_claude_game(self):
         legacy_settings(self.root / 'data')

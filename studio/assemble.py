@@ -15,10 +15,12 @@ from pathlib import Path
 
 from PIL import ImageFont
 
+from . import fx, sfx_library
+from .ai import AIError
 from .capture import MAX_SECONDS, SCENE_CLIP_SECONDS
 from .footage import cut_plan, media_kind
 from .fonts import prepare_render_font
-from .store import Invalid
+from .store import Invalid, now
 from .voice import voice_lines
 
 LEAD, GAP, TAIL = .4, .3, .4
@@ -33,6 +35,12 @@ CARD_FONT_SIZE, CARD_LINES = 56, 5
 CARD_MARGIN = round(HEIGHT * .063)  # the captions' side margin (media._write_ass)
 CARD_WIDTH = WIDTH - 2 * CARD_MARGIN
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# AI 꾸미기: a sound plays at 0.45 of its own level under the voice; one the scene's end cuts fades over its last 0.03 s.
+SFX_LEVEL, SFX_EDGE = .45, .03
+FX_PICKING = 'AI가 효과 자리를 고르고 있어요'
+SFX_MISSING = {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'}
+FX_ENCODE = {'message': '효과를 입히다가 문제가 생겼어요.', 'code': 'fx_encode'}
+FX_FAILED = {'message': '효과 자리를 고르다가 문제가 생겼어요.', 'code': 'failed'}
 
 
 def scene_timeline(lines):
@@ -85,6 +93,8 @@ def frame_slots(duration, count):
 
 
 class EpisodeAssembler:
+    sfx_folder = None  # the sound set to load; None = the bundled one (tests point it at their own folder)
+
     def __init__(self, studio):
         self.studio = studio
 
@@ -113,10 +123,11 @@ class EpisodeAssembler:
             raise Invalid('대본·화면을 확정해야 MP4를 만들 수 있어요.')
         if not project.get('scenes'):
             raise Invalid('장면이 없어요.')
-        return self.studio.jobs.submit('episode-render', lambda progress, cancel: self._run(project_id, progress, cancel),
+        refresh = (data or {}).get('fxRefresh') is True
+        return self.studio.jobs.submit('episode-render', lambda progress, cancel: self._run(project_id, progress, cancel, refresh),
                                        project_id, 'render')
 
-    def _run(self, project_id, progress, cancel):
+    def _run(self, project_id, progress, cancel, refresh=False):
         store, media = self.studio.store, self.studio.media
         project = store.get(project_id)
         lines, plan = voice_lines(project, self.studio.creator_of(project)), cut_plan(project)
@@ -125,38 +136,122 @@ class EpisodeAssembler:
         work.mkdir(parents=True)
         font = prepare_render_font('Pretendard', work / 'fonts')
         missing = {'voices': 0, 'cuts': 0}
-        scenes, files = [], {}
         try:
-            for number, scene in enumerate(project['scenes'], 1):
-                progress(.4 * (number - 1) / len(project['scenes']), f'장면 {number} 조립 중')
+            # Every scene's lines, voices, timeline and cuts first: they are pure, and the effects are placed on them.
+            parts = []
+            for scene in project['scenes']:
                 own = [l for l in lines if l['sceneId'] == scene['id']]
                 voiced = {l['key']: l['voice'] for l in own if l['voice'] and l['voice'].get('assetId')}
                 missing['voices'] += len(own) - len(voiced)
                 timeline = scene_timeline([{**l, 'duration': voiced[l['key']]['duration'] if l['key'] in voiced else None} for l in own])
-                audio = work / f'scene-{number}.wav'
-                self._audio(audio, timeline, [store.resolve_asset(project_id, voiced[l['key']]['assetId']) if l['key'] in voiced else None
-                                              for l in own], work, cancel)
-                # The written track can run a few samples past the plan; the scene must cover all of it.
-                duration = max(timeline['duration'], media.probe(audio)['duration'])
+                sources = [store.resolve_asset(project_id, voiced[l['key']]['assetId']) if l['key'] in voiced else None for l in own]
                 cuts = [c for c in plan if c['sceneId'] == scene['id'] and c['kind'] != 'skip']
                 missing['cuts'] += sum(1 for c in cuts if not (c['footage'] and Path(c['footage']['path']).is_file()))
-                picture = work / f'scene-{number}.mp4'
-                self._picture(picture, cuts or [None], duration, font, work, cancel)
-                files[f'v{number}'], files[f'a{number}'] = picture, audio
-                scenes.append({'id': scene['id'], 'title': scene.get('title', ''), 'duration': duration,
-                               'videoAssetId': f'v{number}', 'voiceAssetId': f'a{number}', 'captions': timeline['captions'],
-                               'included': True, 'videoIn': 0, 'videoOut': None})
-            synthetic = {'id': project_id, 'scenes': scenes, 'style': {'fontFamily': 'Pretendard', **(project.get('style') or {})}}
-            result = media.render(synthetic, lambda key: files[key], exports, cancel=cancel,
-                                  progress=lambda f, m: progress(.4 + .6 * f, m))
+                parts.append({'scene': scene, 'timeline': timeline, 'sources': sources, 'cuts': cuts})
+            on = fx.switches(self.studio.settings)
+            timelines = [p['timeline'] for p in parts]
+            effects = self._effects(project, lines, timelines, on, refresh, progress, cancel) if any(on.values()) else None
+            placed = effects['placed'] if effects and effects['placed'] and effects['placed']['items'] else None
+            pictures, failed = {}, None
+            try:
+                result = self._assemble(project, parts, placed, effects, pictures, font, work, exports, progress, cancel)
+            except Exception as exc:
+                if cancel.is_set() or not placed:
+                    raise
+                # Effects must never cost the video: once more with no effect at all, reusing the pictures already made.
+                failed = str(exc)[-300:]  # the cause, kept in the project only (never shown)
+                result = self._assemble(project, parts, None, None, pictures, font, work, exports, progress, cancel)
+            # Only now, with the video made, the project changes (the screen reloads it only after a job that succeeded).
+            extra = None
+            if effects is not None:
+                record = effects['record']
+                if failed is not None:
+                    stamp = {'lastError': {**FX_ENCODE, 'at': now(), 'detail': failed}}
+                    store.mutate(project_id, lambda p: p.update(fx={**(record or p.get('fx') or {}), **stamp}))
+                elif record is not None:
+                    store.mutate(project_id, lambda p: p.update(fx=record))
+                error = FX_ENCODE if failed is not None else effects['error']
+                extra = {'fx': {'items': placed['items'] if placed and failed is None else [], **({'error': error} if error else {})}}
             record = store.register_export(project_id, result['path'], result['duration'], result.get('validation', {}),
-                                           project['revision'])
+                                           project['revision'], extra=extra)
             return {'export': record, 'metadataPath': result['metadataPath'], 'missing': missing}
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
-    def _audio(self, target, timeline, sources, work, cancel):
-        """The scene's voice track: each line's file placed at its start; unvoiced lines stay silent."""
+    def _effects(self, project, lines, timelines, on, refresh, progress, cancel):
+        """The effects of this render: {'placed', 'record' (new project record or None), 'error', 'files'}."""
+        on, sounds, version, folder = dict(on), [], '', None
+        state = {'placed': None, 'record': None, 'error': None, 'files': {}}
+        if on['sound']:
+            try:
+                library = sfx_library.load(self.sfx_folder)
+                sounds, version, folder = library['sounds'], library['version'], library['folder']
+            except Exception:  # anything that breaks the loader counts as a missing set
+                if cancel.is_set():
+                    raise
+                on['sound'], state['error'] = False, SFX_MISSING
+        if not any(on.values()):
+            return state
+        # Effects must never cost the video: whatever goes wrong from here leaves them all out, as an AI failure does.
+        try:
+            outline = fx.outline(project, lines, timelines)
+            mark = fx.fingerprint(outline, on, version)
+            kept = project.get('fx') or {}
+            if not refresh and kept.get('fingerprint') == mark:
+                cues = kept.get('cues') or []
+            else:
+                progress(0, FX_PICKING)
+                picked = fx.pick(self.studio, outline, sounds, on, cancel=cancel)
+                cues = picked['cues']
+                state['record'] = {'cues': cues, 'fingerprint': mark, 'ai': picked['ai'], 'pickedAt': now(), 'lastError': None}
+            placed = fx.place(cues, timelines, sounds, on)
+            state['files'] = {s['id']: {'path': folder / s['file'], 'duration': s['duration']} for s in sounds}
+            state['placed'] = placed
+        except AIError as exc:
+            if cancel.is_set():
+                raise
+            return self._fx_failed(state, {'message': str(exc), 'code': exc.code}, {})
+        except Exception as exc:
+            if cancel.is_set():
+                raise
+            return self._fx_failed(state, FX_FAILED, {'detail': str(exc)[-300:]})
+        return state
+
+    @staticmethod
+    def _fx_failed(state, failure, extra):
+        """No effect at all; the project forgets the pick so the next press asks again (extra: kept, never shown)."""
+        state['record'] = {'cues': [], 'fingerprint': '', 'ai': '', 'pickedAt': None, 'lastError': {**failure, 'at': now(), **extra}}
+        state['placed'], state['files'], state['error'] = None, {}, failure
+        return state
+
+    def _assemble(self, project, parts, placed, effects, pictures, font, work, exports, progress, cancel):
+        """Voice tracks (with the placed sounds), the scene pictures (made once) and the render; no effect when placed is None."""
+        media, scenes, files = self.studio.media, [], {}
+        for number, part in enumerate(parts, 1):
+            progress(.4 * (number - 1) / len(parts), f'장면 {number} 조립 중')
+            timeline, own_fx = part['timeline'], placed['scenes'][number - 1] if placed else None
+            sounds = [{'start': s['start'], **effects['files'][s['sound']]} for s in own_fx['sfx']] if own_fx else []
+            audio = work / f'scene-{number}.wav'
+            self._audio(audio, timeline, part['sources'], work, cancel, sounds)
+            # The written track can run a few samples past the plan; the scene must cover all of it.
+            duration = max(timeline['duration'], media.probe(audio)['duration'])
+            if number not in pictures:  # kept only once made, so a picture that failed half-way is made again
+                picture = work / f'scene-{number}.mp4'
+                self._picture(picture, part['cuts'] or [None], duration, font, work, cancel)
+                pictures[number] = picture
+            files[f'v{number}'], files[f'a{number}'] = pictures[number], audio
+            scene = part['scene']
+            scenes.append({'id': scene['id'], 'title': scene.get('title', ''), 'duration': duration,
+                           'videoAssetId': f'v{number}', 'voiceAssetId': f'a{number}', 'captions': timeline['captions'],
+                           'included': True, 'videoIn': 0, 'videoOut': None, **({'fx': own_fx} if own_fx else {})})
+        synthetic = {'id': project['id'], 'scenes': scenes, 'style': {'fontFamily': 'Pretendard', **(project.get('style') or {})},
+                     **({'fx': placed['video']} if placed else {})}
+        return media.render(synthetic, lambda key: files[key], exports, cancel=cancel,
+                            progress=lambda f, m: progress(.4 + .6 * f, m))
+
+    def _audio(self, target, timeline, sources, work, cancel, sounds=()):
+        """The scene's voice track: each line's file placed at its start; unvoiced lines stay silent. Each sound
+        ({'start', 'path', 'duration'}) joins at its start, at SFX_LEVEL; the track keeps its length."""
         inputs, chains, labels = [], [], []
         for part, source in zip(timeline['parts'], sources):
             if source is None:
@@ -165,6 +260,14 @@ class EpisodeAssembler:
             inputs += ['-i', str(source)]
             delay = int(round(part['start'] * 1000))
             chains.append(f'[{n}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay}|{delay}[l{n}]')
+            labels.append(f'[l{n}]')
+        for sound in sounds:
+            n = len(inputs) // 2
+            inputs += ['-i', str(sound['path'])]
+            delay = int(round(sound['start'] * 1000))
+            left = timeline['duration'] - delay / 1000
+            edge = f',afade=t=out:st={max(0, left - SFX_EDGE):.4f}:d={SFX_EDGE}' if sound['duration'] > left else ''
+            chains.append(f'[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={SFX_LEVEL}{edge},adelay={delay}|{delay}[l{n}]')
             labels.append(f'[l{n}]')
         base = f'anullsrc=r=48000:cl=stereo,atrim=duration={timeline["duration"]:.4f}[base]'
         graph = ';'.join([base, *chains, f'[base]{"".join(labels)}amix=inputs={len(labels) + 1}:normalize=0:duration=first[out]'])

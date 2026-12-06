@@ -43,6 +43,7 @@ NO_RETRY = '자동으로 다시 보내지 않았어요.'
 TIMED_OUT = '정해진 시간 안에 답하지 못했어요. ' + NO_RETRY
 FAILED = '답을 받지 못했어요. 로그인·사용 한도를 확인해 주세요. ' + NO_RETRY
 TOOL_USED = '허용되지 않은 도구를 쓰려고 해서 멈췄어요. 그 답은 쓰지 않았어요.'
+WRONG_SHAPE = '답의 형식이 맞지 않아요. 다시 받아 주세요.'
 
 # Tests and the practice server: when set, run() and check() start no process and only call this (see FakeAI in
 # the plan: text(ai, part, prompt, *, model, effort, output, progress, cancel) and check(ai)). Module-wide, so it
@@ -269,19 +270,27 @@ def readiness_row(studio):
 
 # Running one job
 
-def run(studio, part, prompt, *, output='json', progress=None, cancel=None, timeout=900):
-    """Call the chosen AI once. output='json' returns the answer's JSON object, 'text' the answer as text."""
+def run(studio, part, prompt, *, output='json', progress=None, cancel=None, timeout=900, auto_effort=None,
+        codex_timeout=None):
+    """Call the chosen AI once. output='json' returns the answer's JSON object, 'text' the answer as text.
+
+    `timeout` limits Claude and Gemini; Codex keeps its service's own limit unless `codex_timeout` is given.
+    `auto_effort` replaces AUTO_EFFORT[part] when the user chose no effort."""
     if part not in PARTS or output not in ('json', 'text'):
         raise Invalid('지원하지 않는 작업입니다.')
     chosen = choose(studio, part)
     ai, label = chosen['ai'], chosen['label']
-    model, effort = chosen['model'], chosen['effort'] or AUTO_EFFORT[part]
+    model = chosen['model']
+    effort = chosen['effort'] or (AUTO_EFFORT[part] if auto_effort is None else auto_effort)
+    started = time.monotonic()
     try:
         if FAKE is not None:
             answer = FAKE.text(ai, part, prompt, model=model, effort=effort, output=output, progress=progress, cancel=cancel)
         elif ai == 'codex':
             # Empty values are not passed, so services (and test stand-ins) without these arguments still work.
             options = {'model': model} if model else {}
+            if codex_timeout is not None:
+                options['timeout'] = codex_timeout
             if output == 'json':
                 answer = studio.ai.structured(prompt, progress, cancel, effort or None, **options)
             else:
@@ -293,9 +302,11 @@ def run(studio, part, prompt, *, output='json', progress=None, cancel=None, time
         return _shaped(answer, output)
     except AIError as exc:
         code = exc.code if exc.code in CODES else 'failed'
+        message = str(exc) or FAILED
+        if ai == 'codex' and FAKE is None and codex_timeout is not None and time.monotonic() - started >= codex_timeout:
+            code, message = 'timeout', TIMED_OUT  # the service's own sentence is English; this limit is the router's
         if cancel is not None and cancel.is_set():
             code = 'cancelled'
-        message = str(exc) or FAILED
         if not message.startswith(label + ': '):
             message = f'{label}: {message}'
         raise AIError(message, code=code, model=exc.model, ai=ai) from exc
@@ -314,7 +325,7 @@ def _shaped(answer, output):
     if output == 'json' and isinstance(answer, dict):
         return answer
     if not isinstance(answer, str):
-        raise AIError('답의 형식이 맞지 않아요. 다시 받아 주세요.', code='invalid_output')
+        raise AIError(WRONG_SHAPE, code='invalid_output')
     text = strip_fence(answer)
     if output == 'text':
         return text
@@ -327,7 +338,7 @@ def _shaped(answer, output):
         except ValueError:
             value = None
     if not isinstance(value, dict):
-        raise AIError('답의 형식이 맞지 않아요. 다시 받아 주세요.', code='invalid_output')
+        raise AIError(WRONG_SHAPE, code='invalid_output')
     return value
 
 

@@ -1,5 +1,9 @@
 // Shapes shared with the engine (studio/episode.py, recipe.py, production.py). Field names match the JSON.
 import type { Job, Summary } from "../types";
+import type { FxRecord } from "./fxRules";
+
+/** One finished MP4 (project.exports); `fx` only when an AI 꾸미기 switch was on for that render. */
+export type EpisodeExport = { id: string; createdAt: string; duration: number; fx?: FxRecord };
 
 export const FUN_IDS = ["laugh", "tension", "achieve", "empathy", "learn"] as const;
 export type FunId = (typeof FUN_IDS)[number];
@@ -110,7 +114,10 @@ export type Production = {
   materials?: MaterialsSummary;
   /** The production run in progress, so a reopened board follows it again. */
   job: { id: string; kind: string; status: string; message: string } | null;
+  /** How long scenes of this game kind took on this PC (seconds), once two or more finished; null before. */
+  sceneTime?: SceneTime | null;
 };
+export type SceneTime = { low: number; high: number; typical: number; count: number };
 
 /** studio/series_store.py: what a run of episodes is about and where its files live. */
 export type Series = {

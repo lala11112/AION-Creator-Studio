@@ -59,6 +59,65 @@ def _caption_text(text):
     return str(text).replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\r", "").replace("\n", r"\N")
 
 
+_FRAME = 1 / 30
+
+
+def _fixed(value):
+    # Fixed-point text for ffmpeg options: Python writes values under 1e-4 as "1e-05", which ffmpeg refuses.
+    return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def _fade_length(value, name, maximum):
+    # A fade shorter than one frame is no fade (and a zero-length fade is never written).
+    length = _number(value or 0, name, 0, maximum)
+    return length if length >= _FRAME else 0
+
+
+def _scene_effects(scene, seconds):
+    """Check a scene's effect data (scene-local seconds) the way captions are checked; unknown keys are ignored."""
+    fx = scene.get("fx") or {}
+    effects = {"fadeIn": _fade_length(fx.get("fadeIn"), "scene fade in", seconds),
+               "fadeOut": _fade_length(fx.get("fadeOut"), "scene fade out", seconds), "zooms": [], "texts": []}
+    for zoom in fx.get("zooms") or []:
+        start = _number(zoom.get("start"), "zoom start", 0, seconds)
+        end = _number(zoom.get("end"), "zoom end", 0, seconds)
+        if end <= start:
+            raise ValueError("Invalid zoom range")
+        if end - start >= _FRAME:
+            effects["zooms"].append((start, end))
+    for item in fx.get("texts") or []:
+        if item.get("kind") not in ("title", "keyword"):
+            raise ValueError("Invalid effect text kind")
+        start = _number(item.get("start"), "effect text start", 0, seconds)
+        end = _number(item.get("end"), "effect text end", 0, seconds)
+        if end <= start:
+            raise ValueError("Invalid effect text range")
+        if end - start >= _FRAME:
+            effects["texts"].append((item["kind"], start, end, item.get("text", "")))
+    return effects
+
+
+def _zoom_filter(windows, width, height):
+    # Per-frame size, then a fixed-size centre crop: 1.12x, 0.2 s in and 0.2 s out at each window's edges.
+    level = None
+    for start, end in windows:
+        ramp = f"clip(min((t-{_fixed(start)})/0.2,({_fixed(end)}-t)/0.2),0,1)"
+        level = ramp if level is None else f"max({level},{ramp})"
+    zoom = f"(1+0.12*{level})"
+    return (f"scale=w='trunc({width}*{zoom}/2)*2':h='trunc({height}*{zoom}/2)*2':eval=frame,"
+            f"crop={width}:{height},setsar=1")
+
+
+def _fade_out(seconds, duration):
+    # Counted in frames so the last frame at 30 fps is already black (a timed fade-out stops a frame or two short).
+    frames = max(1, round(duration * 30))
+    return f"fade=t=out:s={max(0, math.ceil(seconds * 30 - 1e-6) - 1 - frames)}:n={frames}"
+
+
+# Pop in (grow to a little over full size, settle), fade out over the last 0.2 s.
+_POP = r"{\fscx60\fscy60\t(0,120,\fscx115\fscy115)\t(120,220,\fscx100\fscy100)\fad(0,200)}"
+
+
 def _write_ass(path, scenes, style, width, height):
     color = style.get("captionColor", "#ffffff")
     if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
@@ -75,8 +134,12 @@ def _write_ass(path, scenes, style, width, height):
     margin = max(10, round(height * .063))
     text = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: caption,{font},{font_size},{primary},{primary},&H00110C08,&H98110C08,0,0,0,0,100,100,0,0,1,{stroke},0,{alignment},{margin},{margin},{margin},1\n"
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+            f"Style: caption,{font},{font_size},{primary},{primary},&H00110C08,&H98110C08,0,0,0,0,100,100,0,0,1,{stroke},0,{alignment},{margin},{margin},{margin},1\n")
+    if any(_scene_effects(scene, scene["seconds"])["texts"] for scene in scenes):
+        keyword = 2 if alignment == 8 else 8
+        text += (f"Style: fxTitle,{font},72,&H00FFFFFF,&H00FFFFFF,&H00110C08,&H64110C08,-1,0,0,0,100,100,0,4,1,7,3,7,{margin},{margin},{margin},1\n"
+                 f"Style: fxKeyword,{font},96,&H0033D7FF,&H0033D7FF,&H00110C08,&H64110C08,-1,0,0,0,100,100,0,0,1,8,3,{keyword},{margin},{margin},{margin},1\n")
+    text += "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     cursor = 0
     for scene in scenes:
         for caption in scene.get("captions", []):
@@ -85,6 +148,9 @@ def _write_ass(path, scenes, style, width, height):
             if end <= start:
                 raise ValueError("Invalid caption range")
             text += f"Dialogue: 0,{_timecode(cursor + start)},{_timecode(cursor + end)},caption,,0,0,0,,{_caption_text(caption.get('text', ''))}\n"
+        for kind, start, end, words in _scene_effects(scene, scene["seconds"])["texts"]:
+            name = "fxTitle" if kind == "title" else "fxKeyword"
+            text += f"Dialogue: 1,{_timecode(cursor + start)},{_timecode(cursor + end)},{name},,0,0,0,,{_POP}{_caption_text(words)}\n"
         cursor += scene["seconds"]
     with path.open("x", encoding="utf-8-sig", newline="\n") as handle:
         handle.write(text)
@@ -328,8 +394,12 @@ class MediaEngine:
                 b = _number(caption.get("end"), "caption end", 0, seconds)
                 if b <= a:
                     raise ValueError("Invalid caption range")
+            scene["effects"] = _scene_effects(scene, seconds)
             total += seconds
         _number(total, "project duration", .1, 43200)
+        fx = project.get("fx") or {}
+        fades = {name: _fade_length(fx.get(name), "video " + label, total) for name, label in
+                 [("fadeIn", "fade in"), ("fadeInAudio", "sound fade in"), ("fadeOut", "fade out"), ("fadeOutAudio", "sound fade out")]}
         bgm = asset(project["bgmAssetId"]) if project.get("bgmAssetId") else None
         if bgm:
             _track(project.get("bgmAudioStream", 0), bgm["probe"]["audioStreams"])
@@ -362,8 +432,16 @@ class MediaEngine:
                     command += ["-loop", "1", "-framerate", "30", "-i", scene["visual"]["path"]]
                 if scene.get("voice"):
                     command += ["-i", scene["voice"]["path"]]
+                effects = scene["effects"]
+                picture_fx = ""
+                if effects["zooms"]:
+                    picture_fx += "," + _zoom_filter(effects["zooms"], width, height)
+                if effects["fadeIn"]:
+                    picture_fx += f",fade=t=in:d={_fixed(effects['fadeIn'])}"
+                if effects["fadeOut"]:
+                    picture_fx += "," + _fade_out(seconds, effects["fadeOut"])
                 filters = [f"[0:v:0]setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                           f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,trim=duration={seconds}[v]"]
+                           f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,trim=duration={seconds}{picture_fx}[v]"]
                 audio_format = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
                 if scene["isVideo"] and "track" in scene:
                     filters += [f"[0:a:{scene['track']}]asetpts=PTS-STARTPTS,{audio_format},"
@@ -388,16 +466,26 @@ class MediaEngine:
             self._run([self.ffmpeg, "-v", "error", "-n", "-f", "concat", "-safe", "1", "-i", "concat.txt",
                        "-map", "0", "-c", "copy", picture], cwd=work, cancel=cancel)
             command = [self.ffmpeg, "-v", "error", "-n", "-i", picture]
+            # Whole-video fades: the sound before the limiter, the picture after the captions so they darken too.
+            sound_fx = video_fx = ""
+            if fades["fadeInAudio"]:
+                sound_fx += f"afade=t=in:d={_fixed(fades['fadeInAudio'])},"
+            if fades["fadeOutAudio"]:
+                sound_fx += f"afade=t=out:st={_fixed(total - fades['fadeOutAudio'])}:d={_fixed(fades['fadeOutAudio'])},"
+            if fades["fadeIn"]:
+                video_fx += f",fade=t=in:d={_fixed(fades['fadeIn'])}"
+            if fades["fadeOut"]:
+                video_fx += "," + _fade_out(total, fades["fadeOut"])
             if bgm:
                 command += ["-stream_loop", "-1", "-i", bgm["path"]]
                 fade = min(1, total / 2)
                 graph = (f"[1:a:{project.get('bgmAudioStream', 0)}]{audio_format},volume={volumes['bgmVolume']},"
                          f"atrim=duration={total},afade=t=in:d={fade},afade=t=out:st={total-fade}:d={fade}[bg];"
                          "[bg][0:a:1]sidechaincompress=threshold=0.015:ratio=6:attack=15:release=300[ducked];"
-                         "[0:a:0][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0[a]")
+                         f"[0:a:0][ducked]amix=inputs=2:duration=first:normalize=0,{sound_fx}alimiter=limit=0.95:level=0[a]")
             else:
-                graph = "[0:a:0]alimiter=limit=0.95:level=0[a]"
-            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", "subtitles=captions.ass:fontsdir=fonts",
+                graph = f"[0:a:0]{sound_fx}alimiter=limit=0.95:level=0[a]"
+            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", "subtitles=captions.ass:fontsdir=fonts" + video_fx,
                         *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-t", str(total), "-movflags", "+faststart", partial]
             if progress:
