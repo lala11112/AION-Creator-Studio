@@ -20,6 +20,7 @@ from .capture import (FPS, SCENE_CLIP_SECONDS, register_capture, submit_capture,
 from .episode import episode_of, refuse_while_drafting
 from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
 from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
+from .production import process_running
 from .pygame_game import (FAILED, add_summary, change_id, check_game, drop_summary, film_game, game_folder, keep_version,
                           read_game, restore_version, summaries, write_game)
 from .pygame_prompts import game_prompt, scene_payload, validated_game
@@ -28,6 +29,7 @@ from .series import series_context
 from .series_store import game_kind
 from .store import Invalid, atomic_json, now
 from .subscriptions import CLAUDE_EXE
+from .toolopen import ToolClosed
 from .workorder import work_order
 
 JOBS = ('production-start',)
@@ -88,6 +90,7 @@ class BuildTools:
     mcp_config: Callable = field(default=lambda game: unity_mcp_config(unity_root(game)))
     py_check: Callable = check_game
     py_film: Callable = film_game
+    obs_running: Callable = field(default=lambda: process_running('obs64.exe'))
 
 
 class BuildService:
@@ -171,7 +174,7 @@ class BuildService:
         if not is_clean(game):
             raise Invalid('게임 프로젝트에 커밋하지 않은 변경이 있어요. 정리한 뒤 다시 시작해 주세요.')
         if not self.tools.editor_open(str(game)):
-            raise Invalid('유니티에서 게임 프로젝트를 열어 주세요.')
+            raise ToolClosed('유니티에서 게임 프로젝트를 열어 주세요.', 'unity_closed')  # the screen offers [유니티 열기]
         # The AI choice's game part: only Claude Code can fix a Unity game today, and it is never swapped for another.
         game_ai = ai_router.resolve(ai_router.effective(self.studio), 'game')['ai']
         if not game_ai:
@@ -189,7 +192,9 @@ class BuildService:
             except ObsAuthError:
                 raise
             except Invalid:
-                raise Invalid('OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.') from None
+                # [OBS 열기] only when no OBS runs: a running OBS with its websocket off needs a setting, not a start.
+                message = 'OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.'
+                raise (Invalid(message) if self.tools.obs_running() else ToolClosed(message, 'obs_closed')) from None
             if self.tools.editor_minimized(str(game)):
                 raise Invalid('유니티 창이 최소화돼 있어요. 개발 과정이 검은 화면으로 녹화되지 않게 유니티 창을 열어 두세요.')
         for scene in targets:
@@ -336,7 +341,7 @@ class BuildService:
             raise Invalid('확인을 기다리는 장면만 다시 찍을 수 있어요.')
         game = self._game(project)
         if not self.tools.editor_open(str(game)):
-            raise Invalid('유니티에서 게임 프로젝트를 열어 주세요.')
+            raise ToolClosed('유니티에서 게임 프로젝트를 열어 주세요.', 'unity_closed')
         root = self._media_root(project)
         # A scene from before clips followed the lines has a demo made for 8 s: filmed longer, it would stand still.
         seconds = record.get('demoSeconds') or SCENE_CLIP_SECONDS

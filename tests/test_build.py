@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import subprocess
 import tempfile
 import time
@@ -8,17 +9,18 @@ from pathlib import Path
 from studio.ai import AIError
 from studio.build import BuildService, BuildTools
 from studio.gamegit import head, is_clean
-from studio.obs import ObsRecorder
+from studio.obs import ObsAuthError, ObsRecorder
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
+from studio.toolopen import ToolClosed
 
 from studio import ai_router
 
 try:
-    from test_obs import FakeObs
+    from test_obs import FakeObs, refused
     from ai_fixture import legacy_settings
 except ImportError:  # run as tests.test_build
-    from tests.test_obs import FakeObs
+    from tests.test_obs import FakeObs, refused
     from tests.ai_fixture import legacy_settings
 
 
@@ -589,6 +591,39 @@ class BuildFlowTest(unittest.TestCase):
         with self.assertRaises(Invalid) as caught:
             self.service.start(self.pid, {})
         self.assertIn('최소화', str(caught.exception))
+
+    def test_closed_unity_refusals_carry_a_code(self):
+        # The screen answers this code with [유니티 열기]; the sentence stays the one shown before.
+        self.game.editor = False
+        with self.assertRaises(ToolClosed) as caught:
+            self.service.start(self.pid, {})
+        self.assertEqual((str(caught.exception), caught.exception.code), ('유니티에서 게임 프로젝트를 열어 주세요.', 'unity_closed'))
+        self.game.editor = True
+        self.previewed()
+        self.game.editor = False
+        with self.assertRaises(ToolClosed) as caught:
+            self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True})
+        self.assertEqual((str(caught.exception), caught.exception.code), ('유니티에서 게임 프로젝트를 열어 주세요.', 'unity_closed'))
+
+    def test_unreachable_obs_says_closed_only_when_no_obs_runs(self):
+        # The websocket can fail with OBS running (websocket off): then [OBS 열기] would open nothing new.
+        message = 'OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.'
+        for running, code in ((False, 'obs_closed'), (True, None)):
+            with self.subTest(running=running):
+                self.service.tools = dataclasses.replace(self.game.tools(), obs=lambda scene: ObsRecorder(refused, scene),
+                                                         obs_running=lambda: running)
+                with self.assertRaises(Invalid) as caught:
+                    self.service.start(self.pid, {})
+                self.assertEqual((str(caught.exception), getattr(caught.exception, 'code', None)), (message, code))
+
+        def wrong_password():
+            raise RuntimeError('failed to identify client with the server, please check connection settings')
+        self.service.tools = dataclasses.replace(self.game.tools(), obs=lambda scene: ObsRecorder(wrong_password, scene),
+                                                 obs_running=lambda: False)
+        with self.assertRaises(ObsAuthError) as caught:
+            self.service.start(self.pid, {})
+        self.assertIsNone(getattr(caught.exception, 'code', None))
+        self.assertEqual(self.game.prompts, [])
 
     def test_obs_already_recording_is_left_alone(self):
         self.game.obs = FakeObs(recording=True)

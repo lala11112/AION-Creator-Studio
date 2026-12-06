@@ -4,6 +4,7 @@ Game cuts (dev, demo, camera) are built and filmed here by AION. Screen recordin
 the creator's to record on any computer; each gets a shot-list code (S2-C1) to name the file after.
 """
 import re
+import statistics
 import subprocess
 
 from . import ai_router
@@ -74,6 +75,17 @@ def process_running(name):
     except (OSError, subprocess.TimeoutExpired):
         return False
     return name.lower().encode('ascii') in (done.stdout or b'').lower()
+
+
+def scene_time(durations):
+    """How long a scene takes on this PC, from the seconds finished scenes took: None below two scenes. From five on,
+    the shortest and the longest are left out so one odd scene does not stretch the range."""
+    if len(durations) < 2:
+        return None
+    kept = sorted(durations)
+    if len(kept) >= 5:
+        kept = kept[1:-1]
+    return {'low': round(kept[0]), 'high': round(kept[-1]), 'typical': round(statistics.median(kept)), 'count': len(durations)}
 
 
 def python_readiness(studio):

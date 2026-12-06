@@ -13,7 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from . import ai_router, manual
+from . import ai_router, manual, toolopen
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -86,6 +86,7 @@ class Studio:
         self.materials = MaterialsService(self)
         self.assembly = EpisodeAssembler(self)
         self.home = HomeService(self)
+        self.toolopen = toolopen.ToolOpener(self)
 
     def series_setting(self, project, key):
         """The episode's series value; with no series at all (episodes from before series), the old global setting."""
@@ -849,6 +850,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json(app.build.decide(pid, data))
                     if action == 'production-reshoot':
                         return self.json({'job': app.build.reshoot(pid, data)}, 202)
+                    if action == 'tool-open':
+                        # Only which program: the engine finds this game's editor or OBS itself, never a given path.
+                        return self.json(app.toolopen.open(pid, data.get('tool'), self.server.tool_starter))
                     if action == 'line-edit':
                         return self.json(app.lines.edit(pid, data))
                     if action == 'voice-tts':
@@ -883,6 +887,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.file(store.resolve_style_reference(parts[1]))
             if len(parts) == 4 and parts[:2] == ['api', 'exports'] and method == 'GET':
                 return self.file(store.resolve_export(parts[2], parts[3]), query.get('download') == ['1'])
+            if len(parts) == 5 and parts[:2] == ['api', 'exports'] and parts[4] == 'open-folder' and method == 'POST':
+                # The body is dropped unread: only the file the app made for this export is shown in Explorer.
+                self.discard_body()
+                toolopen.reveal_file(store.resolve_export(parts[2], parts[3]), self.server.folder_opener)
+                return self.json({'ok': True})
             if len(parts) >= 3 and parts[:2] == ['api', 'jobs']:
                 if len(parts) == 3 and method == 'GET':
                     return self.json(app.jobs.get(parts[2]))
@@ -996,4 +1005,6 @@ def make_server(studio, port=0, web_root=None):
     server.session_token = secrets.token_urlsafe(32)
     server.web_root = Path(web_root or Path(__file__).resolve().parents[1] / 'web' / 'dist').resolve()
     server.manual_opener = None
+    server.tool_starter = None    # None: toolopen.start_detached
+    server.folder_opener = None   # None: Explorer (toolopen.reveal_file)
     return server

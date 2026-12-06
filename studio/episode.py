@@ -1,6 +1,8 @@
 """One episode's planning flow: topic cards, story recipe, script-and-screen draft, confirmation."""
 import copy
 import json
+import time
+from datetime import datetime
 
 from . import ai_router
 from .ai_router import JOB_PARTS
@@ -8,7 +10,7 @@ from .episode_prompts import (draft_prompt, game_mode, recipe_prompt, sources_fo
                               validated_recipe_suggestion, validated_topics)
 from .capture import unity_project_open, unity_root
 from .materials import for_prompt
-from .production import build_board, needs_game, process_running, python_readiness, readiness
+from .production import build_board, needs_game, process_running, python_readiness, readiness, scene_time
 from .pygame_game import game_folder, game_title, read_game, summaries
 from .recipe import default_recipe, load_library, validate_recipe
 from .series import describe, series_context
@@ -20,6 +22,9 @@ JOBS = ('topic-suggest', 'recipe-suggest', 'episode-draft')
 ACTIONS = ('topic-apply', 'recipe-apply', 'episode-confirm')
 TOPIC_MATERIALS = 20
 DRAFTING = '줄거리를 받는 중이에요. 끝난 뒤에 다시 해 주세요.'
+SCENE_TIME_KEPT = 60          # seconds the scene times are kept before every episode is read again
+SCENE_TIME_COUNT = 10         # the latest finished scenes that make the range
+SCENE_SECONDS = (20, 3 * 3600)  # shorter or longer than this was not a normal run (a crash, a night left open)
 
 
 def refuse_while_drafting(jobs, project_id):
@@ -63,6 +68,9 @@ class EpisodeService:
         self.studio = studio
         # A new topic or mood riding on a running redraft, by project: written with the new scenes, never before.
         self._carry = {}
+        # Scene times by game kind: (read at, value). The board asks every 4 s while it waits for Unity or OBS.
+        self._scene_times = {}
+        self.clock = time.monotonic
 
     def draft_state(self, project_id):
         """The draft job running for this episode and the topic it will bring, for a screen that was opened later;
@@ -107,10 +115,11 @@ class EpisodeService:
         if not episode_of(project)['confirmedAt']:
             raise Invalid('대본·화면을 확정하면 제작 보드가 열려요.')
         series = self.studio.series.of_project(project)
-        if game_kind(series) == 'python':
+        kind = game_kind(series)
+        if kind == 'python':
             return {'board': build_board(project, self.studio.creator_of(project)), 'readiness': python_readiness(self.studio),
                     'gameMode': True, 'gameKind': 'python', 'materials': self.studio.materials.summary(series),
-                    'job': self.studio.build.active_job(project_id)}
+                    'job': self.studio.build.active_job(project_id), 'sceneTime': self.scene_time(kind)}
         game = self.studio.series_setting(project, 'gameProjectPath')
         rows = []
         # Readiness of Unity, OBS, Claude Code and git only matters to a series built around a game.
@@ -120,7 +129,41 @@ class EpisodeService:
                              self.context(project))
         return {'board': build_board(project, self.studio.creator_of(project)), 'readiness': rows,
                 'gameMode': bool(game), 'materials': self.studio.materials.summary(series),
-                'job': self.studio.build.active_job(project_id)}
+                'job': self.studio.build.active_job(project_id), 'sceneTime': self.scene_time(kind)}
+
+    def scene_time(self, kind):
+        """How long scenes of this game kind took on this PC (production.scene_time), kept for a minute."""
+        at = self.clock()
+        kept = self._scene_times.get(kind)
+        if kept and at - kept[0] < SCENE_TIME_KEPT:
+            return kept[1]
+        value = scene_time(self._scene_seconds(kind))
+        self._scene_times[kind] = (at, value)
+        return value
+
+    def _scene_seconds(self, kind):
+        """Seconds of the latest finished scenes (preview or done) in every episode of a series of this kind."""
+        finished = []
+        for summary in self.studio.store.list():
+            try:
+                project = self.studio.store.get(summary['id'])
+            except Invalid:
+                continue
+            if game_kind(self.studio.series.of_project(project)) != kind:
+                continue
+            for record in (((project.get('production') or {}).get('scenes')) or {}).values():
+                if not isinstance(record, dict) or record.get('status') not in ('preview', 'done'):
+                    continue
+                try:
+                    began = datetime.fromisoformat(record['startedAt'])
+                    ended = datetime.fromisoformat(record['finishedAt'])
+                    seconds = (ended - began).total_seconds()
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if SCENE_SECONDS[0] <= seconds <= SCENE_SECONDS[1]:
+                    finished.append((ended.timestamp(), seconds))
+        finished.sort(key=lambda item: item[0], reverse=True)
+        return [seconds for _, seconds in finished[:SCENE_TIME_COUNT]]
 
     def _set(self, project_id, change):
         def apply(project):

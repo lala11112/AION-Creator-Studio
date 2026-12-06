@@ -3,11 +3,12 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from studio import ai_router
 from studio.server import Studio
-from studio.store import Invalid
+from studio.store import DEFAULT_SCENE, Invalid
 from studio.voice import voice_lines
 
 try:
@@ -504,6 +505,71 @@ class EpisodeFlowTest(unittest.TestCase):
         self.choose_ai('claude')
         rows = self.studio.episode.production(self.pid)['readiness']
         self.assertEqual((rows[2]['ok'], rows[2]['message']), (True, 'Claude Code가 준비돼 있어요. 게임은 Claude Code가 고쳐요.'))
+
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc)
+
+
+def took(seconds, status='done', hour=0):
+    """A scene record that started `hour` hours after START and took `seconds`."""
+    began = START + timedelta(hours=hour)
+    return {'status': status, 'startedAt': began.isoformat(), 'finishedAt': (began + timedelta(seconds=seconds)).isoformat()}
+
+
+class SceneTimeTest(unittest.TestCase):
+    """How long scenes took on this PC, by game kind (decision 2 of the 12/7 review)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        (root / 'game').mkdir()
+        self.studio = Studio(root / 'data', ai=FakeAI(), media=FakeMedia(), youtube=FakeYouTube())
+        self.addCleanup(self.studio.jobs.shutdown)
+        self.now = [1000.0]
+        self.studio.episode.clock = lambda: self.now[0]
+        self.unity = self.studio.series.create({'name': '유니티', 'gameProjectPath': str(root / 'game')})['id']
+        self.python = self.studio.series.create({'name': '점프', 'gameKind': 'python'})['id']
+
+    def episode(self, series_id, **records):
+        pid = self.studio.new_project('편', 'script', series_id)['id']
+
+        def apply(project):
+            project['scenes'] = [{**copy.deepcopy(DEFAULT_SCENE), 'id': sid, 'cuts': []} for sid in records]
+            project['episode'] = {**project['episode'], 'confirmedAt': START.isoformat()}
+            project['production'] = {'scenes': records}
+        self.studio.store.mutate(pid, apply)
+        return pid
+
+    def test_no_finished_scene_gives_none(self):
+        pid = self.episode(self.unity, s1=took(480, 'needs_check'), s2={'status': 'running', 'startedAt': START.isoformat()})
+        self.assertIsNone(self.studio.episode.production(pid)['sceneTime'])
+        python = self.episode(self.python)
+        self.assertIsNone(self.studio.episode.production(python)['sceneTime'])
+
+    def test_scenes_of_the_same_kind_count(self):
+        pid = self.episode(self.unity, s1=took(480, 'preview'), s2=took(30000), s3=took(10), s4=took(700, 'needs_check'))
+        self.episode(self.unity, s1=took(960, hour=1), s2={'status': 'done', 'startedAt': START.isoformat()})
+        self.episode(self.python, s1=took(120), s2=took(200, 'preview'))
+        expected = {'low': 480, 'high': 960, 'typical': 720, 'count': 2}
+        self.assertEqual(self.studio.episode.production(pid)['sceneTime'], expected)
+        python = self.episode(self.python)
+        self.assertEqual(self.studio.episode.production(python)['sceneTime'], {'low': 120, 'high': 200, 'typical': 160, 'count': 2})
+
+    def test_only_the_latest_ten_scenes(self):
+        old = self.episode(self.unity, **{f'o{i}': took(3000, hour=i) for i in range(2)})
+        self.episode(self.unity, **{f'n{i}': took(300 + 2 * i, hour=10 + i) for i in range(10)})
+        self.assertEqual(self.studio.episode.production(old)['sceneTime'], {'low': 302, 'high': 316, 'typical': 309, 'count': 10})
+
+    def test_kept_for_a_minute(self):
+        # The board reads production every 4 seconds while it waits for Unity: no full read of every episode each time.
+        pid = self.episode(self.unity, s1=took(480), s2=took(960))
+        first = self.studio.episode.production(pid)['sceneTime']
+        self.episode(self.unity, s1=took(600))
+        self.now[0] += 59
+        self.assertEqual(self.studio.episode.production(pid)['sceneTime'], first)
+        self.now[0] += 2
+        self.assertEqual(self.studio.episode.production(pid)['sceneTime']['count'], 3)
 
 
 if __name__ == '__main__':

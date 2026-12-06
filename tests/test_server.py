@@ -275,6 +275,52 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, json.loads(body)['error']), (400, '설명서 파일을 찾지 못했어요.'))
         self.assertEqual(calls, [])
 
+    def test_tool_open_starts_only_what_the_engine_finds(self):
+        self.assertIsNone(self.server.tool_starter)                 # the real starter unless a test puts in a fake
+        starts = []
+
+        class Loading:                                              # a stand-in for the editor: never a real one in tests
+            def poll(self):
+                return None
+
+        self.server.tool_starter = lambda args, cwd=None: starts.append((args, cwd)) or Loading()
+        game = Path(self.temp.name) / 'game'
+        (game / 'Assets').mkdir(parents=True)
+        sid = self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(game)})['id']
+        pid = self.studio.new_project('편', 'script', sid)['id']
+        self.assertEqual(self.request('POST', f'/api/projects/{pid}/tool-open', {'tool': 'unity'})[0], 401)
+        self.login()
+        editor = Path(self.temp.name) / 'Unity.exe'
+        with patch('studio.toolopen.unity_version', lambda root: '6000.3.22f1'), \
+                patch('studio.toolopen.unity_editor', lambda version: editor):
+            status, _, body = self.request('POST', f'/api/projects/{pid}/tool-open', {'tool': 'unity', 'path': 'C:/x.exe'})
+            self.assertEqual((status, json.loads(body)), (200, {'tool': 'unity', 'state': 'starting'}))
+            self.assertEqual(starts, [([str(editor), '-projectPath', str(game)], None)])
+            status, _, body = self.request('POST', f'/api/projects/{pid}/tool-open', {'tool': 'notepad', 'path': 'C:/x.exe'})
+        self.assertEqual((status, json.loads(body)), (400, {'error': '열 수 없는 프로그램이에요.', 'code': 'tool_unknown'}))
+        self.assertEqual(len(starts), 1)
+        self.assertNotIn('C:/x.exe', json.dumps(starts))
+
+    def test_open_folder_shows_the_finished_file_only(self):
+        self.assertIsNone(self.server.folder_opener)                # Explorer unless a test puts in a fake
+        calls = []
+        self.server.folder_opener = calls.append
+        pid = self.studio.store.create('편', 'script')['id']
+        output = self.studio.store.project_dir(pid) / 'exports' / 'out.mp4'
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b'video')
+        eid = self.studio.store.register_export(pid, output, 6, {}, 1)['id']
+        self.assertEqual(self.request('POST', f'/api/exports/{pid}/{eid}/open-folder', {'path': 'C:/x'})[0], 401)
+        self.login()
+        status, _, body = self.request('POST', f'/api/exports/{pid}/{eid}/open-folder', {'path': 'C:/x'})
+        self.assertEqual((status, json.loads(body)), (200, {'ok': True}))
+        self.assertEqual(calls, [self.studio.store.resolve_export(pid, eid)])
+        missing = self.request('GET', f'/api/exports/{pid}/nobody')
+        status, _, body = self.request('POST', f'/api/exports/{pid}/nobody/open-folder', {'path': 'C:/x'})
+        self.assertEqual((status, body), (missing[0], missing[2]))
+        self.assertEqual(status, 400)
+        self.assertEqual(len(calls), 1)
+
     def test_rejected_request_with_a_body_still_receives_its_403(self):
         # Regression for C-15: the 403 was sent before the body was read, so Windows reset the socket.
         self.login()
