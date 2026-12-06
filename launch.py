@@ -1,19 +1,16 @@
 """Start one local Creator Studio instance on an available loopback port."""
-import argparse
-import json
-import os
-from pathlib import Path
 import sys
-import threading
-import webbrowser
 
 
 def main():
-    # The packaged engine runs a simple game as its own child: no lock, no server, and none of the server's modules are
-    # imported (the runner's guard lets a game import only what is already loaded; its environment has no home folder).
+    # The packaged engine runs a simple game as its own child: no lock, no server, and nothing the dev runner
+    # (-m studio.pygame_runner) does not load either (the runner's guard lets a game import only what is already loaded;
+    # its environment has no home folder). So every other import of this file comes after this branch.
     if sys.argv[1:2] == ['--pyrunner']:
         from studio.pygame_runner import main as run_game
         return run_game(sys.argv[2:])
+    import argparse
+    from pathlib import Path
     from studio.instance import InstanceLock
     parser = argparse.ArgumentParser(description='AION Creator Studio — local mentoring demo')
     parser.add_argument('--data-dir', type=Path, help='App-owned projects and settings folder')
@@ -42,6 +39,10 @@ def main():
 
 
 def run(args, app_root, data_root):
+    import json
+    import os
+    import threading
+    import webbrowser
     from studio.server import Studio, make_server
     from studio.store import atomic_json
     studio = Studio(data_root, media_config=args.media_config)

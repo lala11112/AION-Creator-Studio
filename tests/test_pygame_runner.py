@@ -389,6 +389,25 @@ class FilmTest(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(Path(str(output) + '.part').exists())
 
+    def test_film_refused_without_a_fixed_hash_seed(self):
+        # A child started without PYTHONHASHSEED=0 (as a packaged build without hash_seed=0 would be) may order string
+        # sets differently each run: it must not film, but checking still works (it promises no clip).
+        real = pygame_game._environment
+
+        def unseeded(headless):
+            return {k: v for k, v in real(headless).items() if k != 'PYTHONHASHSEED'}
+
+        output = self.root / 'unseeded.mp4'
+        with mock.patch.object(pygame_game, '_environment', unseeded):
+            result = film_game(self.game, output, MEDIA.ffmpeg, seconds=1)
+            checked = check_game(self.game, seconds=1)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'ffmpeg')
+        self.assertIn('hash seed is not fixed', result['detail'])
+        self.assertFalse(output.exists())
+        self.assertFalse(Path(str(output) + '.part').exists())
+        self.assertTrue(checked['ok'], checked)
+
     def test_bad_ffmpeg_is_reported(self):
         result = film_game(self.game, self.root / 'x.mp4', str(self.root / 'missing-ffmpeg.exe'), seconds=1)
         self.assertEqual(result['error'], 'ffmpeg')

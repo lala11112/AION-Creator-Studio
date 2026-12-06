@@ -233,6 +233,10 @@ def _run(args, result):
     total = args.frames if args.frames is not None else max(1, round(args.seconds * FPS))
     ffmpeg = log = screen = None
     if args.mode == 'film':
+        if sys.flags.hash_randomization:   # string sets could come out in another order: not the same video every time
+            result.update(error='ffmpeg', detail='The hash seed is not fixed (PYTHONHASHSEED=0, or hash_seed=0 in the packaged '
+                                                 'engine), so the same game could film a different video. Nothing was filmed.')
+            return
         log = tempfile.TemporaryFile()
         try:
             ffmpeg = _start_ffmpeg(args.ffmpeg, args.out, log)

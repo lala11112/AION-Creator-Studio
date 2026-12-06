@@ -1,5 +1,8 @@
+import json
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -8,6 +11,7 @@ import launch
 from studio import instance, pygame_game, pygame_runner, server
 
 APP = Path(__file__).resolve().parents[1]
+JUMP = Path(__file__).resolve().parent / 'fixtures' / 'pygame' / 'jump.py'
 
 
 class FrozenRunnerTest(unittest.TestCase):
@@ -39,16 +43,37 @@ class FrozenRunnerTest(unittest.TestCase):
             self.assertEqual(launch.main(), 7)
         self.assertEqual(received, [['check', '--game', 'g', '--seconds', '3']])
 
-    def test_launch_pyrunner_loads_no_server_module(self):
-        # The runner's environment has no home folder (studio.subscriptions needs one at import), and its guard lets a
-        # game import whatever is already loaded: the runner path must not import the server's modules.
-        probe = ('import sys, launch\nfrom studio import pygame_runner\npygame_runner.main = lambda argv: 0\n'
-                 'sys.argv = ["launch.py", "--pyrunner", "check"]\nlaunch.main()\n'
-                 'print(sorted(m for m in sys.modules if m.startswith("studio.")\n'
-                 '             and m not in ("studio.pygame_runner", "studio.pygame_safety")))')
-        done = subprocess.run([sys.executable, '-s', '-B', '-c', probe], cwd=str(APP), env=pygame_game._environment(True),
-                              capture_output=True, text=True, timeout=60, creationflags=pygame_game.NO_WINDOW)
-        self.assertEqual(done.stdout.strip().splitlines()[-1:], ['[]'], done.stderr)
+    def test_launch_pyrunner_loads_no_more_than_the_dev_runner(self):
+        # The guard lets a game import whatever is already loaded, so the packaged path (launch.py --pyrunner) may load
+        # nothing the dev path (-m studio.pygame_runner) does not. Both run the same game; -X importtime lists every
+        # module each one imports. (The runner's environment also has no home folder, which studio.subscriptions needs.)
+        game = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, game, True)
+        shutil.copyfile(JUMP, game / 'game.py')
+
+        def imported(entry):
+            args = ['check', '--game', str(game),'--font', str(pygame_game.FONT), '--seconds', '1']
+            done = subprocess.run([sys.executable, '-s', '-B', '-X', 'importtime', *entry, *args], cwd=str(APP),
+                                  env=pygame_game._environment(True), capture_output=True, text=True, encoding='utf-8',
+                                  errors='replace', timeout=60, creationflags=pygame_game.NO_WINDOW)
+            self.assertTrue(json.loads(done.stdout.strip().splitlines()[-1])['ok'], done.stderr[-2000:])
+            return {line.split('|')[-1].strip() for line in done.stderr.splitlines() if line.startswith('import time:')}
+
+        extra = imported(['launch.py', '--pyrunner']) - imported(['-m', 'studio.pygame_runner'])
+        # studio.pygame_runner: the same module; the dev path runs it as __main__ instead of importing it by name.
+        self.assertEqual(extra - {'studio.pygame_runner'}, set())
+
+    def test_build_script_keeps_the_runner_flags(self):
+        # Without pygame the packaged runner cannot start; without hash_seed=0 (PyInstaller ignores PYTHONHASHSEED) the
+        # packaged form films a different video for the same game and scene.
+        lines = (APP / 'build-desktop.ps1').read_text(encoding='utf-8').splitlines()
+        index = next(i for i, line in enumerate(lines) if '-m PyInstaller' in line)
+        build = lines[index].split()
+        for name in ('pygame', 'studio.pygame_runner', 'studio.pygame_safety', 'math', 'random', 'collections', 'itertools',
+                     'functools', 'heapq', 'bisect', 'colorsys'):
+            self.assertIn(name, [build[i + 1] for i, word in enumerate(build) if word == '--hidden-import'])
+        self.assertIn(['--python-option', 'hash_seed=0'], [build[i:i + 2] for i in range(len(build))])
+        self.assertTrue(lines[index - 1].strip().startswith('#'), 'the build line needs its comment')
 
     def test_requirements_pin_pygame(self):
         for name in ('requirements.txt', 'requirements-desktop-build.txt'):
