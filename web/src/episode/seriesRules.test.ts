@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Summary } from "../types";
 import type { Series, SeriesState } from "./episodeTypes";
-import { activeSeries, episodeStage, episodesOf, materialsLine, seriesOf, seriesSummary, shotListText } from "./seriesRules";
+import {
+  KIND_LABELS, PYTHON_LINE, activeSeries, episodeStage, episodesOf, gameKindOf, isGameSeries, materialsLine, seriesIcon, seriesOf,
+  seriesSaveBody, seriesSummary, shotListText,
+} from "./seriesRules";
 
 const series = (id: string, name: string, game = ""): Series => ({
   id, name, description: "", creatorName: "하이작", gameProjectPath: game, styleDocPath: "", materialsPath: "", mediaRoot: "", obsScene: "",
@@ -24,6 +27,30 @@ describe("series lookup", () => {
     const items = [{ id: "1", seriesId: "b" }, { id: "2", seriesId: null }, { id: "3" }, { id: "4", seriesId: "a" }];
     expect(episodesOf(items, state, "b").map((p) => p.id)).toEqual(["1"]);
     expect(episodesOf(items, state, "a").map((p) => p.id)).toEqual(["2", "3", "4"]);
+  });
+});
+
+describe("game kind", () => {
+  it("reads a game folder as unity, the python kind as python, anything else as none", () => {
+    expect(gameKindOf({ gameProjectPath: "C:/game" })).toBe("unity");
+    expect(gameKindOf({ gameProjectPath: "C:/game", gameKind: "python" })).toBe("unity");
+    expect(gameKindOf({ gameProjectPath: "", gameKind: "python" })).toBe("python");
+    expect(gameKindOf({ gameProjectPath: "", gameKind: "unity" })).toBe("");
+    expect(gameKindOf({ gameProjectPath: "" })).toBe("");
+    expect(gameKindOf(null)).toBe("");
+    expect([isGameSeries({ gameProjectPath: "", gameKind: "python" }), isGameSeries({ gameProjectPath: "" })]).toEqual([true, false]);
+    expect(seriesIcon({ gameProjectPath: "", gameKind: "python" })).toBe("🎮");
+  });
+  it("always saves the kind, and a folder only for Unity", () => {
+    const fields = { name: "점프", gameProjectPath: "C:/game", obsScene: "AION 개발 녹화" };
+    // python → unity: the kind goes with the folder, or the engine would keep "python" and clear the folder
+    expect(seriesSaveBody(fields, "unity")).toEqual({ ...fields, gameKind: "unity" });
+    expect(seriesSaveBody(fields, "python")).toEqual({ name: "점프", gameKind: "python", gameProjectPath: "", obsScene: "" });
+    expect(seriesSaveBody(fields, "")).toEqual({ name: "점프", gameKind: "", gameProjectPath: "", obsScene: "" });
+  });
+  it("정해 둔 글", () => {
+    expect(KIND_LABELS).toEqual({ "": "게임 없음", python: "간단한 게임(파이썬)", unity: "유니티 게임" });
+    expect(PYTHON_LINE).toBe("AI가 간단한 게임을 만들고, 앱이 자동으로 찍어요. 유니티와 OBS가 필요 없어요.");
   });
 });
 

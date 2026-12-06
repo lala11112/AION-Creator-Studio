@@ -3,13 +3,16 @@ import json
 import os
 import re
 import shutil
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from .capture import DEMO_MENU_PREFIX, submit_capture, unity_project_open, unity_root, wait_capture
-from .series_store import LIMITS, clean_series
+from .pygame_game import GAME_FILE, film_game, game_folder, play_game
+from .pygame_prompts import scene_payload
+from .series_store import LIMITS, clean_series, game_kind
 from .store import Invalid, atomic_json, identifier, now
 
 PACKAGE_JSON = Path('Packages') / 'com.haijak.aion-capture' / 'package.json'
@@ -18,6 +21,7 @@ CLIP_NAME = re.compile(r'clip-(\d{8}-\d{6}(?:-\d+)?)\.mp4')
 DESCRIPTION = '게임을 만드는 과정을 한 편씩 영상으로 남겨요.'
 NOT_UNITY = '유니티 게임 폴더가 아니에요. Assets 폴더가 있는 곳을 골라 주세요.'
 NETWORK = ('\\\\', '//')
+NO_GAME = '아직 만든 게임이 없어요'
 
 
 @dataclass
@@ -26,6 +30,8 @@ class HomeTools:
     submit_capture: Callable = submit_capture
     wait: Callable = wait_capture
     editor_open: Callable = field(default=lambda game: unity_project_open(unity_root(game)))
+    film: Callable = film_game
+    play: Callable = play_game
 
 
 def local_dir(path):
@@ -129,6 +135,8 @@ class HomeService:
         self.studio = studio
         self.tools = tools or HomeTools()
         self.clip_jobs = {}  # series id -> the id of its latest home clip job
+        self.window = None  # the play window last opened (a Python game), so a second press does not open another
+        self.play_lock = threading.Lock()
 
     def _folder(self, series_id):
         return self.studio.root / 'home' / identifier(series_id)
@@ -169,6 +177,8 @@ class HomeService:
         """Start filming a series' home clip. What would only fail minutes later is refused here, before anything runs."""
         data = data if isinstance(data, dict) else {}
         series = self.studio.series.get(data.get('seriesId'))
+        if game_kind(series) == 'python':
+            return self._start_python_clip(series)
         game = series.get('gameProjectPath')
         if not local_dir(game):
             raise Invalid('게임 폴더를 찾지 못했어요')
@@ -206,6 +216,54 @@ class HomeService:
                 pass
             raise
         return self._hang(output, bool(result.get('uiHidden')), menu)
+
+    def _python_game(self, series):
+        """A Python series' game folder, once the AI has written its game file."""
+        folder = game_folder(self.studio.root, series['id'])
+        if not (folder / GAME_FILE).is_file():
+            raise Invalid(NO_GAME)
+        return folder
+
+    def _start_python_clip(self, series):
+        """A Python series' home clip: the runner films the game's own demo, with no window, Unity or OBS."""
+        folder = self._python_game(series)
+        if self.studio.build._busy():
+            raise Invalid('지금은 다른 촬영 중이에요')
+        job = self.studio.jobs.submit('home-clip', lambda progress, cancel: self._shoot_python(series, folder, cancel), None,
+                                      'game')
+        self.clip_jobs[series['id']] = job['id']
+        return {'job': job}
+
+    def _shoot_python(self, series, folder, cancel):
+        output = self._new_file(series['id'])
+        result = self.tools.film(folder, output, self.studio.media.ffmpeg, None, CLIP_SECONDS, seed=0, cancel=cancel)
+        if not result.get('ok') or not output.is_file():
+            output.unlink(missing_ok=True)
+            raise Invalid('내 게임을 찍지 못했어요.')
+        return self._hang(output, False, '')
+
+    def play(self, series_id, data):
+        """Open a Python series' game in its own window, played with the real keyboard. Only when pressed; one at a time.
+        With a projectId and sceneId the game starts where that scene was filmed, with the same seed."""
+        data = data if isinstance(data, dict) else {}
+        series = self.studio.series.get(series_id)
+        if game_kind(series) != 'python':
+            raise Invalid('간단한 게임 시리즈에서만 해 볼 수 있어요.')
+        folder = self._python_game(series)
+        scene, seed = None, 0
+        if data.get('projectId') or data.get('sceneId'):
+            project = self.studio.store.get(data.get('projectId'))
+            index = next((i for i, s in enumerate(project.get('scenes') or []) if s['id'] == data.get('sceneId')), None)
+            if index is None or (self.studio.series.of_project(project) or {}).get('id') != series['id']:
+                raise Invalid('장면을 찾지 못했어요.')
+            record = ((project.get('production') or {}).get('scenes') or {}).get(data['sceneId']) or {}
+            seconds = record.get('demoSeconds') or self.studio.assembly.capture_seconds(project, data['sceneId'])
+            scene, seed = scene_payload(project, data['sceneId'], seconds), index + 1
+        with self.play_lock:  # a double press must not open two windows
+            if self.window is not None and self.window.poll() is None:
+                raise Invalid('게임 창이 이미 열려 있어요')
+            self.window = self.tools.play(folder, scene, seed=seed)
+        return {'ok': True}
 
     def _new_file(self, series_id):
         """Where the series' next clip is written: never the name of a clip in place."""
@@ -266,9 +324,15 @@ class HomeService:
         series = self.studio.series.state()
         active = next((s for s in series['items'] if s['id'] == series['activeId']), None)
         game = None
-        if active and active.get('gameProjectPath'):
+        kind = game_kind(active)
+        if kind == 'python':
+            # No folder or capture package to look for: the app's own runner films and plays the game.
+            has_game = (game_folder(self.studio.root, active['id']) / GAME_FILE).is_file()
+            game = {'seriesId': active['id'], 'kind': kind, 'hasGame': has_game, 'folderOk': True, 'packageOk': True,
+                    'clip': self._clip(active['id']), 'job': self._job(active['id'])}
+        elif kind == 'unity':
             folder_ok = local_dir(active['gameProjectPath'])
-            game = {'seriesId': active['id'], 'folderOk': folder_ok,
+            game = {'seriesId': active['id'], 'kind': kind, 'folderOk': folder_ok,
                     'packageOk': folder_ok and (unity_root(active['gameProjectPath']) / PACKAGE_JSON).is_file(),
                     'clip': self._clip(active['id']), 'job': self._job(active['id'])}
         return {'series': series, 'projects': self.studio.store.list(), 'game': game}

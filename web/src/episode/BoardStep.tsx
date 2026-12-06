@@ -6,8 +6,8 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems, recordOf,
-  reshootChoice, sceneDetails, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
+  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems,
+  recordOf, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
 } from "./productionRules";
 import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
@@ -149,6 +149,17 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       setBusy(false);
     }
   }
+  /** Open a Python game in its own window, where this scene was filmed. Only this press opens it. */
+  async function tryIt(sceneId: string) {
+    const series = context.currentSeries;
+    if (!series) return;
+    setError("");
+    try {
+      await api(`/api/series/${encodeURIComponent(series.id)}/play`, "POST", { projectId: project.id, sceneId });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function stop() {
     if (job) await api(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, "POST", {}).catch(() => undefined);
   }
@@ -184,13 +195,15 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const accept = (id: string) => decide(id, "accept", isLastScene(project, id) ? (updated) => context.go("voice", updated) : start);
   const hasFiles = cuts.some((c) => c.kind === "file");
   const problems = readinessProblems(production.readiness, project);
+  const python = production.gameKind === "python";
+  const links = record ? sceneLinks(python ? "python" : "unity", record) : null;
 
   return (
     <main className="ep-page narrow">
       {board.state === "running" && job && (
         <StepHero compact mood="fixing" title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
           <JobProgress job={job.view} />
-          <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>
+          {!python && <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>}
           <button className="ep-link" onClick={stop}>■ 멈추기</button>
           {problem}
         </StepHero>
@@ -231,7 +244,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
             ? <div className="ep-links"><button className="ep-link" onClick={stop}>■ 멈추기</button></div>
             : (
               <div className="ep-links">
-                {record.clip && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
+                {links?.tryIt && <button className="ep-link" disabled={busy} onClick={() => void tryIt(scene.id)}>{TRY_LABEL}</button>}
+                {record.clip && links?.reshoot && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
                 {!redoOpen && <button className="ep-link" disabled={busy} onClick={() => setRedoOpen(true)}>다시 만들기</button>}
                 <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>{undoLabel(record)}</button>
               </div>
@@ -241,11 +255,15 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
 
       {board.state === "failed" && scene && record && (
         <StepHero compact mood="oops" title={`장면 ${board.number}에서 멈췄어요`}>
-          <div className="ep-error">{record.error}</div>
+          <div className="ep-error">{python ? PY_FAILED : record.error}</div>
+          {python && record.detail && <details className="ep-muted"><summary>자세히</summary>
+            <pre style={{ whiteSpace: "pre-wrap", maxHeight: 240, overflow: "auto" }}>{record.detail}</pre></details>}
           <div className="ep-ask ep-wide">{noteInput}</div>
           {problem}
           <div className="ep-go">
-            <button className="ep-btn big cta" disabled={busy} onClick={() => (note.trim() ? decide(scene.id, "redo", start) : start())}>다시 시도 <Arrow /></button>
+            <button className="ep-btn big cta" disabled={busy} onClick={() => (note.trim() ? decide(scene.id, "redo", start) : start())}>
+              {python ? "다시 만들기" : "다시 시도"} <Arrow />
+            </button>
           </div>
           <div className="ep-links">
             <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>이 장면 건너뛰기</button>

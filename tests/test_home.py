@@ -10,8 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from studio.home import HomeTools, local_dir, pick_demo, recorded_demo_menus, series_name
+from studio.pygame_game import game_folder
 from studio.server import Studio
-from studio.store import Invalid
+from studio.store import DEFAULT_SCENE, Invalid
 
 
 class FakeAI:
@@ -65,7 +66,8 @@ class HomeStateTest(Base):
         sid = self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(self.unity_game('G'))})['id']
         pid = self.studio.new_project('새 편', 'script')['id']
         state = self.studio.home.state()
-        self.assertEqual(state['game'], {'seriesId': sid, 'folderOk': True, 'packageOk': True, 'clip': None, 'job': None})
+        self.assertEqual(state['game'], {'seriesId': sid, 'kind': 'unity', 'folderOk': True, 'packageOk': True, 'clip': None,
+                                         'job': None})
         self.assertEqual([p['id'] for p in state['projects']], [pid])
 
     def test_state_without_capture_package(self):
@@ -87,7 +89,7 @@ class HomeStateTest(Base):
     def test_missing_or_network_game_folder(self):                 # Review Focus 1
         sid = self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(self.root / 'gone')})['id']
         self.assertEqual(self.studio.home.state()['game'],
-                         {'seriesId': sid, 'folderOk': False, 'packageOk': False, 'clip': None, 'job': None})
+                         {'seriesId': sid, 'kind': 'unity', 'folderOk': False, 'packageOk': False, 'clip': None, 'job': None})
         # A network path is refused by its spelling alone: opening \\host makes Windows sign in to that host.
         with patch.object(Path, 'is_dir', side_effect=AssertionError('네트워크 경로를 열어 봤다')):
             self.assertFalse(local_dir(r'\\server\share\game'))
@@ -385,6 +387,121 @@ class ClipTest(Base):
         self.result_extra = {}                                     # uiHidden이 없는 결과
         self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
         self.assertIs(self.studio.home.state()['game']['clip']['uiHidden'], False)
+
+    def test_unity_home_unchanged(self):
+        """A Unity series' home only gains its kind; the clip still goes through Unity and never through the runner."""
+        self.studio.home.tools.film = lambda *a, **k: self.fail('유니티 시리즈가 러너로 찍었다')
+        self.studio.home.tools.play = lambda *a, **k: self.fail('유니티 시리즈가 해보기 창을 열었다')
+        self.assertEqual(self.studio.home.state()['game'],
+                         {'seriesId': self.sid, 'kind': 'unity', 'folderOk': True, 'packageOk': True, 'clip': None, 'job': None})
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        self.assertEqual(len(self.requests), 1)
+        with self.assertRaises(Invalid):
+            self.studio.home.play(self.sid, {})
+
+
+class FakeWindow:
+    """A play window that stays open until closed."""
+    def __init__(self):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+
+class PythonHomeTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.sid = self.studio.series.create({'name': '점프 게임', 'gameKind': 'python'})['id']
+        self.folder = game_folder(self.studio.root, self.sid)
+        self.films, self.plays, self.ok = [], [], True
+        never = lambda *a, **k: self.fail('파이썬 시리즈가 유니티를 불렀다')
+        self.studio.home.tools = HomeTools(submit_capture=never, wait=never, editor_open=never, film=self.film, play=self.play)
+
+    def film(self, folder, output, ffmpeg, scene=None, seconds=8, seed=0, cancel=None):
+        self.films.append({'folder': Path(folder), 'ffmpeg': ffmpeg, 'scene': scene, 'seconds': seconds, 'seed': seed})
+        if not self.ok:
+            return {'ok': False, 'error': 'crashed', 'output': ''}
+        Path(output).write_bytes(b'py clip')
+        return {'ok': True, 'output': str(output), 'frames': 480}
+
+    def play(self, folder, scene=None, seed=0):
+        self.plays.append({'folder': Path(folder), 'scene': scene, 'seed': seed})
+        return FakeWindow()
+
+    def make_game(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / 'game.py').write_text('TITLE = "점프"\n', encoding='utf-8')
+
+    def done(self, job, status='succeeded'):
+        return ClipTest.done(self, job, status)
+
+    def test_python_home_state(self):
+        expected = {'seriesId': self.sid, 'kind': 'python', 'hasGame': False, 'folderOk': True, 'packageOk': True,
+                    'clip': None, 'job': None}
+        self.assertEqual(self.studio.home.state()['game'], expected)
+        self.make_game()
+        self.assertEqual(self.studio.home.state()['game'], {**expected, 'hasGame': True})
+
+    def test_python_clip_needs_a_game(self):
+        with self.assertRaisesRegex(Invalid, '아직 만든 게임이 없어요'):
+            self.studio.home.start_clip({'seriesId': self.sid})
+        self.make_game()
+        release = threading.Event()
+        other = self.studio.jobs.submit('production-start', lambda progress, cancel: release.wait(5), 'p1', 'game')
+        try:
+            with self.assertRaisesRegex(Invalid, '지금은 다른 촬영 중이에요'):
+                self.studio.home.start_clip({'seriesId': self.sid})
+        finally:
+            release.set()
+            self.done(other)
+        self.assertEqual(self.films, [])
+
+    def test_python_clip_films_with_runner(self):
+        self.make_game()
+        self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'])
+        self.assertEqual(self.films, [{'folder': self.folder, 'ffmpeg': self.studio.media.ffmpeg, 'scene': None, 'seconds': 8,
+                                       'seed': 0}])
+        clip = self.studio.home.state()['game']['clip']
+        self.assertEqual((clip['uiHidden'], clip['demoMenu']), (False, ''))
+        self.assertEqual(self.studio.home.clip_path(self.sid).read_bytes(), b'py clip')
+        self.ok = False
+        failed = self.done(self.studio.home.start_clip({'seriesId': self.sid})['job'], 'failed')
+        self.assertEqual(failed['error'], '내 게임을 찍지 못했어요.')
+        self.assertEqual(self.studio.home.clip_path(self.sid).read_bytes(), b'py clip')      # the clip before stays
+
+    def test_play_refuses_without_game_and_twice(self):
+        with self.assertRaisesRegex(Invalid, '아직 만든 게임이 없어요'):
+            self.studio.home.play(self.sid, {})
+        self.make_game()
+        self.assertEqual(self.studio.home.play(self.sid, {}), {'ok': True})
+        with self.assertRaisesRegex(Invalid, '게임 창이 이미 열려 있어요'):
+            self.studio.home.play(self.sid, {})
+        self.studio.home.window.code = 0                                    # the player closed the window
+        self.assertEqual(self.studio.home.play(self.sid, {}), {'ok': True})
+        self.assertEqual(self.plays, [{'folder': self.folder, 'scene': None, 'seed': 0}] * 2)
+        plain = self.studio.series.create({'name': '수업 기록'})['id']
+        for series_id in (plain, 'nobody'):
+            with self.assertRaises(Invalid, msg=series_id):
+                self.studio.home.play(series_id, {})
+        self.assertEqual(len(self.plays), 2)
+
+    def test_play_passes_scene_payload(self):
+        self.make_game()
+        pid = self.studio.new_project('편', 'script', self.sid)['id']
+        scenes = [{**DEFAULT_SCENE, 'id': 's1', 'title': '시작', 'cuts': []},
+                  {**DEFAULT_SCENE, 'id': 's2', 'title': '점프', 'cuts': [{'id': 'c1', 'source': 'demo', 'content': '높이 뛴다'}]}]
+        self.studio.store.mutate(pid, lambda p: p.update(scenes=scenes, production={'scenes': {'s2': {'demoSeconds': 12}}}))
+        self.studio.home.play(self.sid, {'projectId': pid, 'sceneId': 's2'})
+        self.assertEqual(self.plays[-1]['scene'], {'number': 2, 'title': '점프', 'show': '높이 뛴다', 'seconds': 12})
+        self.assertEqual(self.plays[-1]['seed'], 2)                          # the seed the scene was filmed with
+        self.studio.home.window.code = 0
+        other = self.studio.series.create({'name': '다른 게임', 'gameKind': 'python'})['id']
+        stranger = self.studio.new_project('남의 편', 'script', other)['id']
+        for data in ({'projectId': pid, 'sceneId': 'gone'}, {'projectId': stranger, 'sceneId': 's1'}):
+            with self.assertRaises(Invalid, msg=data):
+                self.studio.home.play(self.sid, data)
+        self.assertEqual(len(self.plays), 1)
 
 
 if __name__ == '__main__':

@@ -12,8 +12,29 @@ export function seriesOf(state: SeriesState, seriesId?: string | null): Series |
 export const activeSeries = (state: SeriesState): Series | null =>
   state.items.find((s) => s.id === state.activeId) ?? state.items[0] ?? null;
 
+export type GameKind = "" | "python" | "unity";
+
+/** Same rule as studio/series_store.py game_kind: a game folder makes a Unity series (also one from before gameKind). */
+export function gameKindOf(series: Pick<Series, "gameProjectPath" | "gameKind"> | null | undefined): GameKind {
+  if (series?.gameProjectPath) return "unity";
+  return series?.gameKind === "python" ? "python" : "";
+}
+
+/** A series whose episodes make a game (Unity or the simple Python game): the TV home and the AI's game work. */
+export const isGameSeries = (series: Pick<Series, "gameProjectPath" | "gameKind"> | null | undefined) => gameKindOf(series) !== "";
+
+export const KIND_LABELS: Record<GameKind, string> = { "": "게임 없음", python: "간단한 게임(파이썬)", unity: "유니티 게임" };
+export const PYTHON_LINE = "AI가 간단한 게임을 만들고, 앱이 자동으로 찍어요. 유니티와 OBS가 필요 없어요.";
+
+/** What SeriesSettings saves: the kind always goes along (the engine keeps a stored "python" otherwise and would clear
+ *  a newly chosen folder), and only a Unity series keeps its game folder and OBS scene. */
+export function seriesSaveBody<T extends Pick<Series, "gameProjectPath" | "obsScene">>(fields: T, kind: GameKind) {
+  const unity = kind === "unity";
+  return { ...fields, gameKind: kind, gameProjectPath: unity ? fields.gameProjectPath : "", obsScene: unity ? fields.obsScene : "" };
+}
+
 /** A series with a game, or one without. */
-export const seriesIcon = (series: Pick<Series, "gameProjectPath">) => (series.gameProjectPath ? "🎮" : "🎬");
+export const seriesIcon = (series: Pick<Series, "gameProjectPath" | "gameKind">) => (isGameSeries(series) ? "🎮" : "🎬");
 
 /** Episodes of one series; one without a series id belongs to the default series. */
 export function episodesOf<T extends { seriesId?: string | null }>(items: T[], state: SeriesState, seriesId: string): T[] {

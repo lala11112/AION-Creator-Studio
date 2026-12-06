@@ -5,6 +5,7 @@ import { episodeOf } from "./episodeSteps";
 import JobProgress from "./JobProgress";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import StepHero, { Arrow } from "./ui/StepHero";
+import { isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 const WORKLOAD = { small: "가볍게", medium: "보통", large: "넉넉히" } as const;
@@ -16,7 +17,7 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
   const [custom, setCustom] = useState(episode.topic?.custom ? episode.topic.title : "");
   const thinking = job.busy === "topic-suggest";
   const cards = episode.topicCandidates;
-  const gameMode = !!context.currentSeries?.gameProjectPath;
+  const gameMode = isGameSeries(context.currentSeries);
 
   /** Typing a topic and picking a card do the same: keep the topic and start the outline. */
   async function receive(topic: { custom: string } | { candidateId: string }) {

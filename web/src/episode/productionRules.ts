@@ -1,4 +1,5 @@
 import type { EpisodeProject, EpisodeScene, SceneBuild, SceneStatus } from "./episodeTypes";
+import type { GameKind } from "./seriesRules";
 
 const BUILD_SOURCES = ["dev", "demo", "camera"];
 const OPEN: SceneStatus[] = ["waiting", "running", "interrupted", "needs_check"];
@@ -91,6 +92,17 @@ export const uiNotice = (record: SceneBuild) => (record.clip && !record.clip.uiH
 export function reshootChoice(record: SceneBuild): { label: string; showUi: boolean } {
   if (!record.clip) return { label: "다시 찍기", showUi: !!record.showUi };
   return record.clip.uiHidden ? { label: "글자 넣어 다시 찍기", showUi: true } : { label: "글자 빼고 다시 찍기", showUi: false };
+}
+
+export const TRY_LABEL = "▶ 직접 해보기";
+/** A stopped Python scene says only this; the runner's own text waits behind "자세히". */
+export const PY_FAILED = "게임이 실행되지 않았어요.";
+
+/** The quiet links under a scene clip. A Python game has no text layer to film with or without, and the same file
+ *  always films the same clip: it is filmed again only after filming failed, and a filmed scene can be played. */
+export function sceneLinks(kind: GameKind, record: SceneBuild): { reshoot: boolean; tryIt: boolean } {
+  if (kind === "python") return { reshoot: !record.clip, tryIt: !!record.clip };
+  return { reshoot: !!record.clip, tryIt: false };
 }
 
 /** The scene list's own line while it is folded: how many scenes, and how many of the AI's are made. */

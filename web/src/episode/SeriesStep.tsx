@@ -6,7 +6,7 @@ import EpisodeShelf from "./EpisodeShelf";
 import { episodeOf, firstOpenStep } from "./episodeSteps";
 import type { SeriesOverview } from "./episodeTypes";
 import Mascot, { type Mood } from "./Mascot";
-import { activeSeries, episodeStage, episodesOf, materialsLine, seriesSummary } from "./seriesRules";
+import { activeSeries, episodeStage, episodesOf, isGameSeries, materialsLine, seriesSummary } from "./seriesRules";
 import Bubble from "./ui/Bubble";
 import Disclosure from "./ui/Disclosure";
 import { Arrow, MascotScene, Mini } from "./ui/StepHero";
@@ -48,7 +48,7 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
   }
 
   const info = overview?.context?.series?.id === series.id ? overview.context : null;
-  const gameMode = !!series.gameProjectPath;
+  const gameMode = isGameSeries(series);
   const lines = gameMode && info ? seriesSummary(info.game.status) : [];
   const own = episodesOf(episodes ?? [], state, series.id);
   const current = episodeOf(context.project).topic;

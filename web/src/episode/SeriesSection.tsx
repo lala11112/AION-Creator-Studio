@@ -1,12 +1,13 @@
 import type { Series, SeriesState } from "./episodeTypes";
-import { BUTTON } from "./homeRules";
+import { BUTTON, PY_COPY } from "./homeRules";
 import { seriesIcon } from "./seriesRules";
 
 /** Everything about series, at the top of the settings dialog: what needs a look, which series is in use, and the
  *  three things one can do about series. The caller closes the dialog before it acts. */
-export default function SeriesSection({ series, current, warnings, onSwitch, onEdit, onConnectGame, onNewPlain }: {
+export default function SeriesSection({ series, current, warnings, onSwitch, onEdit, onConnectGame, onNewPlain, onNewPython }: {
   series: SeriesState; current: Series | null; warnings: string[];
   onSwitch: (id: string) => void; onEdit: (series: Series) => void; onConnectGame: () => void; onNewPlain: () => void;
+  onNewPython: () => void;
 }) {
   return (
     <section className="ep-series-sect" aria-label="시리즈">
@@ -31,6 +32,7 @@ export default function SeriesSection({ series, current, warnings, onSwitch, onE
         {/* With no game connected yet this is the home button's own action, so it carries the same name. */}
         <button className="ep-btn ghost" onClick={onConnectGame}>{series.items.some((s) => s.gameProjectPath) ? "다른 게임 연결하기" : BUTTON.connect}</button>
         <button className="ep-btn ghost" onClick={onNewPlain}>게임 없이 시리즈 만들기</button>
+        <button className="ep-btn ghost" onClick={onNewPython}>{PY_COPY.settings}</button>
       </div>
     </section>
   );

@@ -11,6 +11,7 @@ import { redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
 import { Arrow, Mini } from "./ui/StepHero";
+import { isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 export const SOURCES: { id: CutSource; icon: string; label: string; game?: boolean }[] = [
@@ -72,7 +73,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
     return () => context.setLeaveGuard(null);
   }, []);
   if (!edit) return null;
-  const gameMode = !!context.currentSeries?.gameProjectPath;
+  const gameMode = isGameSeries(context.currentSeries);
   const creator = context.currentSeries?.creatorName || "하이작";
   const episode = episodeOf(edit);
   const scenes = edit.scenes;

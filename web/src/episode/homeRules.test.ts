@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Summary } from "../types";
 import type { Series, SeriesOverview, SeriesState } from "./episodeTypes";
-import { BUTTON, HOME_COPY, extraLine, firstSentence, homeAction, seriesWarnings, shotEnd, tvView } from "./homeRules";
+import { BUTTON, HOME_COPY, PY_COPY, extraLine, firstSentence, homeAction, seriesWarnings, shotEnd, tvView } from "./homeRules";
 
 const series = (id: string, game = ""): Series => ({
   id, name: id, description: "", creatorName: "하이작", gameProjectPath: game, styleDocPath: "", materialsPath: "", mediaRoot: "", obsScene: "",
@@ -30,15 +30,28 @@ describe("home screen rules", () => {
   it("TV", () => {
     const game = { seriesId: "g", folderOk: true, packageOk: true, clip: null, job: null };
     const clip = { url: "/c", capturedAt: "", uiHidden: true, demoMenu: "" };
-    expect(tvView({ kind: "connect" }, null, { kind: "idle" })).toEqual({ text: "내 게임이 여기에 나와요", button: null });
-    expect(tvView({ kind: "new" }, game, { kind: "idle" })).toEqual({ text: "내 게임이 여기에 나와요", button: "내 게임 찍기" });
-    expect(tvView({ kind: "new" }, { ...game, packageOk: false }, { kind: "idle" })).toEqual({ text: "이 게임에는 아직 촬영 도구가 없어요", button: null });
-    expect(tvView({ kind: "new" }, { ...game, clip }, { kind: "idle" })).toEqual({ text: null, button: null });
-    expect(tvView({ kind: "new" }, { ...game, clip }, { kind: "shooting" })).toEqual({ text: "내 게임을 찍고 있어요…", button: null });
-    expect(tvView({ kind: "new" }, game, { kind: "rejected", text: "유니티에서 게임을 열어 주세요" })).toEqual({ text: "유니티에서 게임을 열어 주세요", button: "내 게임 찍기" });
+    expect(tvView({ kind: "connect" }, null, { kind: "idle" })).toEqual({ text: "내 게임이 여기에 나와요", button: null, play: false });
+    expect(tvView({ kind: "new" }, game, { kind: "idle" })).toEqual({ text: "내 게임이 여기에 나와요", button: "내 게임 찍기", play: false });
+    expect(tvView({ kind: "new" }, { ...game, packageOk: false }, { kind: "idle" })).toEqual({ text: "이 게임에는 아직 촬영 도구가 없어요", button: null, play: false });
+    expect(tvView({ kind: "new" }, { ...game, clip }, { kind: "idle" })).toEqual({ text: null, button: null, play: false });
+    expect(tvView({ kind: "new" }, { ...game, kind: "unity", clip }, { kind: "idle" }).play).toBe(false);
+    expect(tvView({ kind: "new" }, { ...game, clip }, { kind: "shooting" })).toEqual({ text: "내 게임을 찍고 있어요…", button: null, play: false });
+    expect(tvView({ kind: "new" }, game, { kind: "rejected", text: "유니티에서 게임을 열어 주세요" })).toEqual({ text: "유니티에서 게임을 열어 주세요", button: "내 게임 찍기", play: false });
     expect(tvView({ kind: "new" }, game, { kind: "failed", text: "내 게임을 찍지 못했어요." }).button).toBe("다시 찍기");
     expect(tvView({ kind: "new" }, { ...game, folderOk: false }, { kind: "idle" }).button).toBeNull();
     expect(tvView({ kind: "new" }, { ...game, folderOk: false }, { kind: "failed", text: "내 게임을 찍지 못했어요." }).button).toBeNull();
+  });
+  it("간단한 게임(파이썬) 시리즈", () => {
+    const py = state("py", { ...series("py"), gameKind: "python" });
+    expect(homeAction(py, [])).toEqual({ kind: "new" });
+    expect(homeAction(py, [ep("wip", "2026-12-03T00:00:00Z", "점프", 0, "py")])).toEqual({ kind: "resume", id: "wip", title: "점프" });
+    const game = { seriesId: "py", kind: "python" as const, hasGame: false, folderOk: true, packageOk: true, clip: null, job: null };
+    const clip = { url: "/c", capturedAt: "", uiHidden: false, demoMenu: "" };
+    expect(tvView({ kind: "new" }, game, { kind: "idle" })).toEqual({ text: "내 게임이 여기에 나와요", button: null, play: false });
+    expect(tvView({ kind: "new" }, { ...game, hasGame: true }, { kind: "idle" })).toEqual({ text: "내 게임이 여기에 나와요", button: "내 게임 찍기", play: false });
+    expect(tvView({ kind: "new" }, { ...game, hasGame: true, clip }, { kind: "idle" })).toEqual({ text: null, button: null, play: true });
+    expect(tvView({ kind: "new" }, { ...game, hasGame: true, clip }, { kind: "shooting" }).play).toBe(false);
+    expect(PY_COPY).toEqual({ link: "유니티 없이 간단한 게임 만들기", settings: "간단한 게임 만들기", play: "▶ 해보기" });
   });
   it("촬영이 끝난 뒤의 TV", () => {
     expect(shotEnd({ status: "succeeded" }, false)).toEqual({ phase: { kind: "idle" }, fresh: true });

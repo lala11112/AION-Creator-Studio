@@ -91,6 +91,12 @@ export function useHome(key: string, onConnected: (next: HomeState) => void): { 
     }
   }
 
+  /** Open the Python game in its own window; a refusal (no game yet, a window already open) is thrown to the caller. */
+  async function play() {
+    const game = home?.game;
+    if (game) await api(`/api/series/${encodeURIComponent(game.seriesId)}/play`, "POST", {});
+  }
+
   async function connect(path?: string) {
     let folder = path;
     if (folder === undefined) {
@@ -115,7 +121,7 @@ export function useHome(key: string, onConnected: (next: HomeState) => void): { 
   const warnings = seriesWarnings(overview, home?.series.activeId ?? null);
   const mine = shot && shot.seriesId === home?.game?.seriesId ? shot : null;
   return {
-    h: home ? { home, refresh, connectError, askPath, connect, warnings, phase: mine?.phase ?? IDLE, fresh: mine?.fresh ?? false, shoot } : null,
+    h: home ? { home, refresh, connectError, askPath, connect, warnings, phase: mine?.phase ?? IDLE, fresh: mine?.fresh ?? false, shoot, play } : null,
     error,
   };
 }

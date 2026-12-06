@@ -1,6 +1,6 @@
 import type { Job, Summary } from "../types";
 import type { HomeGame, SeriesOverview, SeriesState, TvPhase } from "./episodeTypes";
-import { activeSeries, episodesOf } from "./seriesRules";
+import { activeSeries, episodesOf, isGameSeries } from "./seriesRules";
 
 /** Every word the home screen shows above "지난 편". Five chunks at most are on screen at once. */
 export const HOME_COPY = {
@@ -12,6 +12,8 @@ export const HOME_COPY = {
   folder: "게임 폴더를 찾지 못했어요",
 };
 export const BUTTON = { connect: "내 게임 연결하기", new: "이번 편 만들기", reuse: "이번 편 만들기", resume: "만들던 편 이어서" };
+/** The simple Python game: the quiet link under [내 게임 연결하기], the settings button, the TV's play button. */
+export const PY_COPY = { link: "유니티 없이 간단한 게임 만들기", settings: "간단한 게임 만들기", play: "▶ 해보기" };
 
 /** What the one strong button does. "plain" is a series without a game: it keeps the earlier home screen. */
 export type HomeAction =
@@ -24,7 +26,7 @@ export type HomeAction =
 export function homeAction(state: SeriesState, projects: Summary[]): HomeAction {
   const series = activeSeries(state);
   if (!series) return { kind: "connect" };
-  if (!series.gameProjectPath) return { kind: "plain" };
+  if (!isGameSeries(series)) return { kind: "plain" };
   // The episode touched last, whatever order the list came in.
   let latest: Summary | null = null;
   for (const p of episodesOf(projects, state, series.id)) {
@@ -36,10 +38,15 @@ export function homeAction(state: SeriesState, projects: Summary[]): HomeAction 
   return { kind: "resume", id: latest.id, title: latest.episode.topic };
 }
 
-/** The TV's one line and its button. A playing clip shows neither; the strong button below never depends on this. */
-export function tvView(action: HomeAction, game: HomeGame | null, phase: TvPhase): { text: string | null; button: "내 게임 찍기" | "다시 찍기" | null } {
+/** The TV's one line and its button. A playing clip shows neither, except [▶ 해보기] (`play`) for a Python game; the
+ *  strong button below never depends on this. */
+export function tvView(action: HomeAction, game: HomeGame | null, phase: TvPhase):
+  { text: string | null; button: "내 게임 찍기" | "다시 찍기" | null; play: boolean } {
+  const python = game?.kind === "python";
   const view = ((): { text: string | null; button: "내 게임 찍기" | "다시 찍기" | null } => {
     if (action.kind === "connect" || !game) return { text: HOME_COPY.empty, button: null };
+    // Until the AI has written the game there is nothing to film.
+    if (python && !game.hasGame) return { text: HOME_COPY.empty, button: null };
     if (phase.kind === "shooting") return { text: HOME_COPY.shooting, button: null };
     if (phase.kind === "rejected") return { text: phase.text, button: "내 게임 찍기" };
     if (phase.kind === "failed") return { text: phase.text, button: "다시 찍기" };
@@ -48,7 +55,8 @@ export function tvView(action: HomeAction, game: HomeGame | null, phase: TvPhase
     return { text: HOME_COPY.empty, button: "내 게임 찍기" };
   })();
   // Without the game folder there is nothing to shoot.
-  return game && !game.folderOk ? { ...view, button: null } : view;
+  const shown = game && !game.folderOk ? { ...view, button: null } : view;
+  return { ...shown, play: python && !!game?.clip && shown.text === null };
 }
 
 /** The single extra line of the home screen: the first of these that applies. */

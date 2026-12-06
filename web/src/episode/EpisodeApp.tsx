@@ -11,7 +11,7 @@ import { MANUAL_COPY } from "./manualRules";
 import Mascot, { Face } from "./Mascot";
 import SeriesSection from "./SeriesSection";
 import SeriesSettings from "./SeriesSettings";
-import { activeSeries, seriesIcon, seriesOf } from "./seriesRules";
+import { activeSeries, isGameSeries, seriesIcon, seriesOf } from "./seriesRules";
 import SetupWizard from "./SetupWizard";
 import Stepper from "./Stepper";
 import StepView from "./StepView";
@@ -64,7 +64,8 @@ export default function EpisodeApp() {
   const [seriesState, setSeriesState] = useState<SeriesState>(NO_SERIES);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const [editing, setEditing] = useState<Series | null>(null);
-  const [wizard, setWizard] = useState(false);
+  /** The series wizard, if open: a plain series, or a simple Python game series. */
+  const [wizard, setWizard] = useState<"" | "plain" | "python">("");
   const [flash, setFlash] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
@@ -157,7 +158,7 @@ export default function EpisodeApp() {
 
   async function createProject() {
     const series = activeSeries(seriesState);
-    if (!series) return setWizard(true);
+    if (!series) return setWizard("plain");
     const { provider } = (await ready()).settings;
     const made = await api<EpisodeProject>("/api/projects", "POST", { title: "새 편", mode: "script", seriesId: series.id });
     saveSettings(await api<EpisodeSettings>("/api/settings", "PUT", { provider, lastProjectId: made.id }));
@@ -200,7 +201,7 @@ export default function EpisodeApp() {
   // Until bootstrap arrives only the home screen is up, and it reads no settings.
   const settings = (boot?.settings ?? {}) as EpisodeSettings;
   const currentSeries = project ? seriesOf(seriesState, project.seriesId) : activeSeries(seriesState);
-  const gameMode = !!currentSeries?.gameProjectPath;
+  const gameMode = isGameSeries(currentSeries);
   const go = (s: Step, latest?: EpisodeProject | null) => {
     if (!canEnter(s, latest === undefined ? project : latest)) return;
     const guard = leaveGuard.current;
@@ -238,7 +239,7 @@ export default function EpisodeApp() {
   };
   // A game is connected from home, where the answer shows: the TV, or why it failed.
   const connectGame = () => leaving(() => {
-    setWizard(false);
+    setWizard("");
     enter("series");
     void h.connect();
   });
@@ -256,12 +257,12 @@ export default function EpisodeApp() {
   // home is drawn from an answer of GET /api/home, so right after another series was chosen it waits for the answer
   // about that series instead of showing the one before.
   const inUse = activeSeries(seriesState);
-  const plainHome = onHome && !!inUse && !inUse.gameProjectPath;
+  const plainHome = onHome && !!inUse && !isGameSeries(inUse);
   const tvHome = onHome && !plainHome && activeSeries(h.home.series)?.id === inUse?.id;
   // On the earlier home nothing else shows why connecting a game failed.
   const notice = error || homeError || (plainHome ? h.connectError : "");
   const home = () => {
-    if (wizard) return setWizard(false);
+    if (wizard) return setWizard("");
     go("series");
   };
   return (
@@ -285,17 +286,18 @@ export default function EpisodeApp() {
       <div className="ep-stage" key={wizard ? "wizard" : step}>
         {notice && <div className="ep-page"><div className="ep-error" role="alert">{notice}</div></div>}
         {wizard ? (
-          <SetupWizard first={!hasSeries} defaultCreator={currentSeries?.creatorName} onClose={() => setWizard(false)}
+          <SetupWizard key={wizard} first={!hasSeries} defaultCreator={currentSeries?.creatorName}
+            kind={wizard === "python" ? "python" : undefined} onClose={() => setWizard("")}
             onCreated={(overview, name) => {
               keep(overview);
-              setWizard(false);
+              setWizard("");
               // A new series is the one in use: an episode of another series is put away.
               if (project && seriesOf(overview, project.seriesId)?.id !== overview.activeId) setProject(null);
               setStep("series");
               setFlash(`«${name}» 시리즈가 생겼어요! 첫 편을 만들어 볼까요?`);
               celebrate("tada");
             }} />
-        ) : tvHome ? <HomeStep context={context} h={h} /> : (!onHome || plainHome) && (
+        ) : tvHome ? <HomeStep context={context} h={h} onPython={() => setWizard("python")} /> : (!onHome || plainHome) && (
           <>
             {plainHome && h.askPath && <div className="ep-page"><GamePathForm h={h} /></div>}
             <StepView step={step} context={context} />
@@ -308,7 +310,8 @@ export default function EpisodeApp() {
           top={<SeriesSection series={seriesState} current={currentSeries} warnings={h.warnings}
             onSwitch={(id) => { closeSettings(); void switchSeries(id); }}
             onEdit={(s) => { closeSettings(); setEditing(s); }}
-            onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard(true))} />} />
+            onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard("plain"))}
+            onNewPython={() => leaving(() => setWizard("python"))} />} />
       )}
       {manual && <ManualSheet step={wizard ? "series" : step} onClose={() => setManual(false)} />}
       {editing && (

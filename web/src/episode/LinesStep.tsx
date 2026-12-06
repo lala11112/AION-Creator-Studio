@@ -7,6 +7,7 @@ import LineCard, { type CardMode } from "./LineCard";
 import { allLines, endAction, keyAction, previousInScene, type ScriptLine } from "./lineRules";
 import StepHero, { Arrow } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
+import { isGameSeries } from "./seriesRules";
 import { useLineEdits } from "./useLineEdits";
 
 /** The lines view: opened from the outline only when the user wants to read the script. One line at a time; the
@@ -14,7 +15,7 @@ import { useLineEdits } from "./useLineEdits";
 export default function LinesStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const job = useEpisodeJob(context);
-  const gameMode = !!context.currentSeries?.gameProjectPath;
+  const gameMode = isGameSeries(context.currentSeries);
   const [lines, setLines] = useState<ScriptLine[] | null>(null);
   const [index, setIndex] = useState(0);      // lines.length is the end card
   const [mode, setMode] = useState<CardMode>("view");

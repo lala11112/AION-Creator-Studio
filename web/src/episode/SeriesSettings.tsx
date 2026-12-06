@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Series, SeriesOverview } from "./episodeTypes";
 import Dialog from "./ui/Dialog";
+import { KIND_LABELS, PYTHON_LINE, gameKindOf, seriesSaveBody, type GameKind } from "./seriesRules";
 import Disclosure from "./ui/Disclosure";
 
 type Fields = Pick<Series, "name" | "description" | "creatorName" | "materialsPath" | "styleDocPath" | "mediaRoot" | "gameProjectPath" | "obsScene">;
@@ -13,7 +14,8 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
   series: Series; onClose: () => void; onSaved: (overview: SeriesOverview) => void;
 }) {
   const [fields, setFields] = useState<Fields>({ ...series });
-  const [gameOpen, setGameOpen] = useState(!!series.gameProjectPath);
+  const [kind, setKind] = useState<GameKind>(gameKindOf(series));
+  const gameOpen = kind !== "";
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const first = useRef<HTMLInputElement>(null);
@@ -34,8 +36,7 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
     setSaving(true);
     setError("");
     try {
-      const body = { ...fields, gameProjectPath: gameOpen ? fields.gameProjectPath : "", obsScene: gameOpen ? fields.obsScene : "" };
-      onSaved(await api<SeriesOverview>(`/api/series/${encodeURIComponent(series.id)}`, "PUT", body));
+      onSaved(await api<SeriesOverview>(`/api/series/${encodeURIComponent(series.id)}`, "PUT", seriesSaveBody(fields, kind)));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -52,7 +53,7 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
       <small>{hint}</small>
     </div>
   );
-  const extras = [fields.styleDocPath && "스타일 문서", fields.mediaRoot && "미디어 폴더", gameOpen && "게임 연결"].filter(Boolean).join(" · ");
+  const extras = [fields.styleDocPath && "스타일 문서", fields.mediaRoot && "미디어 폴더", gameOpen && KIND_LABELS[kind]].filter(Boolean).join(" · ");
   return (
     <Dialog label="시리즈 설정" mood="artist" onClose={onClose}>
       <h2>시리즈 설정</h2>
@@ -79,11 +80,14 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
           () => void pickDocument())}
         {pathField("mediaRoot", "미디어 폴더", "자동 촬영한 파일을 두는 곳이에요. 비우면 앱 데이터 폴더를 써요.", "예: D:\\AION 미디어",
           () => void pickFolder("mediaRoot", "미디어 폴더 선택"))}
-        <label className="ep-toggle">
-          <input type="checkbox" checked={gameOpen} onChange={(e) => setGameOpen(e.target.checked)} />
-          <span>이 시리즈는 유니티 게임을 만들어요<small>AI가 게임을 고치고, 화면을 자동으로 찍어요.</small></span>
-        </label>
-        {gameOpen && (
+        <div className="ep-row" role="radiogroup" aria-label="게임 종류">
+          {(["", "python", "unity"] as const).map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={kind === k} className={`ep-chip${kind === k ? " on" : ""}`}
+              onClick={() => setKind(k)}>{KIND_LABELS[k]}</button>
+          ))}
+        </div>
+        {kind === "python" && <p className="ep-muted">{PYTHON_LINE}</p>}
+        {kind === "unity" && (
           <>
             {pathField("gameProjectPath", "게임 프로젝트 폴더", "Docs/PROJECT_STATUS.md가 있는 게임 폴더예요.",
               "예: C:\\Haijak\\Projects\\HaijakSoulslikeHome", () => void pickFolder("gameProjectPath", "게임 프로젝트 폴더 선택"))}

@@ -189,6 +189,28 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/home/clip', {'seriesId': 'nobody'})[0], 400)
         self.assertEqual(self.request('GET', '/api/home')[0], 200)
 
+    def test_series_play_route(self):
+        plays = []
+
+        class Closed:                                   # a stand-in for the play window: never a real one in tests
+            def poll(self):
+                return 0
+
+        self.studio.home.tools = HomeTools(play=lambda folder, scene=None, seed=0: plays.append(scene) or Closed())
+        sid = self.studio.series.create({'name': '점프 게임', 'gameKind': 'python'})['id']
+        unity = self.studio.series.create({'name': '내 게임', 'gameProjectPath': self.temp.name})['id']
+        self.assertEqual(self.request('POST', f'/api/series/{sid}/play', {})[0], 401)
+        self.login()
+        status, _, body = self.request('POST', f'/api/series/{sid}/play', {})
+        self.assertEqual((status, json.loads(body)['error']), (400, '아직 만든 게임이 없어요'))
+        folder = self.studio.root / 'pygames' / sid
+        folder.mkdir(parents=True)
+        (folder / 'game.py').write_text('TITLE = "점프"\n', encoding='utf-8')
+        status, _, body = self.request('POST', f'/api/series/{sid}/play', {})
+        self.assertEqual((status, json.loads(body)), (200, {'ok': True}))
+        self.assertEqual(self.request('POST', f'/api/series/{unity}/play', {})[0], 400)
+        self.assertEqual(plays, [None])
+
     def test_line_edit_route(self):
         self.login()
         pid = json.loads(self.request('POST', '/api/projects', {'title': '편', 'mode': 'script'})[2])['id']

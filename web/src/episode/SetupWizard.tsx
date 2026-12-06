@@ -20,10 +20,17 @@ const ASKS: { mood: Mood; title: string; say: string; tone: [string, string] }[]
   { mood: "folder", title: "찍은 파일은 어디에 모으나요?", say: "다른 컴퓨터나 휴대폰에서 찍은 파일이 들어오는 폴더예요. 나중에 정해도 돼요.", tone: ["var(--sky)", "var(--sky-soft)"] },
 ];
 
+/** A simple Python game series: its name and what the game is. Nothing is filmed elsewhere, so no folder question. */
+const PY_ASKS: typeof ASKS = [
+  { ...ASKS[0], title: "어떤 게임을 만들까요?", say: "게임 이름을 지어 주세요." },
+  { ...ASKS[1], title: "어떤 게임인가요?", say: "한두 문장이면 돼요. AI가 이걸 읽고 게임을 만들어요." },
+];
+
 /** Making a series, one question per screen: its name, what it is about, where recorded files arrive.
- *  Everything else (speaker name, style guide, game connection) waits in the series settings. */
-export default function SetupWizard({ first, defaultCreator, onClose, onCreated }: {
-  first: boolean; defaultCreator?: string; onClose: () => void; onCreated: (overview: SeriesOverview, name: string) => void;
+ *  Everything else (speaker name, style guide, game connection) waits in the series settings. With
+ *  kind="python" it makes a simple Python game series instead; the examples, which would pick another kind, hide. */
+export default function SetupWizard({ first, defaultCreator, kind, onClose, onCreated }: {
+  first: boolean; defaultCreator?: string; kind?: "python"; onClose: () => void; onCreated: (overview: SeriesOverview, name: string) => void;
 }) {
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
@@ -32,8 +39,10 @@ export default function SetupWizard({ first, defaultCreator, onClose, onCreated 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const desktop = window.aionDesktop;
-  const ask = ASKS[step];
-  const last = step === ASKS.length - 1;
+  const python = kind === "python";
+  const asks = python ? PY_ASKS : ASKS;
+  const ask = asks[step];
+  const last = step === asks.length - 1;
 
   async function pickFolder() {
     const chosen = await desktop?.chooseFolder?.("자료 폴더 선택");
@@ -43,7 +52,8 @@ export default function SetupWizard({ first, defaultCreator, onClose, onCreated 
     setSaving(true);
     setError("");
     try {
-      const body = { name, description, materialsPath: materialsPath.trim(), ...(defaultCreator ? { creatorName: defaultCreator } : {}) };
+      const body = { name, description, materialsPath: materialsPath.trim(), ...(defaultCreator ? { creatorName: defaultCreator } : {}),
+        ...(python ? { gameKind: "python" } : {}) };
       onCreated(await api<SeriesOverview>("/api/series", "POST", body), name.trim());
     } catch (e) {
       setError((e as Error).message);
@@ -55,7 +65,7 @@ export default function SetupWizard({ first, defaultCreator, onClose, onCreated 
     if (last) void create();
     else setStep(step + 1);
   };
-  const label = saving ? "만드는 중…" : step === 0 ? "다음" : step === 1 ? (description.trim() ? "다음" : "건너뛰기")
+  const label = saving ? "만드는 중…" : step === 0 ? "다음" : python ? "시작하기" : step === 1 ? (description.trim() ? "다음" : "건너뛰기")
     : materialsPath.trim() ? "이 폴더로 시작하기" : "폴더는 나중에 · 시작하기";
   return (
     <main className="ep-wizard" style={{ "--tone": ask.tone[0], "--tone-soft": ask.tone[1] } as CSSProperties}>
@@ -64,8 +74,8 @@ export default function SetupWizard({ first, defaultCreator, onClose, onCreated 
         if (!saving && (step > 0 || name.trim())) next();
       }}>
         <div className="ep-wizard-top">
-          <ol className="ep-pips" aria-label={`${ASKS.length}단계 중 ${step + 1}단계`}>
-            {ASKS.map((a, i) => <li key={a.title} className={i === step ? "on" : i < step ? "done" : ""} />)}
+          <ol className="ep-pips" aria-label={`${asks.length}단계 중 ${step + 1}단계`}>
+            {asks.map((a, i) => <li key={a.title} className={i === step ? "on" : i < step ? "done" : ""} />)}
           </ol>
           <span className="ep-spacer" />
           <button type="button" className="ep-btn soft" onClick={onClose}>{first ? "처음으로" : "닫기"}</button>
@@ -81,8 +91,8 @@ export default function SetupWizard({ first, defaultCreator, onClose, onCreated 
           {step === 0 && (
             <>
               <input className="ep-wizard-input" autoFocus aria-label="시리즈 이름" value={name} maxLength={40}
-                placeholder="예: 우리 반 코딩 수업" onChange={(e) => setName(e.target.value)} />
-              <div className="ep-kinds" role="group" aria-label="예시에서 고르기">
+                placeholder={python ? "예: 별 모으기 점프 게임" : "예: 우리 반 코딩 수업"} onChange={(e) => setName(e.target.value)} />
+              {!python && <div className="ep-kinds" role="group" aria-label="예시에서 고르기">
                 {KINDS.map((k) => (
                   <button type="button" key={k.label} className={`ep-chip${name === k.name ? " on" : ""}`} aria-pressed={name === k.name}
                     onClick={() => {
@@ -92,12 +102,13 @@ export default function SetupWizard({ first, defaultCreator, onClose, onCreated 
                     {k.icon} {k.label}
                   </button>
                 ))}
-              </div>
+              </div>}
             </>
           )}
           {step === 1 && (
             <textarea className="ep-wizard-input" autoFocus aria-label="시리즈 소개" value={description} maxLength={600}
-              placeholder="예: 노트북으로 녹화한 수업 화면과 휴대폰으로 찍은 교실 모습으로 매주 한 편씩 정리해요."
+              placeholder={python ? "예: 방향키로 움직이고 스페이스로 점프해서 별을 모아요."
+                : "예: 노트북으로 녹화한 수업 화면과 휴대폰으로 찍은 교실 모습으로 매주 한 편씩 정리해요."}
               onChange={(e) => setDescription(e.target.value)} />
           )}
           {step === 2 && (

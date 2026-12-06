@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { EpisodeContext } from "./EpisodeApp";
 import EpisodeShelf from "./EpisodeShelf";
 import type { HomeHook } from "./episodeTypes";
-import { BUTTON, HOME_COPY, extraLine, homeAction, tvView } from "./homeRules";
+import { BUTTON, HOME_COPY, PY_COPY, extraLine, homeAction, tvView } from "./homeRules";
 import HomeTv from "./HomeTv";
 import Mascot from "./Mascot";
 import { activeSeries, episodesOf } from "./seriesRules";
@@ -28,7 +28,7 @@ export function GamePathForm({ h }: { h: HomeHook }) {
 
 /** Home for a game series, and for the first run: one line, the TV with the user's game, one strong button and at
  *  most one more line. Earlier episodes wait below. Everything about series lives behind the gear. */
-export default function HomeStep({ context, h }: { context: EpisodeContext; h: HomeHook }) {
+export default function HomeStep({ context, h, onPython }: { context: EpisodeContext; h: HomeHook; onPython: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { series: state, projects, game } = h.home;
@@ -60,10 +60,12 @@ export default function HomeStep({ context, h }: { context: EpisodeContext; h: H
       <h1>{HOME_COPY.line}</h1>
       <div className="ep-tv-wrap">
         <HomeTv clip={game?.clip ?? null} text={line?.where === "tv" ? line.text : null} button={tv.button} fresh={h.fresh}
-          onShoot={h.phase.kind === "shooting" ? undefined : (next) => void h.shoot(next)} />
+          onShoot={h.phase.kind === "shooting" ? undefined : (next) => void h.shoot(next)}
+          python={game?.kind === "python"} onPlay={tv.play ? () => void run(h.play) : undefined} />
         <span className="ep-tv-pal" aria-hidden><Mascot mood={game?.clip ? "popcorn" : "hello"} height={120} /></span>
       </div>
       <button className="ep-btn big cta" autoFocus disabled={busy} onClick={() => void press()}>{BUTTON[action.kind]} <Arrow /></button>
+      {action.kind === "connect" && <button className="ep-link" onClick={onPython}>{PY_COPY.link}</button>}
       {line?.where === "under" && (line.kind === "error" ? <div className="ep-error" role="alert">{line.text}</div>
         : line.kind === "folder" ? <p className="ep-tvhome-line">{line.text} <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></p>
         : <p className="ep-tvhome-line one" title={line.text}>{line.text}</p>)}

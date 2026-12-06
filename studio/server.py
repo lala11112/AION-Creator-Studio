@@ -710,6 +710,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.json(app.materials.series_items(identifier(parts[2])))
                 if method == 'GET' and len(parts) == 4 and parts[3] == 'home-clip':
                     return self.file(app.home.clip_path(parts[2]))
+                if method == 'POST' and len(parts) == 4 and parts[3] == 'play':
+                    # Opens a window: only on a press (a Python series' [▶ 해보기] / [▶ 직접 해보기]).
+                    return self.json(app.home.play(parts[2], self.data()))
             if method == 'GET' and parts == ['api', 'fonts']:
                 return self.json({'fonts':font_catalog()})
             if method == 'GET' and parts == ['api', 'connections']:

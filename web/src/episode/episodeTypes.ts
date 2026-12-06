@@ -80,6 +80,8 @@ export type SceneBuild = {
   /** The creator asked for the game's own text in this scene's clip. */
   showUi?: boolean;
   demoMenu?: string | null;
+  /** A Python game's failure in full (a Traceback): shown only behind "자세히". */
+  detail?: string | null;
 };
 
 export type EpisodeProject = {
@@ -101,6 +103,8 @@ export type Production = {
   /** Unity, OBS, Claude Code and git: only for a series with a game project (or an episode with game cuts). */
   readiness: { id: string; ok: boolean; message: string }[];
   gameMode?: boolean;
+  /** "python" for a simple Python game series; absent otherwise. */
+  gameKind?: string;
   materials?: MaterialsSummary;
   /** The production run in progress, so a reopened board follows it again. */
   job: { id: string; kind: string; status: string; message: string } | null;
@@ -115,6 +119,8 @@ export type Series = {
   creatorName: string;
   /** Empty: no game. Set: AI game work, automatic capture and OBS for this series. */
   gameProjectPath: string;
+  /** "python": a simple game the AI writes and the app films (no folder). A series with a game folder is Unity. */
+  gameKind?: "" | "python" | "unity";
   styleDocPath: string;
   /** Where files recorded on other computers arrive (a synced cloud folder or a USB stick). */
   materialsPath: string;
@@ -161,7 +167,12 @@ export type SeriesOverview = SeriesState & { context: SeriesContext | null };
 /** studio/home.py: the clip of my game that the home TV loops (one per series). */
 export type HomeClip = { url: string; capturedAt: string; uiHidden: boolean; demoMenu: string };
 /** Only for a series with a game: is its folder there, does it carry the capture package, the clip and a running shoot. */
-export type HomeGame = { seriesId: string; folderOk: boolean; packageOk: boolean; clip: HomeClip | null; job: Job | null };
+export type HomeGame = {
+  seriesId: string; folderOk: boolean; packageOk: boolean; clip: HomeClip | null; job: Job | null;
+  kind?: "python" | "unity";
+  /** Python only: the AI has written the game file, so there is something to film and play. */
+  hasGame?: boolean;
+};
 /** GET /api/home: all the home screen draws from. It never waits for the AI, fal or the game's git state. */
 export type HomeState = { series: SeriesState; projects: Summary[]; game: HomeGame | null };
 /** What the home TV is doing about a shoot the user asked for. */
@@ -182,6 +193,8 @@ export type HomeHook = {
   fresh: boolean;
   /** Film the game for the TV; `next` takes the next demo instead of the newest. Only a press calls this. */
   shoot: (next?: boolean) => Promise<void>;
+  /** Open the Python game in its own window. Only a press calls this. */
+  play: () => Promise<void>;
 };
 
 /** recipe, script and lines are opened from the outline; they are not steps of the header. */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
-  STATUS_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision, readinessProblems,
-  reshootChoice, sceneDetails, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
+  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision,
+  readinessProblems, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
 } from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
@@ -125,6 +125,15 @@ describe("productionRules", () => {
     // what went wrong comes before what the AI said
     expect(sceneDetails({ status: "needs_check", summary: "고쳤어요.", error: "테스트를 통과하지 못했어요.", stash: "stash@{0}" }, []))
       .toEqual({ said: "테스트를 통과하지 못했어요.", tasks: "", more: "실패한 시도는 git stash(stash@{0})에 있어요" });
+  });
+
+  it("offers try-it for a filmed Python scene and the reshoot only after a failed film", () => {
+    const clip = { path: "D:/a.mp4", seconds: 8, demoRan: true, uiHidden: false, demoMenu: "" };
+    expect(sceneLinks("python", { status: "preview", clip })).toEqual({ reshoot: false, tryIt: true });
+    expect(sceneLinks("python", { status: "preview", clip: null, previewError: "게임이 실행되지 않았어요." })).toEqual({ reshoot: true, tryIt: false });
+    expect(sceneLinks("unity", { status: "preview", clip: { ...clip, uiHidden: true } })).toEqual({ reshoot: true, tryIt: false });
+    expect(sceneLinks("unity", { status: "preview", clip: null })).toEqual({ reshoot: false, tryIt: false });
+    expect([TRY_LABEL, PY_FAILED]).toEqual(["▶ 직접 해보기", "게임이 실행되지 않았어요."]);
   });
 
   it("picks the particle after a scene number", () => {

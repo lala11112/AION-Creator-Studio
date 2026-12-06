@@ -8,6 +8,7 @@ import JobProgress from "./JobProgress";
 import { firstSentence, outlineRows, outlineState, primaryAction } from "./outlineRules";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import StepHero, { Arrow } from "./ui/StepHero";
+import { isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 type DraftState = { job: Job | null; topic: { title: string } | null; error: string | null };
@@ -18,7 +19,7 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const episode = episodeOf(project);
   const job = useEpisodeJob(context);
-  const gameMode = !!context.currentSeries?.gameProjectPath;
+  const gameMode = isGameSeries(context.currentSeries);
   // The topic a running redraft will bring; until it arrives the stored topic is the old one.
   const [incoming, setIncoming] = useState<string | null>(null);
   const [again, setAgain] = useState(false);
