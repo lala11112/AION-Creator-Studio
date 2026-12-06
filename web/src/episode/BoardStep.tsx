@@ -6,9 +6,10 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems, recordOf,
-  reshootChoice, rowNeedsSettings, sceneDetails, sceneLinks, sceneListHint, showsReshootLink, startLabel, statusLabel, statusOf, stoppedText,
-  uiNotice, undoLabel,
+  TRY_LABEL, type ToolId, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, objectParticle,
+  readinessProblems, recordOf, reshootChoice, rowNeedsSettings, rowTool, sceneDetails, sceneLinks, sceneListHint, showsReshootLink,
+  startLabel, statusLabel, statusOf, stoppedText, toolIsReady, toolOfCode, toolOpenLabel, toolOpeningText, toolReadyText, uiNotice,
+  undoLabel,
 } from "./productionRules";
 import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
@@ -22,6 +23,9 @@ const KIND: Record<string, string> = {
   implement: "🛠", dev_record: "⏺", capture: "🎮", screen: "🖥", manual: "🙋", image: "📷", record: "🎙", tts: "🤖",
 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** While Unity or OBS is awaited the readiness is read again every 4 s, for 5 minutes at most (review 1). */
+const TOOL_POLL_MS = 4000;
+const TOOL_POLL_TICKS = 75;
 /** The job (and the request) that films a scene clip again; every other job on this screen is the AI at work. */
 const FILMING = "production-reshoot";
 const FILMING_NOTE = `${expectedFor(FILMING).title} · 보통 ${expectedFor(FILMING).label} 걸려요`;
@@ -46,6 +50,10 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const [redoOpen, setRedoOpen] = useState(false);
   /** The one row of the scene list that is open. */
   const [openScene, setOpenScene] = useState("");
+  /** The program a start was refused for (closed), or that the engine is opening; the readiness is read again while
+   *  it is set. Nothing starts by itself when it comes on: only the notice changes. */
+  const [tool, setTool] = useState<{ id: ToolId; phase: "closed" | "opening" } | null>(null);
+  const [toolNote, setToolNote] = useState("");
   const following = useRef("");
   // The poll stops when the board unmounts; coming back mounts a new board that picks the job up again.
   const mounted = useRef(true);
@@ -87,8 +95,12 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     if (!mounted.current) return;
     if (state.status === "failed") setError(state.error || (action === FILMING ? "장면 영상을 찍지 못했어요." : "제작이 멈췄어요."));
     // The records first, the job last: the screen never falls back to "waiting" between the two.
-    await context.reload(project.id).catch(() => null);
-    if (mounted.current) setJob(null);
+    const updated = await context.reload(project.id).catch(() => null);
+    if (!mounted.current) return;
+    // When the window is behind, Windows says what is left to do (review 2); the desktop shell decides if it shows.
+    const notice = updated && doneNotice(action, state.status, boardState(updated, false));
+    if (notice) void window.aionDesktop?.notify?.(notice)?.catch(() => undefined);
+    setJob(null);
   }
 
   useEffect(() => {
@@ -98,6 +110,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   async function start() {
     setBusy(true);
     setError("");
+    setTool(null);
+    setToolNote("");
     try {
       const { job: started } = await api<{ job: Job }>(path("production-start"), "POST", {});
       // Shown as running at once, before the first poll answers.
@@ -107,6 +121,9 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       setError((e as Error).message);
       // No AI chosen, or the chosen one not connected: the settings fix it.
       if (needsSettings((e as ApiError).code)) setAiRefusal((e as Error).message);
+      // Unity or OBS is closed: the refusal offers to open it.
+      const closed = toolOfCode((e as ApiError).code);
+      if (closed) setTool({ id: closed, phase: "closed" });
       // A refused start can still have changed records (an interrupted commit comes back as a scene to decide on).
       await context.reload(project.id).catch(() => null);
       // And the scene list must not go on saying "ready" under the reason the start was refused for.
@@ -140,16 +157,65 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   async function reshoot(sceneId: string, showUi: boolean) {
     setBusy(true);
     setError("");
+    setTool(null);
+    setToolNote("");
     try {
       const { job: started } = await api<{ job: Job }>(path(FILMING), "POST", { sceneId, showUi });
       setJob({ id: started.id, view: { action: FILMING, fraction: 0, message: started.message ?? "", startedAt: Date.now(), status: started.status } });
       follow(started.id, FILMING);
     } catch (e) {
       setError((e as Error).message);
+      const closed = toolOfCode((e as ApiError).code);
+      if (closed) setTool({ id: closed, phase: "closed" });
     } finally {
       setBusy(false);
     }
   }
+  /** Ask the engine to open Unity (this game's editor) or OBS. Only this press opens it; the engine picks what. */
+  async function openTool(id: ToolId) {
+    setError("");
+    setToolNote("");
+    try {
+      await api(path("tool-open"), "POST", { tool: id });
+      if (mounted.current) setTool({ id, phase: "opening" });
+    } catch (e) {
+      if (!mounted.current) return;
+      setTool(null);
+      setError((e as Error).message);
+    }
+  }
+  // While a program is awaited (and no job runs), read the readiness again until its row turns ready. The budget
+  // starts over when the awaited program or its phase changes, not when the production answer is refreshed. An
+  // answer that comes after the screen was left or the wait was cleared changes nothing.
+  const toolId = tool?.id;
+  const toolPhase = tool?.phase;
+  const running = !!job;
+  useEffect(() => {
+    if (!toolId || !toolPhase || running) return;
+    let alive = true;
+    let ticks = 0;
+    const timer = window.setInterval(async () => {
+      ticks += 1;
+      const last = ticks >= TOOL_POLL_TICKS;
+      if (last) window.clearInterval(timer);
+      const p = await api<Production>(path("production")).catch(() => null);
+      if (!alive) return;
+      if (p) setProduction(p);
+      if (p && toolIsReady(p.readiness, toolId)) {
+        setTool(null);
+        setError("");
+        setToolNote(toolReadyText(toolId));
+      } else if (last) {
+        setTool(null);
+        const row = p?.readiness.find((r) => r.id === toolId);
+        if (toolPhase === "opening" && row) setError(row.message);
+      }
+    }, TOOL_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [toolId, toolPhase, running]);
   /** Open a Python game in its own window, where this scene was filmed. Only this press opens it. */
   async function tryIt(sceneId: string) {
     const series = context.currentSeries;
@@ -182,12 +248,17 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const board = boardState(project, !!job && !filming, job?.view.message);
   const { scene, record } = board;
   const held = busy || filming;
-  const problem = error && (
-    <div className="ep-error" role="alert">
-      {error}
-      {error === aiRefusal && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
-    </div>
-  );
+  const problem = tool?.phase === "opening"
+    ? <p className="ep-muted" role="status">{toolOpeningText(tool.id)}</p>
+    : error
+      ? (
+        <div className="ep-error" role="alert">
+          {error}
+          {error === aiRefusal && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
+          {tool && <> <button className="ep-btn ghost" disabled={busy} onClick={() => openTool(tool.id)}>{toolOpenLabel(tool.id)}</button></>}
+        </div>
+      )
+      : toolNote && <p className="ep-muted" role="status">{toolNote}</p>;
   const noteInput = (
     <input className="ep-note" aria-label="바꿀 점 한 줄" placeholder="바꿀 점 한 줄 (비워도 돼요)" value={note} maxLength={300}
       onChange={(e) => setNote(e.target.value)} />
@@ -198,12 +269,13 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const problems = readinessProblems(production.readiness, project);
   const python = production.gameKind === "python";
   const links = record ? sceneLinks(python ? "python" : "unity", record) : null;
+  const primary = record ? checkPrimary(record) : "accept";
 
   return (
     <main className="ep-page narrow">
       {board.state === "running" && job && (
         <StepHero compact mood="fixing" title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
-          <JobProgress job={job.view} kind={python ? "python" : "unity"} />
+          <JobProgress job={job.view} kind={python ? "python" : "unity"} sceneTime={production.sceneTime} />
           {!python && <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>}
           <button className="ep-link" onClick={stop}>■ 멈추기</button>
           {problem}
@@ -223,17 +295,16 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
             : filming
               ? <p className="ep-muted" role="status">{FILMING_NOTE}</p>
               : (
-                <div className="ep-error">
-                  {record.previewError || "장면 영상을 찍지 못했어요."}{" "}
-                  {/* One reshoot link: here, unless the links row below already offers it. */}
-                  {!links?.reshoot && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
-                </div>
+                // No clip: [다시 찍기] is the dark button below (review 5), so no reshoot link here.
+                <div className="ep-error">{record.previewError || "장면 영상을 찍지 못했어요."}</div>
               )}
           {uiNotice(record) && <p className="ep-muted">{uiNotice(record)}</p>}
           {record.summary && <p className="ep-summary">{record.summary}</p>}
           {problem}
           <div className="ep-go">
-            <button className="ep-btn big cta" disabled={held} onClick={() => accept(scene.id)}>{acceptLabel(isLastScene(project, scene.id))} <Arrow /></button>
+            {primary === "reshoot"
+              ? <button className="ep-btn big cta" disabled={held} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label} <Arrow /></button>
+              : <button className="ep-btn big cta" disabled={held} onClick={() => accept(scene.id)}>{acceptLabel(isLastScene(project, scene.id))} <Arrow /></button>}
           </div>
           {redoOpen && !filming && (
             <div className="ep-ask ep-wide">
@@ -246,8 +317,9 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
             ? <div className="ep-links"><button className="ep-link" onClick={stop}>■ 멈추기</button></div>
             : (
               <div className="ep-links">
+                {primary === "reshoot" && <button className="ep-link" disabled={busy} onClick={() => accept(scene.id)}>{acceptLabel(isLastScene(project, scene.id), false)}</button>}
                 {links?.tryIt && <button className="ep-link" disabled={busy} onClick={() => void tryIt(scene.id)}>{TRY_LABEL}</button>}
-                {showsReshootLink(python ? "python" : "unity", record) && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
+                {primary !== "reshoot" && showsReshootLink(python ? "python" : "unity", record) && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
                 {!redoOpen && <button className="ep-link" disabled={busy} onClick={() => setRedoOpen(true)}>다시 만들기</button>}
                 <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>{undoLabel(record)}</button>
               </div>
@@ -297,12 +369,16 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       <Disclosure title="장면 목록" hint={sceneListHint(project)}>
         {problems.length > 0 && (
           <div className="ep-ready">
-            {problems.map((r) => (
-              <span key={r.id}>
-                <span className="ep-chip bad" title={r.message}>! {r.message}</span>
-                {rowNeedsSettings(r) && <> <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></>}
-              </span>
-            ))}
+            {problems.map((r) => {
+              const opens = rowTool(r);
+              return (
+                <span key={r.id}>
+                  <span className="ep-chip bad" title={r.message}>! {r.message}</span>
+                  {rowNeedsSettings(r) && <> <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></>}
+                  {opens && <> <button className="ep-link" disabled={busy || tool?.phase === "opening"} onClick={() => openTool(opens)}>{toolOpenLabel(opens)}</button></>}
+                </span>
+              );
+            })}
             {/* Like every button here, it takes the last message with it: the reason a start was refused for must
                 not stay on screen above a list that now says "ready". */}
             <button className="ep-link" onClick={() => { setError(""); load(); }}>↻ 다시 확인</button>

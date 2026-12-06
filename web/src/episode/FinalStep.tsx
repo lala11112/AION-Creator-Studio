@@ -60,6 +60,16 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
       : desktop?.chooseVideo ? await desktop.chooseVideo() : window.prompt("영상이나 사진 파일 경로를 붙여 넣어 주세요");
     if (chosen) await job.act("footage-attach", { cutId: cut.cutId, path: chosen, via: "pick" });
   }
+  /** Show the finished file in Explorer. The engine picks the file from the export; the request carries no path. */
+  async function openFolder() {
+    if (!latest) return;
+    setError("");
+    try {
+      await api(`/api/exports/${encodeURIComponent(project.id)}/${encodeURIComponent(latest.id)}/open-folder`, "POST", {});
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function pick(material: Material) {
     const cut = picking;
     setPicking(null);
@@ -73,6 +83,8 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
   const silent = lines.filter((l) => !isVoiced(l)).length;
   const silentMine = lines.filter((l) => l.mine && !isVoiced(l)).length;
   const rendering = job.busy === "episode-render";
+  // Made and not being made again: saving is the next step, so it goes on top (review 4).
+  const finished = !!latest && !rendering;
   const failed = error || job.error;
   const missing = emptyCuts || silent;
   const say = rendering ? "화면과 목소리를 이어 붙이고 자막을 넣는 중이에요."
@@ -120,21 +132,43 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
         title={rendering ? "MP4를 만들고 있어요" : latest ? "한 편이 완성됐어요!" : "이제 MP4로 만들어요"} say={say}>
         {job.view && <JobProgress job={job.view} />}
         {failed && <div className="ep-error" role="alert">{failed}</div>}
-        <div className="ep-row">
-          <button className={`ep-btn big${latest ? " ghost" : " cta"}`} disabled={!!job.busy} onClick={() => job.start("episode-render")}>
-            {rendering ? "만드는 중…" : latest ? "↻ 다시 만들기" : <>🎬 MP4 만들기 <Arrow /></>}
-          </button>
-          {series?.materialsPath && (emptyFiles > 0 || silentMine > 0) && (
-            <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("materials-match")}>
-              {job.busy === "materials-match" ? "찾는 중…" : "📁 자료 폴더에서 찾기"}
+        {finished ? (
+          <>
+            <div className="ep-row">
+              <a className="ep-btn big cta" href={exportUrl(project.id, latest.id, true)}>⬇ 파일로 저장</a>
+              <button className="ep-btn big ghost" disabled={!!job.busy} onClick={openFolder}>📁 폴더 열기</button>
+            </div>
+            <div className="ep-links">
+              <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("episode-render")}>↻ 다시 만들기</button>
+              {series?.materialsPath && (emptyFiles > 0 || silentMine > 0) && (
+                <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("materials-match")}>
+                  {job.busy === "materials-match" ? "찾는 중…" : "📁 자료 폴더에서 찾기"}
+                </button>
+              )}
+              {toCapture > 0 && (
+                <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("footage-capture")}>
+                  {job.busy === "footage-capture" ? "촬영 중…" : `🎮 자동 촬영 ${toCapture}컷 찍기`}
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="ep-row">
+            <button className={`ep-btn big${latest ? " ghost" : " cta"}`} disabled={!!job.busy} onClick={() => job.start("episode-render")}>
+              {rendering ? "만드는 중…" : latest ? "↻ 다시 만들기" : <>🎬 MP4 만들기 <Arrow /></>}
             </button>
-          )}
-          {toCapture > 0 && (
-            <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("footage-capture")}>
-              {job.busy === "footage-capture" ? "촬영 중…" : `🎮 자동 촬영 ${toCapture}컷 찍기`}
-            </button>
-          )}
-        </div>
+            {series?.materialsPath && (emptyFiles > 0 || silentMine > 0) && (
+              <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("materials-match")}>
+                {job.busy === "materials-match" ? "찾는 중…" : "📁 자료 폴더에서 찾기"}
+              </button>
+            )}
+            {toCapture > 0 && (
+              <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("footage-capture")}>
+                {job.busy === "footage-capture" ? "촬영 중…" : `🎮 자동 촬영 ${toCapture}컷 찍기`}
+              </button>
+            )}
+          </div>
+        )}
       </StepHero>
 
       {latest && (
@@ -144,7 +178,6 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
           <div className="ep-row">
             <span className="ep-muted">{latest.duration.toFixed(1)}초 · {new Date(latest.createdAt).toLocaleString("ko-KR")}</span>
             <span className="ep-spacer" />
-            <a className="ep-btn" href={exportUrl(project.id, latest.id, true)}>⬇ 파일로 저장</a>
             <button className="ep-btn ghost" onClick={() => context.go("series")}>홈으로</button>
           </div>
         </section>

@@ -110,7 +110,10 @@ export type Production = {
   materials?: MaterialsSummary;
   /** The production run in progress, so a reopened board follows it again. */
   job: { id: string; kind: string; status: string; message: string } | null;
+  /** How long scenes of this game kind took on this PC (seconds), once two or more finished; null before. */
+  sceneTime?: SceneTime | null;
 };
+export type SceneTime = { low: number; high: number; typical: number; count: number };
 
 /** studio/series_store.py: what a run of episodes is about and where its files live. */
 export type Series = {

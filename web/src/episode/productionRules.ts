@@ -75,7 +75,13 @@ export function boardState(project: EpisodeProject, running: boolean, jobMessage
   return about(left ? "waiting" : "done");
 }
 
-export const acceptLabel = (isLast: boolean) => (isLast ? "이대로 쓰고 목소리 넣기" : "이대로 쓰고 다음 장면");
+/** hasClip false: there is nothing to use, so accepting only moves on (the quiet link beside [다시 찍기]). */
+export const acceptLabel = (isLast: boolean, hasClip = true) =>
+  (!hasClip ? "영상 없이 넘어가기" : isLast ? "이대로 쓰고 목소리 넣기" : "이대로 쓰고 다음 장면");
+
+/** The check screen's dark button (review 5): with no clip to look at, filming again comes first. */
+export const checkPrimary = (record: { previewAssetId?: string | null }): "accept" | "reshoot" =>
+  (record.previewAssetId ? "accept" : "reshoot");
 
 /** Accepting this scene leaves nothing to make: the dark button then goes on to the voice step. */
 export const isLastScene = (project: EpisodeProject, sceneId: string) =>
@@ -138,6 +144,24 @@ export function readinessProblems(readiness: Check[], project: EpisodeProject) {
 /** The readiness row the settings fix (no AI chosen, not connected, Unity only): only the AI row, when it failed. */
 export const rowNeedsSettings = (row: Check) => row.id === "ai" && !row.ok;
 
+/** A program the engine can open for the user (review 1): the Unity editor of this game, or OBS. */
+export type ToolId = "unity" | "obs";
+const TOOLS: ToolId[] = ["unity", "obs"];
+const TOOL_CODE: Record<string, ToolId> = { unity_closed: "unity", obs_closed: "obs" };
+
+/** The program a refused start or reshoot waits for, from the engine's refusal code. */
+export const toolOfCode = (code?: string | null): ToolId | null => (code ? TOOL_CODE[code] ?? null : null);
+
+/** The program a failed readiness row of the scene list can open. */
+export const rowTool = (row: Check): ToolId | null => (!row.ok && (TOOLS as string[]).includes(row.id) ? (row.id as ToolId) : null);
+
+/** The program is on once its row says so; a list without its row has nothing to wait for. */
+export const toolIsReady = (readiness: Check[], tool: ToolId) => readiness.find((r) => r.id === tool)?.ok ?? true;
+
+export const toolOpenLabel = (tool: ToolId) => (tool === "unity" ? "유니티 열기" : "OBS 열기");
+export const toolOpeningText = (tool: ToolId) => (tool === "unity" ? "유니티를 여는 중이에요. 1~2분 걸려요." : "OBS를 여는 중이에요.");
+export const toolReadyText = (tool: ToolId) => (tool === "unity" ? "✓ 유니티가 켜졌어요." : "✓ OBS가 켜졌어요.");
+
 /** What an opened row of the scene list says, each an empty string when there is nothing: what went wrong or what
  *  the AI did, the work the scene needs, and the small print (tests, the development recording, a kept attempt). */
 export function sceneDetails(record: SceneBuild | null, tasks: { label: string; code?: string }[]) {
@@ -154,3 +178,18 @@ export function sceneDetails(record: SceneBuild | null, tasks: { label: string; 
 
 /** 을/를 after a number read in Korean (장면 2를, 장면 3을). */
 export const objectParticle = (n: number) => ([2, 4, 5, 9].includes(n % 10) ? "를" : "을");
+
+/** 이/가 after a number read in Korean (장면 1이, 장면 2가), by the same final-consonant rule. */
+export const subjectParticle = (n: number) => ([2, 4, 5, 9].includes(n % 10) ? "가" : "이");
+
+const TO_CHECK = "딸깍 PD · 확인하러 가기";
+/** The Windows notice when a production job ends while the window is behind (review 2), or null for none: a
+ *  reshoot is short and watched, and a cancel was the user's own press. */
+export function doneNotice(action: string, status: string | undefined, board: Pick<Board, "state" | "number">) {
+  if (action === "production-reshoot" || status === "cancelled") return null;
+  const n = board.number ?? 1;
+  if (board.state === "check") return { title: `장면 ${n}${subjectParticle(n)} 준비됐어요`, body: TO_CHECK };
+  if (board.state === "failed") return { title: `장면 ${n}에서 멈췄어요`, body: TO_CHECK };
+  if (board.state === "done") return { title: "장면을 다 만들었어요", body: "딸깍 PD · 목소리 넣으러 가기" };
+  return status === "failed" ? { title: "제작이 멈췄어요", body: TO_CHECK } : null;
+}

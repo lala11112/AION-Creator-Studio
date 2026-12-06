@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
-  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision,
-  readinessProblems, reshootChoice, rowNeedsSettings, sceneDetails, sceneLinks, sceneListHint, showsReshootLink, startLabel, statusLabel, statusOf,
-  stoppedText, uiNotice, undoLabel,
+  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, objectParticle,
+  pendingDecision, readinessProblems, reshootChoice, rowNeedsSettings, rowTool, sceneDetails, sceneLinks, sceneListHint, showsReshootLink,
+  startLabel, statusLabel, statusOf, stoppedText, subjectParticle, toolIsReady, toolOfCode, toolOpenLabel, toolOpeningText, toolReadyText,
+  uiNotice, undoLabel,
 } from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
@@ -182,5 +183,55 @@ describe("productionRules", () => {
     expect(jobScene("장면 12 · 딸깍 PD가 유니티 테스트를 돌려요")).toBe("12");
     expect(jobScene("장면 2 · 장면 3 얘기")).toBe("2");
     for (const message of ["", undefined, "대기 중", "다음 장면 1 · 준비"]) expect(jobScene(message)).toBeNull();
+  });
+
+  it("knows which program a refused start is waiting for, and offers to open it (review 1)", () => {
+    expect(toolOfCode("unity_closed")).toBe("unity");
+    expect(toolOfCode("obs_closed")).toBe("obs");
+    expect(toolOfCode("ai_unset")).toBeNull();
+    expect(toolOfCode(undefined)).toBeNull();
+    expect(toolOfCode(null)).toBeNull();
+    expect(rowTool({ id: "unity", ok: false, message: "유니티에서 게임 프로젝트를 열어 주세요." })).toBe("unity");
+    expect(rowTool({ id: "obs", ok: false, message: "OBS를 켜 주세요." })).toBe("obs");
+    expect(rowTool({ id: "unity", ok: true, message: "유니티가 켜져 있어요." })).toBeNull();
+    expect(rowTool({ id: "git", ok: false, message: "x" })).toBeNull();
+    expect(rowTool({ id: "ai", ok: false, message: "x" })).toBeNull();
+    expect(toolIsReady([{ id: "unity", ok: false, message: "유니티에서 게임 프로젝트를 열어 주세요." }], "unity")).toBe(false);
+    expect(toolIsReady([{ id: "unity", ok: true, message: "유니티가 켜져 있어요." }], "unity")).toBe(true);
+    expect(toolIsReady([{ id: "unity", ok: false, message: "x" }], "obs")).toBe(true); // no obs row
+    expect(toolIsReady([], "unity")).toBe(true);
+    expect([toolOpenLabel("unity"), toolOpenLabel("obs")]).toEqual(["유니티 열기", "OBS 열기"]);
+    expect([toolOpeningText("unity"), toolOpeningText("obs")]).toEqual(["유니티를 여는 중이에요. 1~2분 걸려요.", "OBS를 여는 중이에요."]);
+    expect([toolReadyText("unity"), toolReadyText("obs")]).toEqual(["✓ 유니티가 켜졌어요.", "✓ OBS가 켜졌어요."]);
+  });
+
+  it("picks 이/가 after a scene number", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(subjectParticle).join("")).toBe("이가이가가이이이가이");
+  });
+
+  it("says what a finished production job left to do, for the notice when the window is behind (review 2)", () => {
+    expect(doneNotice("production-start", "succeeded", { state: "check", number: 2 }))
+      .toEqual({ title: "장면 2가 준비됐어요", body: "딸깍 PD · 확인하러 가기" });
+    expect(doneNotice("production-start", "succeeded", { state: "check", number: 1 })?.title).toBe("장면 1이 준비됐어요");
+    expect(doneNotice("production-start", "failed", { state: "failed", number: 3 }))
+      .toEqual({ title: "장면 3에서 멈췄어요", body: "딸깍 PD · 확인하러 가기" });
+    expect(doneNotice("production-start", "succeeded", { state: "done" }))
+      .toEqual({ title: "장면을 다 만들었어요", body: "딸깍 PD · 목소리 넣으러 가기" });
+    expect(doneNotice("production-reshoot", "succeeded", { state: "check", number: 2 })).toBeNull();
+    expect(doneNotice("production-start", "cancelled", { state: "check", number: 2 })).toBeNull();
+    expect(doneNotice("production-start", "failed", { state: "waiting" }))
+      .toEqual({ title: "제작이 멈췄어요", body: "딸깍 PD · 확인하러 가기" });
+    expect(doneNotice("production-start", "succeeded", { state: "waiting" })).toBeNull();
+    expect(doneNotice("production-start", undefined, { state: "running", number: 1 })).toBeNull();
+  });
+
+  it("makes reshoot the dark button when the scene has no clip (review 5)", () => {
+    expect(checkPrimary({ previewAssetId: "a1" })).toBe("accept");
+    expect(checkPrimary({})).toBe("reshoot");
+    expect(checkPrimary({ previewAssetId: null })).toBe("reshoot");
+    expect(acceptLabel(false)).toBe("이대로 쓰고 다음 장면");
+    expect(acceptLabel(true)).toBe("이대로 쓰고 목소리 넣기");
+    expect(acceptLabel(false, false)).toBe("영상 없이 넘어가기");
+    expect(acceptLabel(true, false)).toBe("영상 없이 넘어가기");
   });
 });

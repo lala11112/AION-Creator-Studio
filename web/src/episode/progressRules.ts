@@ -1,8 +1,10 @@
 import { draftWaitTitle } from "./aiRules";
+import type { SceneTime } from "./episodeTypes";
 import type { GameKind } from "./seriesRules";
 
+type Expected = { seconds: number; label: string; title: string; measured?: boolean };
 /** Usual duration of each AI wait (measured 2026-11-02 where noted), shown so a long wait never looks frozen. */
-export const EXPECTED: Record<string, { seconds: number; label: string; title: string }> = {
+export const EXPECTED: Record<string, Expected> = {
   "topic-suggest": { seconds: 40, label: "30초~1분", title: "주제 카드를 만드는 중이에요" }, // measured 34 s at medium
   "recipe-suggest": { seconds: 25, label: "30초 안팎", title: "이번 편 레시피를 고르는 중이에요" },
   // The time of a short draft (3 scenes) is not measured yet; the numbers are those of the 7-scene drafts.
@@ -12,20 +14,35 @@ export const EXPECTED: Record<string, { seconds: number; label: string; title: s
   "footage-capture": { seconds: 30, label: "컷마다 20초 안팎", title: "유니티에서 촬영하는 중이에요" },
   "materials-match": { seconds: 8, label: "몇 초", title: "자료 폴더에서 번호가 맞는 파일을 붙이는 중이에요" },
   "episode-render": { seconds: 60, label: "1분 안팎", title: "MP4를 만드는 중이에요" },
-  "production-start": { seconds: 240, label: "장면마다 3~5분", title: "AI가 게임을 고치는 중이에요" }, // measured 170–226 s
+  // A Unity scene, measured in the two real runs of 2026-12-06.
+  "production-start": { seconds: 660, label: "장면마다 8~16분", title: "AI가 게임을 고치는 중이에요" },
   "production-reshoot": { seconds: 30, label: "20초 안팎", title: "장면 영상을 다시 찍는 중이에요" }, // one clip, as footage-capture
 };
+/** A simple (Python) game's scene, measured the same night. */
+const PYTHON_SCENE: Expected = { seconds: 150, label: "장면마다 2~4분", title: "AI가 게임을 만드는 중이에요" };
 const FALLBACK = { seconds: 60, label: "1분 안팎", title: "AI가 작업하는 중이에요" };
 // The AI that writes the outline (settings › 🤖 AI), set when a draft wait starts; "" keeps the title above.
 let draftAi = "";
 export const setDraftAi = (name: string) => {
   draftAi = name;
 };
+
+/** Whole minutes for a time range: "8~16분", or "2분쯤" when both ends round to the same minute. */
+export function minuteRange(low: number, high: number) {
+  const a = Math.max(1, Math.round(low / 60));
+  const b = Math.max(a, Math.round(high / 60));
+  return a === b ? `${a}분쯤` : `${a}~${b}분`;
+}
+
 // kind: the series' game kind, where the caller knows it; a Python game is made, not fixed.
-export const expectedFor = (action: string, kind: GameKind = "") =>
-  action === "episode-draft" && draftAi ? { ...EXPECTED[action], title: draftWaitTitle(draftAi) }
-    : action === "production-start" && kind === "python" ? { ...EXPECTED[action], title: "AI가 게임을 만드는 중이에요" }
-      : EXPECTED[action] ?? FALLBACK;
+// sceneTime: how long scenes took on this PC (the engine's production answer); it replaces the measured default.
+export function expectedFor(action: string, kind: GameKind = "", sceneTime?: SceneTime | null): Expected {
+  if (action === "episode-draft" && draftAi) return { ...EXPECTED[action], title: draftWaitTitle(draftAi) };
+  if (action !== "production-start") return EXPECTED[action] ?? FALLBACK;
+  const base = kind === "python" ? PYTHON_SCENE : EXPECTED[action];
+  if (!sceneTime) return base;
+  return { ...base, seconds: sceneTime.typical, label: `장면마다 ${minuteRange(sceneTime.low, sceneTime.high)}`, measured: true };
+}
 
 /** The progress block's bold line, unless the screen's hero already says the same sentence above it. */
 export const progressTitleShown = (title: string, heroTitle?: string) => title !== heroTitle;
@@ -42,8 +59,10 @@ export function formatElapsed(seconds: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export function timeHint(elapsed: number, expected: number, label: string) {
-  return elapsed <= expected * 1.5 ? `보통 ${label} 걸려요` : "평소보다 오래 걸리지만 아직 진행 중이에요. 그대로 기다려 주세요";
+/** measured: the label is this PC's own past scenes, not the usual time. */
+export function timeHint(elapsed: number, expected: number, label: string, measured = false) {
+  if (elapsed > expected * 1.5) return "평소보다 오래 걸리지만 아직 진행 중이에요. 그대로 기다려 주세요";
+  return measured ? `이 PC에서는 ${label} 걸렸어요` : `보통 ${label} 걸려요`;
 }
 
 // Older engine messages (studio/ai.py) are English; the episode screens speak Korean.
@@ -51,5 +70,35 @@ const KOREAN: Record<string, string> = {
   "Starting Codex": "AI를 준비하는 중이에요",
   "Codex is working": "AI에게 요청을 보냈어요",
   "Codex completed a generation step": "AI가 한 단계를 마쳤어요",
+  // studio/media.py while the MP4 is made
+  "Checking local media": "영상 파일을 확인해요",
+  "Processing local media": "영상을 처리하고 있어요",
+  "Mixing voice and background music; burning captions": "목소리와 배경 음악을 섞고 자막을 넣어요",
+  "Validating complete video and audio decode": "완성 영상이 잘 나오는지 확인해요",
+  "Export validated": "확인을 마쳤어요",
 };
-export const koreanMessage = (message: string) => KOREAN[message] ?? message;
+// studio/agent.py tool lines ("Read X.cs") and others, in order; the first match wins.
+const PATTERNS: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^Rendering scene (\d+) of (\d+)$/, (m) => `장면 ${m[1]}/${m[2]} 영상을 만들고 있어요`],
+  [/^Claude 시작 \(/, () => "AI가 일을 시작했어요"],
+  [/^unity: /, () => "유니티에서 작업하고 있어요"],
+  [/^Read(?: |$)/, () => "코드를 읽고 있어요"],
+  [/^(?:Edit|Write)(?: |$)/, () => "코드를 고치고 있어요"],
+  [/^(?:Glob|Grep)(?: |$)/, () => "코드를 찾아보고 있어요"],
+];
+
+/** The progress line in plain Korean, for the screen only (review 3): the raw message stays the job's, so jobScene
+ *  still reads its "장면 N · " head, which is kept here too. Korean lines pass as they are; anything else the AI
+ *  wrote (English) becomes one plain sentence. */
+export function koreanMessage(message: string) {
+  const head = /^장면 \d+ · /.exec(message)?.[0] ?? "";
+  const rest = message.slice(head.length);
+  const known = KOREAN[rest];
+  if (known) return head + known;
+  for (const [pattern, say] of PATTERNS) {
+    const m = pattern.exec(rest);
+    if (m) return head + say(m);
+  }
+  if (rest && !/[가-힣]/.test(rest)) return head + "AI가 작업하고 있어요";
+  return message;
+}

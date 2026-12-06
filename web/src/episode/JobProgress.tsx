@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { SceneTime } from "./episodeTypes";
 import { mascotUrl } from "./Mascot";
 import { expectedFor, formatElapsed, koreanMessage, progressTitleShown, shownFraction, timeHint } from "./progressRules";
 import type { GameKind } from "./seriesRules";
@@ -7,13 +8,13 @@ export type JobView = { action: string; fraction: number; message: string; start
 
 /** A moving bar for an AI wait: what is happening now, time so far and the usual time. The mascot runs along the
  *  bar (and has a coffee while the job waits for its turn). */
-export default function JobProgress({ job, kind, heroTitle }: { job: JobView; kind?: GameKind; heroTitle?: string }) {
+export default function JobProgress({ job, kind, heroTitle, sceneTime }: { job: JobView; kind?: GameKind; heroTitle?: string; sceneTime?: SceneTime | null }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, []);
-  const expected = expectedFor(job.action, kind);
+  const expected = expectedFor(job.action, kind, sceneTime);
   const elapsed = (now - job.startedAt) / 1000;
   // A job still waiting for its turn shows that, instead of a bar that pretends to move.
   const queued = job.status === "queued";
@@ -30,8 +31,9 @@ export default function JobProgress({ job, kind, heroTitle }: { job: JobView; ki
         <div className="ep-progress-track"><div className="ep-progress-fill" style={{ width: `${percent}%` }} /></div>
       </div>
       <div className="ep-progress-foot">
-        <span>{queued ? "앞선 작업이 끝나길 기다리는 중이에요" : koreanMessage(job.message) || "시작하는 중이에요"}</span>
-        <span className="ep-muted">{queued ? "차례가 되면 바로 시작해요" : timeHint(elapsed, expected.seconds, expected.label)}</span>
+        {/* The engine's own line stays on hover (review 3). */}
+        <span title={job.message}>{queued ? "앞선 작업이 끝나길 기다리는 중이에요" : koreanMessage(job.message) || "시작하는 중이에요"}</span>
+        <span className="ep-muted">{queued ? "차례가 되면 바로 시작해요" : timeHint(elapsed, expected.seconds, expected.label, expected.measured)}</span>
       </div>
     </div>
   );
