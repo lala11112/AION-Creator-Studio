@@ -5,12 +5,15 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from studio import pcvoice
 from studio.fal import FalError
 from studio.media import MediaEngine
+from studio.pcvoice import PcVoiceError
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid
-from studio.tts import TtsService, estimate, payload
+from studio.tts import PC_VOICE, TtsService, estimate, payload
 from studio.voice import voice_lines
 
 FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
@@ -299,6 +302,122 @@ class TtsTest(unittest.TestCase):
         self.assertEqual([(a['key'], a['state']) for a in quote['attention']], [(old, 'tts_submitting')])
         self.service.release(self.pid, {'key': old})
         self.assertEqual(self.service.quote(self.pid)['uncertain'], 0)
+
+    def use_pc_voice(self, voice='Microsoft Heami Desktop', fail_on=()):
+        """PC voice with the Windows side faked: no PowerShell runs and nothing is spoken."""
+        self.studio.settings.update(ttsModel=PC_VOICE, ttsVoices={})
+        self.spoken = []
+
+        def synthesize(text, out_wav, name, **kwargs):
+            self.spoken.append((text, name))
+            if text in fail_on:
+                raise PcVoiceError('PC 목소리를 만들지 못했어요.')
+            self.fal.download('', out_wav)
+        for name, fake in (('korean_voice', lambda **kwargs: voice), ('synthesize', synthesize)):
+            patcher = mock.patch.object(pcvoice, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def paid_client():
+            raise AssertionError('the paid TTS sender was reached')
+        self.service = TtsService(self.studio, client=paid_client, poll=.01)
+        self.studio.fal.keys.status = lambda: {'connected': False}
+
+    def test_pc_voice_quote_is_free_and_needs_no_key(self):
+        self.use_pc_voice()
+        quote = self.service.quote(self.pid)
+        self.assertEqual((quote['usd'], quote['model'], quote['modelName']), (0.0, PC_VOICE, 'PC 목소리 (무료)'))
+        self.assertIsInstance(quote['usd'], float)
+        self.assertEqual((quote['local'], quote['localReady'], quote['localProblem']), (True, True, ''))
+        self.assertEqual((quote['missingVoices'], quote['falConnected'], len(quote['keys'])), ([], False, 2))
+
+    def test_paid_quote_says_not_local(self):
+        quote = self.service.quote(self.pid)
+        self.assertIs(quote['local'], False)
+        self.assertNotIn('localReady', quote)
+        self.assertNotIn('localProblem', quote)
+
+    def test_settings_keep_the_pc_voice(self):
+        self.assertEqual(self.studio.set_settings({'provider': 'codex', 'ttsModel': PC_VOICE})['ttsModel'], PC_VOICE)
+
+    def test_pc_voice_start_never_calls_fal(self):
+        self.use_pc_voice()
+        messages = []
+        original = self.studio.jobs.submit
+
+        def watched(kind, run, *args, **kwargs):
+            return original(kind, lambda progress, cancel: run(lambda f, m: (messages.append(m), progress(f, m)), cancel), *args, **kwargs)
+        self.studio.jobs.submit = watched
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': 0.0}))
+        self.assertEqual(state['status'], 'succeeded', state)
+        self.assertEqual((self.fal.submitted, self.fal.downloads), ([], 2))  # downloads = the two fake WAVs, never fal
+        self.assertEqual(self.spoken, [('기둥을 세웠어요', 'Microsoft Heami Desktop'), ('그런데 기둥이 투명해요', 'Microsoft Heami Desktop')])
+        self.assertEqual(messages, ['PC 목소리로 읽는 중 1/2', 'PC 목소리로 읽는 중 2/2'])
+        lines = [l for l in voice_lines(self.studio.store.get(self.pid)) if not l['mine']]
+        for line in lines:
+            voice = line['voice']
+            self.assertEqual((voice['source'], voice['model'], voice['usd']), ('tts', PC_VOICE, 0))
+            self.assertNotIn('requestId', voice)
+            self.assertTrue(self.studio.store.resolve_asset(self.pid, voice['assetId']).is_file())
+        self.assertEqual(self.service.quote(self.pid)['keys'], [])
+
+    def test_pc_voice_keeps_the_amount_check(self):
+        self.use_pc_voice()
+        with self.assertRaises(Invalid):
+            self.service.start(self.pid, {})
+        self.assertEqual(self.spoken, [])
+
+    def test_pc_voice_failure_leaves_line_plain(self):
+        # Review 5: a failed line never becomes a paid state ("may be billed"), the made line stays, fal is never called.
+        self.use_pc_voice(fail_on=('그런데 기둥이 투명해요',))
+        state = self.run_job(self.service.start(self.pid, {'confirmUsd': 0.0}))
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['error'], 'PC 목소리를 만들지 못했어요.')
+        first, second = self.character_keys()
+        stored = self.studio.store.get(self.pid)['voice']['lines']
+        self.assertEqual(stored[first]['source'], 'tts')
+        self.assertNotIn(second, stored)
+        quote = self.service.quote(self.pid)
+        self.assertEqual((quote['keys'], quote['pending'], quote['uncertain'], quote['failed']), ([second], 0, 0, 0))
+        self.use_pc_voice()
+        self.assertEqual(self.run_job(self.service.start(self.pid, {'confirmUsd': 0.0}))['status'], 'succeeded')
+        self.assertEqual(self.spoken, [('그런데 기둥이 투명해요', 'Microsoft Heami Desktop')])  # only the line left
+        self.assertEqual(self.fal.submitted, [])
+
+    def test_pc_voice_cancel_keeps_made_lines(self):
+        import threading
+        self.use_pc_voice()
+        gate, started = threading.Event(), threading.Event()
+        self.addCleanup(gate.set)
+        made = pcvoice.synthesize
+
+        def slow(text, out_wav, name, **kwargs):
+            made(text, out_wav, name)
+            if len(self.spoken) == 1:
+                started.set()
+                gate.wait(5)
+        patcher = mock.patch.object(pcvoice, 'synthesize', slow)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        job = self.service.start(self.pid, {'confirmUsd': 0.0})
+        self.assertTrue(started.wait(5))
+        self.studio.jobs.cancel(job['id'])
+        gate.set()
+        self.assertIn(self.run_job(job)['status'], ('cancelled', 'failed'))
+        first, second = self.character_keys()
+        stored = self.studio.store.get(self.pid)['voice']['lines']
+        self.assertEqual((stored[first]['source'], second in stored), ('tts', False))
+        self.assertEqual(len(self.spoken), 1)
+
+    def test_pc_voice_without_korean_voice(self):
+        self.use_pc_voice(voice=None)
+        quote = self.service.quote(self.pid)
+        problem = '이 PC에 한국어 목소리가 없어요. Windows 설정의 음성에서 한국어를 더해 주세요.'
+        self.assertEqual((quote['local'], quote['localReady'], quote['localProblem']), (True, False, problem))
+        with self.assertRaises(Invalid) as caught:
+            self.service.start(self.pid, {'confirmUsd': 0.0})
+        self.assertEqual(str(caught.exception), problem)
+        self.assertEqual(self.spoken, [])
 
     def test_lost_connection_is_recovered_without_resubmitting(self):
         self.fal.fail_status = 1

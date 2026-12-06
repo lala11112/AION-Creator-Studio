@@ -11,6 +11,7 @@ import time
 import uuid
 from decimal import Decimal
 
+from . import pcvoice
 from .episode import refuse_while_drafting
 from .fal import FalError
 from .store import Invalid, now
@@ -18,9 +19,13 @@ from .voice import voice_lines
 
 MINIMAX = 'fal-ai/minimax/speech-2.8-hd'
 ELEVEN = 'elevenlabs/tts/eleven-v4'
+# Free and offline: Windows' own Korean voice reads the lines on this PC; fal is never reached.
+PC_VOICE = 'pc-voice'
 # USD per 1000 characters (fal pricing, checked 2026-11-01).
 MODELS = {MINIMAX: {'name': 'MiniMax Speech 2.8 HD', 'usdPer1000': '0.10'},
-          ELEVEN: {'name': 'ElevenLabs v4', 'usdPer1000': '0.08'}}
+          ELEVEN: {'name': 'ElevenLabs v4', 'usdPer1000': '0.08'},
+          PC_VOICE: {'name': 'PC 목소리 (무료)', 'usdPer1000': '0', 'local': True}}
+NO_KOREAN_VOICE = '이 PC에 한국어 목소리가 없어요. Windows 설정의 음성에서 한국어를 더해 주세요.'
 DEFAULT_MODEL = MINIMAX
 # fal answered for good without usable audio (failed, lost, empty or unreadable result). The request may have
 # been billed, so the line is never quoted again by itself: the user releases it to make it again.
@@ -60,8 +65,14 @@ class TtsService:
         records = stored.values()
         voices = self.studio.settings.get('ttsVoices') or {}
         model = self._model()
-        return {'keys': [l['key'] for l in todo], 'usd': estimate([l['text'] for l in todo], model), 'model': model,
-                'modelName': MODELS[model]['name'], 'missingVoices': sorted({l['speaker'] for l in todo if not voices.get(l['speaker'])}),
+        local = bool(MODELS[model].get('local'))
+        extra = {}
+        if local:  # no key, no voice names: only Windows' Korean voice is needed
+            ready = bool(pcvoice.korean_voice())
+            extra = {'localReady': ready, 'localProblem': '' if ready else NO_KOREAN_VOICE}
+        return {'keys': [l['key'] for l in todo], 'usd': estimate([l['text'] for l in todo], model), 'model': model, 'local': local,
+                'modelName': MODELS[model]['name'],
+                'missingVoices': [] if local else sorted({l['speaker'] for l in todo if not voices.get(l['speaker'])}),
                 'falConnected': bool(self.studio.fal.keys.status().get('connected')),
                 # Every paid request still owed a result, including lines rewritten since.
                 'pending': sum(1 for r in records if r.get('source') == 'tts_pending'),
@@ -70,12 +81,14 @@ class TtsService:
                 'failed': sum(1 for r in records if r.get('source') == FAILED),
                 # Listed from the stored records, so a line rewritten since can still be released.
                 'attention': [{'key': key, 'speaker': r.get('speaker', ''), 'text': r.get('text', ''), 'state': r['source'],
-                               'error': r.get('error')} for key, r in stored.items() if r.get('source') in ATTENTION]}
+                               'error': r.get('error')} for key, r in stored.items() if r.get('source') in ATTENTION], **extra}
 
     def start(self, project_id, data):
         refuse_while_drafting(self.studio.jobs, project_id)
         mine = data.get('mine') is True
         quote = self.quote(project_id, mine)
+        if quote['local'] and not quote['localReady']:
+            raise Invalid(quote['localProblem'])
         if quote['pending']:
             raise Invalid('결과를 기다리는 TTS가 있어요. [결과 가져오기]를 먼저 눌러 주세요.')
         if quote['uncertain']:
@@ -86,6 +99,8 @@ class TtsService:
             raise Invalid(', '.join(quote['missingVoices']) + ' 목소리를 고급 설정에서 먼저 골라 주세요.')
         if data.get('confirmUsd') != quote['usd']:
             raise Invalid('금액이 바뀌었어요. 새 금액을 확인한 뒤 다시 눌러 주세요.')
+        if quote['local']:
+            return self._start_local(project_id, quote['keys'])
         keys, model = quote['keys'], quote['model']
         voices = dict(self.studio.settings.get('ttsVoices') or {})
 
@@ -116,6 +131,33 @@ class TtsService:
             return {'lines': len(keys)}
 
         # exclusive: a fetch running beside it could attach the same paid line twice.
+        return self.studio.jobs.submit('voice-tts', run, project_id, 'voice', exclusive=True)
+
+    def _start_local(self, project_id, keys):
+        """Free lines with the PC voice. A failed line keeps no record (it was not paid), so pressing again makes
+        only the lines still without a voice. The fal client is never created."""
+        def run(progress, cancel):
+            voice = pcvoice.korean_voice()
+            for i, key in enumerate(keys):
+                self.studio.check_cancel(cancel)
+                current = self.studio.store.get(project_id)
+                line = next((l for l in voice_lines(current, self.studio.creator_of(current)) if l['key'] == key), None)
+                if not line or line['voice']:
+                    continue  # rewritten, or given a voice meanwhile
+                progress(i / len(keys), f'PC 목소리로 읽는 중 {i + 1}/{len(keys)}')
+                work = self.studio.store.project_dir(project_id) / 'tmp' / uuid.uuid4().hex
+                work.mkdir(parents=True)
+                try:
+                    wav = work / 'pc-voice.wav'
+                    try:
+                        pcvoice.synthesize(line['text'], wav, voice)
+                        self.studio.voice.attach(project_id, key, wav, 'tts', {'model': PC_VOICE, 'voiceName': voice, 'usd': 0})
+                    except Invalid:  # made, but unreadable or too short
+                        raise pcvoice.PcVoiceError(pcvoice.FAILED) from None
+                finally:
+                    shutil.rmtree(work, ignore_errors=True)
+            return {'lines': len(keys)}
+
         return self.studio.jobs.submit('voice-tts', run, project_id, 'voice', exclusive=True)
 
     def _save(self, project_id, key, record):
