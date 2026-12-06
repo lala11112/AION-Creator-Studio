@@ -32,6 +32,8 @@ export type EpisodeContext = {
   go: (step: Step, latest?: EpisodeProject | null) => void;
   /** Open advanced settings; `then` runs when the dialog closes (e.g. to re-read a quote after a key was saved). */
   openSettings: (then?: () => void) => void;
+  /** Hand settings a screen just saved (PUT /api/settings) back to the app, so every screen reads them. */
+  saveSettings: (settings: EpisodeSettings) => void;
   /** A step with unsaved edits asks before the user leaves it; the guard resolves true to go on. */
   setLeaveGuard: (guard: (() => Promise<boolean>) | null) => void;
   /** Every series and the one in use. */
@@ -214,7 +216,7 @@ export default function EpisodeApp() {
       setSettingsOpen(true);
     }, () => undefined);
   const context: EpisodeContext = {
-    project, settings, setProject, reload, createProject, openProject, go, openSettings,
+    project, settings, setProject, reload, createProject, openProject, go, openSettings, saveSettings,
     setLeaveGuard: (guard) => {
       leaveGuard.current = guard;
     },

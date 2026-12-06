@@ -62,5 +62,8 @@ export function ttsAction(quote: Pick<TtsQuote, "local" | "localReady" | "localP
   return { label: "PC 목소리로 만들기", note: ready ? "무료예요. 이 PC의 목소리로 읽어요." : quote.localProblem ?? "", disabled: !ready };
 }
 
+/** Settings show the per-speaker voice names only for a paid model; with the PC voice they stay saved, unseen. */
+export const asksVoiceNames = (ttsModel: string) => ttsModel !== PC_VOICE;
+
 /** A paid model without a fal key: the quiet way to switch to the free PC voice instead. */
 export const offerPcVoice = (quote: Pick<TtsQuote, "local" | "falConnected">) => !quote.local && !quote.falConnected;

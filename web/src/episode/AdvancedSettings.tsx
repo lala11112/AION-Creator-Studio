@@ -6,7 +6,7 @@ import AiSettings from "./AiSettings";
 import type { VoiceLine } from "./episodeTypes";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
-import { PC_VOICE } from "./voiceRules";
+import { asksVoiceNames, PC_VOICE } from "./voiceRules";
 
 // Folders, the style guide and the OBS scene belong to each series (SeriesSettings); these are app-wide.
 export type EpisodeSettings = Settings & {
@@ -109,7 +109,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
           </select>
           {modelChanged && <small className="ep-warn">목소리 이름은 모델마다 달라요. 아래 이름이 바꾼 모델의 목소리인지 확인해 주세요.</small>}
         </label>
-        {speakers.length ? (
+        {!asksVoiceNames(ttsModel) ? null : speakers.length ? (
           <div className="ep-voices">
             {speakers.map((s) => (
               <label className="ep-field" key={s}>

@@ -166,9 +166,8 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
     setError("");
     try {
       const saved = await api<EpisodeSettings>("/api/settings", "PUT", { provider: context.settings.provider, ttsModel: PC_VOICE });
-      // The context offers no way to replace the app's settings, so the saved model is written into the object the
-      // settings dialog reads; otherwise its next save would send the old model back.
-      Object.assign(context.settings, saved);
+      // Back to the app, so the settings dialog opens on the PC voice and its next save keeps it.
+      context.saveSettings(saved);
       setQuote(await api<TtsQuote>(quotePath(withMine)));
       setAskedAt(null);
     } catch (e) {

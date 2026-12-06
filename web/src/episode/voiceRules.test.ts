@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EpisodeProject, VoiceLine } from "./episodeTypes";
 import { allLines } from "./lineRules";
 import {
-  cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, offerPcVoice, PC_VOICE, payArmed, recordButton, ttsAction, ttsSummary, unrecorded,
+  asksVoiceNames, cueLine, firstUnrecorded, formatUsd, isVoiced, myQueue, offerPcVoice, PC_VOICE, payArmed, recordButton, ttsAction, ttsSummary, unrecorded,
   voiceChip, voiceStage,
 } from "./voiceRules";
 
@@ -126,6 +126,12 @@ describe("voiceRules", () => {
     expect(offerPcVoice({ local: true, falConnected: false })).toBe(false);
     expect(offerPcVoice({ falConnected: false })).toBe(true);       // a quote from before the PC voice existed
     expect(PC_VOICE).toBe("pc-voice");
+  });
+
+  it("asks for voice names only for a paid model", () => {
+    expect(asksVoiceNames(PC_VOICE)).toBe(false);
+    expect(asksVoiceNames("fal-ai/minimax/speech-2.8-hd")).toBe(true);
+    expect(asksVoiceNames("elevenlabs/tts/eleven-v4")).toBe(true);
   });
 
   it("does not take the second click of a double click as the go-ahead to pay", () => {
