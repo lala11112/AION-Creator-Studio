@@ -82,6 +82,8 @@ export type SceneBuild = {
   demoMenu?: string | null;
   /** A Python game's failure in full (a Traceback): shown only behind "자세히". */
   detail?: string | null;
+  /** A Python scene stopped by the AI itself (logged out, a limit, too long): its code; error is then its sentence. */
+  errorCode?: string | null;
 };
 
 export type EpisodeProject = {

@@ -8,7 +8,7 @@ import JobProgress from "./JobProgress";
 import { firstSentence, outlineRows, outlineState, primaryAction } from "./outlineRules";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import StepHero, { Arrow } from "./ui/StepHero";
-import { isGameSeries } from "./seriesRules";
+import { gameKindOf, isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 type DraftState = { job: Job | null; topic: { title: string } | null; error: string | null };
@@ -43,7 +43,7 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
   }, []);
 
   const state = outlineState(project, job.busy === "episode-draft");
-  const action = primaryAction(state, gameMode);
+  const action = primaryAction(state, gameMode, gameKindOf(context.currentSeries));
 
   async function receive(body: object = {}) {
     setIncoming(null);
@@ -71,7 +71,7 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
   return (
     <main className="ep-page narrow">
       <StepHero compact mood={job.error ? "sorry" : state === "receiving" ? "laptop" : state === "confirmed" ? "thumbsup" : "writing"} title={title}>
-        {state === "receiving" && job.view && <JobProgress job={job.view} />}
+        {state === "receiving" && job.view && <JobProgress job={job.view} heroTitle={title} />}
         {state === "receiving" && <button className="ep-link" onClick={job.cancel}>그만두기</button>}
         {(state === "ready" || state === "confirmed") && (
           <ol className="ep-outline ep-wide">

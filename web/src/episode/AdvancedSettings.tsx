@@ -151,7 +151,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       </Disclosure>
 
       {error && <div className="ep-error" role="alert">{error}</div>}
-      <div className="ep-row">
+      <div className="ep-row ep-dialog-actions">
         <a href="?legacy=1" className="ep-link" onClick={(e) => {
           if (!onOpenLegacy) return;
           e.preventDefault();

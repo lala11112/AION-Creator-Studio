@@ -192,14 +192,71 @@ class PythonBuildTest(unittest.TestCase):
         self.assertEqual(self.record(0)['attempts'], 2)
 
     def test_ai_error_needs_check_and_restores(self):
+        # F2: the AI's own sentence and code are kept, not the runner's "게임이 실행되지 않았어요."
         write_game(self.folder, code(0))
         self.answers = [AIError('사용 한도에 닿았어요.', code='failed')]
         self.run_job(self.service.start(self.pid, {}))
         record = self.record(0)
-        self.assertEqual((record['status'], record['error']), ('needs_check', FAILED))
-        self.assertIn('Gemini: 사용 한도에 닿았어요.', record['detail'])
+        self.assertEqual((record['status'], record['error'], record['errorCode'], record['detail']),
+                         ('needs_check', 'Gemini: 사용 한도에 닿았어요.', 'failed', None))
         self.assertEqual(read_game(self.folder), code(0))
         self.assertEqual(len(self.game_prompts()), 1)  # an AI error is never sent again
+
+    def test_logged_out_ai_keeps_its_sentence_and_code(self):
+        write_game(self.folder, code(0))
+        self.answers = [AIError('Gemini가 연결돼 있지 않아요. 설정에서 쓸 AI를 골라 주세요.', code='ai_not_connected')]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.record(0)
+        self.assertEqual((record['status'], record['error'], record['errorCode'], record['detail']),
+                         ('needs_check', 'Gemini: Gemini가 연결돼 있지 않아요. 설정에서 쓸 AI를 골라 주세요.', 'ai_not_connected', None))
+        self.assertEqual(read_game(self.folder), code(0))
+
+    def test_cancel_leaves_interrupted_without_error(self):
+        write_game(self.folder, code(0))
+
+        class Cancelling:
+            def text(self, ai, part, prompt, *, model, effort, output, progress, cancel):
+                cancel.set()
+                raise AIError('취소했어요.', code='cancelled')
+
+        ai_router.FAKE = Cancelling()
+        self.run_job(self.service.start(self.pid, {}), expect='cancelled')
+        record = self.record(0)
+        self.assertEqual((record['status'], record['error'], record['errorCode'], record['detail']),
+                         ('interrupted', None, None, None))
+        self.assertIsNotNone(record['finishedAt'])
+        self.assertEqual(read_game(self.folder), code(0))
+
+    def test_two_failures_keep_no_error_code(self):
+        crash = (FIXTURES / 'crash.py').read_text(encoding='utf-8')
+        self.answers = [answer(crash), answer(crash)]
+        self.service._put(self.pid, self.scene_ids()[0], errorCode='failed')  # from an earlier run: cleared on start
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.record(0)
+        self.assertEqual((record['error'], record['errorCode']), (FAILED, None))
+        self.assertIn('ZeroDivisionError', record['detail'])
+
+    def test_gemini_prompt_over_the_limit_asks_for_another_ai(self):
+        # F3: the whole game.py travels in the prompt; past Gemini's command-line limit the scene says so plainly.
+        big = code(0) + '\n' + '# 긴 게임\n' * 3000
+        write_game(self.folder, big)
+        ai_router.FAKE = None
+        with mock.patch.object(ai_router.subprocess, 'Popen', refuse('Popen')):
+            self.run_job(self.service.start(self.pid, {}))
+        record = self.record(0)
+        self.assertEqual((record['status'], record['errorCode'], record['detail']), ('needs_check', 'too_long', None))
+        self.assertEqual(record['error'], '게임이 길어져서 Gemini로는 더 만들 수 없어요. 설정에서 게임 만들기 AI를 바꿔 주세요.')
+        self.assertEqual(read_game(self.folder), big)
+
+    def test_failed_film_waits_for_the_creator_even_with_preview_check_off(self):
+        # F4: a clipless 'done' scene could never be filmed again.
+        self.studio.set_settings({'previewCheck': False})
+        self.tools.py_film = lambda *args, **kwargs: {'ok': False, 'error': 'ffmpeg', 'detail': 'no encoder'}
+        record = self.build_first(1)
+        self.assertEqual((record['status'], record['clip'], record['previewError']), ('preview', None, FAILED))
+        first = self.project()['scenes'][0]
+        self.assertNotIn(first['cuts'][0]['id'], (self.project().get('footage') or {}).get('cuts') or {})
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': first['id']}), expect='failed')  # accepted, films again
 
     def test_undo_only_latest_and_restores(self):
         ids = self.scene_ids()

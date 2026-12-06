@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 from .fonts import BUNDLED
@@ -130,20 +131,28 @@ def _environment(headless):
 
 
 def _args(mode, folder, scene, seconds, seed, frame_delay=0):
+    """The runner's arguments and the scene file written for this run (None without a scene). Each run has a file of
+    its own: a ▶ 해보기 pressed during a check or a film must not replace the scene that run is about to read."""
     folder = Path(folder).resolve()
     args = [mode, '--game', str(folder), '--seconds', str(seconds), '--seed', str(int(seed)), '--font', str(FONT)]
+    path = None
     if scene is not None:
-        path = folder / '.runner' / 'scene.json'
+        path = folder / '.runner' / f'scene-{uuid.uuid4().hex}.json'
         atomic_json(path, scene)
         args += ['--scene', str(path)]
     if frame_delay:
         args += ['--frame-delay', str(frame_delay)]
-    return args
+    return args, path
 
 
-def _start(args, headless, stderr=subprocess.PIPE):
+def _drop_scene(path):
+    if path is not None:
+        path.unlink(missing_ok=True)
+
+
+def _start(args, headless, stderr=subprocess.PIPE, stdout=subprocess.PIPE):
     return subprocess.Popen(runner_command(args), cwd=str(APP), env=_environment(headless), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=stderr, creationflags=NO_WINDOW)
+                            stdout=stdout, stderr=stderr, creationflags=NO_WINDOW)
 
 
 def _result(error, detail=''):
@@ -178,8 +187,11 @@ def _seconds(seconds):
 
 
 def check_game(folder, scene=None, seconds=CHECK_SECONDS, seed=0, cancel=None, frame_delay=0):
-    process = _start(_args('check', folder, scene, _seconds(seconds), seed, frame_delay), True)
-    return _wait(process, CHECK_TIMEOUT, cancel)
+    args, path = _args('check', folder, scene, _seconds(seconds), seed, frame_delay)
+    try:
+        return _wait(_start(args, True), CHECK_TIMEOUT, cancel)
+    finally:
+        _drop_scene(path)
 
 
 def _remove(path):
@@ -197,8 +209,11 @@ def film_game(folder, output, ffmpeg, scene=None, seconds=8, seed=0, cancel=None
     output.parent.mkdir(parents=True, exist_ok=True)
     part = output.with_name(output.name + '.part')
     _remove(part)
-    args = _args('film', folder, scene, _seconds(seconds), seed, frame_delay) + ['--out', str(part), '--ffmpeg', str(ffmpeg)]
-    result = _wait(_start(args, True), FILM_TIMEOUT, cancel)
+    args, path = _args('film', folder, scene, _seconds(seconds), seed, frame_delay)
+    try:
+        result = _wait(_start(args + ['--out', str(part), '--ffmpeg', str(ffmpeg)], True), FILM_TIMEOUT, cancel)
+    finally:
+        _drop_scene(path)
     if result.get('ok') and part.is_file():
         os.replace(part, output)
         result['output'] = str(output)
@@ -210,7 +225,10 @@ def film_game(folder, output, ffmpeg, scene=None, seconds=8, seed=0, cancel=None
 
 
 def play_game(folder, scene=None, seed=0, headless_frames=None):
-    args = _args('play', folder, scene, PLAY_LIMIT, seed)
+    # The scene file stays: nothing waits for the play window to close (it is a small file in the game's .runner).
+    args, _ = _args('play', folder, scene, PLAY_LIMIT, seed)
     if headless_frames is not None:
         args += ['--frames', str(int(headless_frames))]
-    return _start(args, headless_frames is not None, subprocess.DEVNULL)
+        return _start(args, True, subprocess.DEVNULL)  # the caller reads the result line on stdout
+    # Nobody reads the window's output: a pipe would fill and freeze a game that prints every frame.
+    return _start(args, False, subprocess.DEVNULL, subprocess.DEVNULL)

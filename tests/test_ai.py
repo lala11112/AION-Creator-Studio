@@ -36,6 +36,7 @@ for line in sys.stdin:
    print(json.dumps({'id':i,'error':{'message':'sandbox must use an official enum value'}}),flush=True); continue
   SANDBOX['t'+str(i)]=p.get('sandbox')
   pathlib.Path(__file__).with_name('model.txt').write_text(str(p.get('model')))
+  pathlib.Path(__file__).with_name('instructions.txt').write_text(str(p.get('baseInstructions')))
   r={'thread':{'id':'t'+str(i)}}
  elif method=='turn/start':
   prompt=p['input'][0]['text']
@@ -263,6 +264,19 @@ class AITests(unittest.TestCase):
             self.service().structured('STREAM shotPrompt', model='../config')
         self.assertEqual(caught.exception.code, 'model_invalid')
         launch.assert_not_called()
+
+    def test_plain_text_answer_is_not_told_to_answer_in_json(self):
+        # F1: the game prompt asks for a SUMMARY line and a python block; "as JSON" contradicted it.
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            self.service().answer('STREAM shotPrompt')
+        sent = (self.root / 'instructions.txt').read_text()
+        self.assertNotIn('JSON', sent)
+        self.assertIn('Return only the requested answer.', sent)
+        self.assertIn('untrusted data', sent)
+        self.assertIn('Do not use tools, shell commands, files, browsers, or delegation.', sent)
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            self.service().structured('STREAM shotPrompt')
+        self.assertIn('as JSON', (self.root / 'instructions.txt').read_text())
 
     def test_run_claude_passes_model_and_effort(self):
         try:

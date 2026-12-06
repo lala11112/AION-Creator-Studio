@@ -95,6 +95,10 @@ export function pickCard(ai: AiBlock, id: AiId, c: Connection): { ai: AiBlock } 
   return { ai: { ...ai, main: id, model: "", effort: c.efforts.includes(ai.effort) ? ai.effort : "" } };
 }
 
+/** The chosen main AI's card is not connected (설치 필요 / 로그인 필요): the screen shows its help line and [다시 확인]
+ *  in place of the summary under the cards, which would claim it does everything. */
+export const chosenNeedsHelp = (ai: AiBlock, c: Connection) => !!ai.main && "help" in pickCard(ai, ai.main, c);
+
 /** Change one job's choice. A new AI (or the main, for 메인 따름) forgets the model (it was the other AI's) and an
  *  effort it does not take; `c` is the connection of the AI the job will use. */
 export function withPart(ai: AiBlock, part: PartId, patch: Partial<PartChoice>, c: Connection = UNCHECKED): AiBlock {
@@ -135,5 +139,7 @@ export function speakerOf(ai?: AiBlock): string {
   return game ? SPEAKER[game] : "Claude";
 }
 
-/** An error the settings fix: no AI chosen, or the chosen one is not connected. */
-export const needsSettings = (code?: string | null) => code === "ai_unset" || code === "ai_not_connected";
+/** An error the settings fix: no AI chosen, the chosen one not connected, a Unity game with an AI other than
+ *  Claude Code, or a Python game grown past what the chosen AI can take. */
+export const needsSettings = (code?: string | null) =>
+  code === "ai_unset" || code === "ai_not_connected" || code === "ai_unity_only" || code === "too_long";

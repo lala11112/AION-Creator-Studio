@@ -14,6 +14,10 @@ export const STATUS_LABEL: Record<SceneStatus, string> = {
   interrupted: "중단됨",
 };
 
+/** A scene's state in the list; in a Python series the AI makes the game rather than fixes it. */
+export const statusLabel = (kind: GameKind, status: SceneStatus) =>
+  kind === "python" && status === "running" ? "AI가 만드는 중" : STATUS_LABEL[status];
+
 /** Same rule as studio/build.py needs_build: the game must change for dev, demo and camera cuts. */
 export const needsBuild = (scene: EpisodeScene) => (scene.cuts ?? []).some((c) => BUILD_SOURCES.includes(c.source));
 
@@ -105,10 +109,14 @@ export function sceneLinks(kind: GameKind, record: SceneBuild): { reshoot: boole
   return { reshoot: !!record.clip, tryIt: false };
 }
 
-/** The line a stopped scene shows. A Python scene's error is said in the plain sentence (its runner text waits behind
- *  "자세히"); a scene without an error (interrupted when the app closed) says nothing, as a Unity one does. */
+/** The reshoot link in the links row: whenever sceneLinks offers it (a Python scene whose film failed has no clip). */
+export const showsReshootLink = (kind: GameKind, record: SceneBuild) => sceneLinks(kind, record).reshoot;
+
+/** The line a stopped scene shows. A Python scene's runner error is said in the plain sentence (its runner text waits
+ *  behind "자세히"); an AI error (it carries a code) is the AI's own sentence; a scene without an error (interrupted
+ *  when the app closed, or stopped by the user) says nothing, as a Unity one does. */
 export const stoppedText = (kind: GameKind, record: SceneBuild) =>
-  kind === "python" && record.error ? PY_FAILED : record.error ?? "";
+  kind === "python" && record.error && !record.errorCode ? PY_FAILED : record.error ?? "";
 
 /** The scene list's own line while it is folded: how many scenes, and how many of the AI's are made. */
 export function sceneListHint(project: EpisodeProject) {
@@ -126,6 +134,9 @@ export function readinessProblems(readiness: Check[], project: EpisodeProject) {
   const obsNeeded = project.scenes.some((s) => (s.cuts ?? []).some((c) => c.source === "dev") && OPEN.includes(statusOf(project, s.id)));
   return readiness.filter((r) => !r.ok && (r.id !== "obs" || obsNeeded));
 }
+
+/** The readiness row the settings fix (no AI chosen, not connected, Unity only): only the AI row, when it failed. */
+export const rowNeedsSettings = (row: Check) => row.id === "ai" && !row.ok;
 
 /** What an opened row of the scene list says, each an empty string when there is nothing: what went wrong or what
  *  the AI did, the work the scene needs, and the small print (tests, the development recording, a kept attempt). */

@@ -180,9 +180,11 @@ class BuildFlowTest(unittest.TestCase):
             with self.subTest(ai=ai):
                 self.choose_game_ai({'ai': ai})
                 self.game.plans = [self.game.write('pillar.txt')]
-                with self.assertRaises(Invalid) as caught:
+                # F10: the code reaches the HTTP error body (as ai_unset does), so the screen offers the settings.
+                with self.assertRaises(AIError) as caught:
                     self.service.start(self.pid, {})
                 self.assertEqual(str(caught.exception), ai_router.UNITY_ONLY)
+                self.assertEqual(caught.exception.code, 'ai_unity_only')
                 self.assertEqual(self.game.prompts, [])
                 self.assertIsNone(self.service.active_job(self.pid))
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { EXPECTED, expectedFor, formatElapsed, koreanMessage, setDraftAi, shownFraction, timeHint } from "./progressRules";
+import {
+  EXPECTED, expectedFor, formatElapsed, koreanMessage, progressTitleShown, setDraftAi, shownFraction, timeHint,
+} from "./progressRules";
 
 describe("progressRules", () => {
   it("moves with time, follows the engine when it is ahead, and never claims to be done", () => {
@@ -36,5 +38,19 @@ describe("progressRules", () => {
     expect(expectedFor("topic-suggest").title).toBe(EXPECTED["topic-suggest"].title);
     setDraftAi("");
     expect(expectedFor("episode-draft").title).toBe("줄거리를 쓰고 있어요");
+  });
+
+  it("does not repeat the hero's sentence as the progress block's bold line (F15)", () => {
+    expect(progressTitleShown("Gemini가 줄거리를 쓰는 중…", "Gemini가 줄거리를 쓰는 중…")).toBe(false);
+    expect(progressTitleShown("줄거리를 쓰고 있어요", "구르기")).toBe(true);
+    expect(progressTitleShown("MP4를 만드는 중이에요")).toBe(true);  // other screens pass no hero title
+  });
+
+  it("says the game is being made, not fixed, in a Python series (F11)", () => {
+    expect(expectedFor("production-start", "python").title).toBe("AI가 게임을 만드는 중이에요");
+    expect(expectedFor("production-start", "python").seconds).toBe(EXPECTED["production-start"].seconds);
+    expect(expectedFor("production-start", "unity").title).toBe("AI가 게임을 고치는 중이에요");
+    expect(expectedFor("production-start").title).toBe("AI가 게임을 고치는 중이에요");
+    expect(expectedFor("production-reshoot", "python").title).toBe(EXPECTED["production-reshoot"].title);
   });
 });

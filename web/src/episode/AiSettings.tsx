@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
-  AI_LABEL, AIS, EFFORT_LABEL, PART_LABEL, PARTS, UNCHECKED, effortChoices, effortInUse, foldHint, gameNote, hasOverrides, isHelper,
+  AI_LABEL, AIS, EFFORT_LABEL, PART_LABEL, PARTS, UNCHECKED, chosenNeedsHelp, effortChoices, effortInUse, foldHint, gameNote, hasOverrides, isHelper,
   pickCard, resetParts, resolvePart, rowSummary, statusWord, summaryLines, withPart,
   type AiBlock, type AiId, type AiState, type Connection, type PartId,
 } from "./aiRules";
@@ -43,7 +43,10 @@ export default function AiSettings({ ai, onChange }: { ai: AiBlock; onChange: (a
       setChecking(false);
     }
   }
-  const helped = help ? pickCard(ai, help, conn(help)) : null;
+  // The chosen card not connected: its help line takes the summary's place, as if it had been pressed.
+  const mainHelp = chosenNeedsHelp(ai, conn(ai.main));
+  const shown = help ?? (mainHelp && ai.main ? ai.main : null);
+  const helped = shown ? pickCard(ai, shown, conn(shown)) : null;
 
   return (
     <div className="ep-dialog-sect">
@@ -57,14 +60,14 @@ export default function AiSettings({ ai, onChange }: { ai: AiBlock; onChange: (a
           </button>
         ))}
       </div>
-      {help && helped && "help" in helped && (
+      {shown && helped && "help" in helped && (
         <div className="ep-ai-help">
           <span>{helped.help}</span>
-          <button className="ep-btn ghost" type="button" disabled={checking} onClick={() => recheck(help)}>다시 확인</button>
-          {conn(help).message && <small className="ep-muted">{conn(help).message}</small>}
+          <button className="ep-btn ghost" type="button" disabled={checking} onClick={() => recheck(shown)}>다시 확인</button>
+          {conn(shown).message && <small className="ep-muted">{conn(shown).message}</small>}
         </div>
       )}
-      {summaryLines(ai).map((line) => <p key={line} className="ep-muted">{line}</p>)}
+      {!mainHelp && summaryLines(ai).map((line) => <p key={line} className="ep-muted">{line}</p>)}
 
       <Disclosure title="고급 설정" hint={foldHint(ai)}>
         <div className="ep-ai-rows">

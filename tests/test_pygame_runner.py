@@ -321,6 +321,28 @@ class RunnerTest(unittest.TestCase):
         result = check_game(folder_with(self.root, LOOP_GAME), cancel=cancel)
         self.assertEqual(result['error'], 'cancelled')
 
+    def test_each_run_has_its_own_scene_file(self):
+        # F6: a ▶ 해보기 during a check or a film must not replace the scene file that run is about to read.
+        first, first_path = pygame_game._args('check', self.root, {'number': 1}, 3, 1)
+        second, second_path = pygame_game._args('play', self.root, {'number': 2}, 3, 2)
+        self.assertNotEqual(first_path, second_path)
+        self.assertEqual(first[first.index('--scene') + 1], str(first_path))
+        self.assertEqual(json.loads(first_path.read_text(encoding='utf-8'))['number'], 1)
+        self.assertEqual(json.loads(second_path.read_text(encoding='utf-8'))['number'], 2)
+
+    def test_check_removes_its_scene_file(self):
+        game = fixture(self.root, 'jump.py')
+        result = check_game(game, scene={'number': 1, 'title': '점프', 'show': '', 'seconds': 1}, seconds=1)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(list((game / '.runner').glob('scene*.json')), [])
+
+    def test_play_window_has_no_unread_pipe(self):
+        # F9: nobody reads the play window's output; a game printing every frame would fill the pipe and freeze.
+        with mock.patch.object(pygame_game.subprocess, 'Popen') as popen:
+            play_game(self.root)
+        options = popen.call_args.kwargs
+        self.assertNotIn(subprocess.PIPE, (options['stdin'], options['stdout'], options['stderr']))
+
     def test_play_headless_runs_frames(self):
         process = play_game(fixture(self.root, 'jump.py'), headless_frames=30)
         out, _ = process.communicate(timeout=60)
@@ -378,7 +400,7 @@ class FilmTest(unittest.TestCase):
         self.assertNotEqual(one, first('2.mp4', 2, 2))
         self.assertNotEqual(one, first('1b.mp4', 1, 7))
         self.assertEqual(one, first('1c.mp4', 1, 1))
-        self.assertEqual(json.loads((self.game / '.runner' / 'scene.json').read_text(encoding='utf-8'))['number'], 1)
+        self.assertEqual(list((self.game / '.runner').glob('scene*.json')), [])  # F6: each run removes its own file
 
     def test_failed_film_leaves_no_file(self):
         write_game(self.game, (FIXTURES / 'crash.py').read_text(encoding='utf-8'))

@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
 import { mascotUrl } from "./Mascot";
-import { expectedFor, formatElapsed, koreanMessage, shownFraction, timeHint } from "./progressRules";
+import { expectedFor, formatElapsed, koreanMessage, progressTitleShown, shownFraction, timeHint } from "./progressRules";
+import type { GameKind } from "./seriesRules";
 
 export type JobView = { action: string; fraction: number; message: string; startedAt: number; status?: string };
 
 /** A moving bar for an AI wait: what is happening now, time so far and the usual time. The mascot runs along the
  *  bar (and has a coffee while the job waits for its turn). */
-export default function JobProgress({ job }: { job: JobView }) {
+export default function JobProgress({ job, kind, heroTitle }: { job: JobView; kind?: GameKind; heroTitle?: string }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, []);
-  const expected = expectedFor(job.action);
+  const expected = expectedFor(job.action, kind);
   const elapsed = (now - job.startedAt) / 1000;
   // A job still waiting for its turn shows that, instead of a bar that pretends to move.
   const queued = job.status === "queued";
@@ -21,7 +22,7 @@ export default function JobProgress({ job }: { job: JobView }) {
   return (
     <div className="ep-progress" role="progressbar" aria-label={expected.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
       <div className="ep-progress-head">
-        <strong>{expected.title}</strong>
+        {progressTitleShown(expected.title, heroTitle) ? <strong>{expected.title}</strong> : <span />}
         <span className="ep-progress-time">{formatElapsed(elapsed)}</span>
       </div>
       <div className="ep-progress-lane">

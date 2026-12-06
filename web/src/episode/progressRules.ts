@@ -1,4 +1,5 @@
 import { draftWaitTitle } from "./aiRules";
+import type { GameKind } from "./seriesRules";
 
 /** Usual duration of each AI wait (measured 2026-11-02 where noted), shown so a long wait never looks frozen. */
 export const EXPECTED: Record<string, { seconds: number; label: string; title: string }> = {
@@ -20,8 +21,14 @@ let draftAi = "";
 export const setDraftAi = (name: string) => {
   draftAi = name;
 };
-export const expectedFor = (action: string) =>
-  action === "episode-draft" && draftAi ? { ...EXPECTED[action], title: draftWaitTitle(draftAi) } : EXPECTED[action] ?? FALLBACK;
+// kind: the series' game kind, where the caller knows it; a Python game is made, not fixed.
+export const expectedFor = (action: string, kind: GameKind = "") =>
+  action === "episode-draft" && draftAi ? { ...EXPECTED[action], title: draftWaitTitle(draftAi) }
+    : action === "production-start" && kind === "python" ? { ...EXPECTED[action], title: "AI가 게임을 만드는 중이에요" }
+      : EXPECTED[action] ?? FALLBACK;
+
+/** The progress block's bold line, unless the screen's hero already says the same sentence above it. */
+export const progressTitleShown = (title: string, heroTitle?: string) => title !== heroTitle;
 
 /** The bar never claims to be done: it follows the engine when that is ahead, else elapsed time against the usual
  *  duration (85% at the usual time, then slowly toward 97%). */

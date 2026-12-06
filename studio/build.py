@@ -177,7 +177,7 @@ class BuildService:
         if not game_ai:
             raise AIError(ai_router.UNSET, code='ai_unset')
         if game_ai != 'claude':
-            raise Invalid(ai_router.UNITY_ONLY)
+            raise AIError(ai_router.UNITY_ONLY, code='ai_unity_only')  # the code lets the screen offer the settings
         if not self.tools.claude_ready():
             raise Invalid('Claude Code를 설치하고 로그인해 주세요. 게임을 고치는 AI예요.')
         if any(has_dev(s) for s in targets):
@@ -444,7 +444,8 @@ class BuildService:
         seconds = self.studio.assembly.capture_seconds(project, scene_id)
         version = keep_version(folder)
         self._put(project_id, scene_id, status='running', version=version, commit=None, attempts=0, error=None, detail=None,
-                  summary=None, previewAssetId=None, previewError=None, clip=None, startedAt=now(), finishedAt=None)
+                  errorCode=None, summary=None, previewAssetId=None, previewError=None, clip=None, startedAt=now(),
+                  finishedAt=None)
         series = self.studio.series.of_project(project) or {}
         payload = scene_payload(project, scene_id, seconds)
         asked = {**payload, 'creatorWish': note} if note else payload
@@ -482,7 +483,17 @@ class BuildService:
                 restore_version(folder, version)
             except (Invalid, OSError) as restore_error:
                 detail += f'\n(The game file kept before this scene could not be put back: {restore_error})'
-            self._put(project_id, scene_id, status='needs_check', error=FAILED, detail=detail, finishedAt=now())
+            if cancel.is_set() or (isinstance(exc, AIError) and exc.code == 'cancelled'):
+                # The user's ■ 멈추기: no error to show; the job runner records the job as cancelled.
+                self._put(project_id, scene_id, status='interrupted', error=None, detail=None, errorCode=None, finishedAt=now())
+                raise
+            if isinstance(exc, AIError):  # logged out, a usage limit, a rejected model...: the AI's own sentence
+                error = f'게임이 길어져서 {chosen["label"]}로는 더 만들 수 없어요. 설정에서 게임 만들기 AI를 바꿔 주세요.' \
+                    if exc.code == 'too_long' else str(exc)
+                self._put(project_id, scene_id, status='needs_check', error=error, errorCode=exc.code, detail=None,
+                          finishedAt=now())
+                return 'needs_check'
+            self._put(project_id, scene_id, status='needs_check', error=FAILED, detail=detail, errorCode=None, finishedAt=now())
             return 'needs_check'
         commit = change_id(folder)
         add_summary(folder, f'{project_id}/{scene_id}', game['summary'])
@@ -495,7 +506,9 @@ class BuildService:
         try:
             fields.update(self._film_python(project_id, project, folder, index, payload, seconds, cancel))
         except (Invalid, RuntimeError, OSError) as exc:
-            fields.update(previewError=FAILED, detail=str(exc))  # the scene stands; it can still be accepted or undone
+            # The scene stands and waits, whatever previewCheck says: it can be filmed again, accepted or undone.
+            fields.update(previewError=FAILED, detail=str(exc), status='preview')
+            stop = True
         self._put(project_id, scene_id, footage=None if stop else 'use', **fields, finishedAt=now())
         return fields['status']
 

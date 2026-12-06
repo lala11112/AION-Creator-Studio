@@ -40,6 +40,10 @@ describe("primaryAction", () => {
   });
   it("starts the build from a ready outline and says so", () => {
     expect(primaryAction("ready", true)).toEqual({ label: "이대로 만들기", hint: "누르면 AI가 게임을 고치기 시작해요" });
+    expect(primaryAction("ready", true, "unity")).toEqual({ label: "이대로 만들기", hint: "누르면 AI가 게임을 고치기 시작해요" });
+  });
+  it("says the game is made, not fixed, in a Python series (F11)", () => {
+    expect(primaryAction("ready", true, "python")).toEqual({ label: "이대로 만들기", hint: "누르면 AI가 게임을 만들기 시작해요" });
   });
   it("only settles the outline when the series has no game", () => {
     expect(primaryAction("ready", false)).toEqual({ label: "이대로 정하기" });

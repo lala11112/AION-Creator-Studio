@@ -9,6 +9,15 @@ export function gameCuts(kind: GameKind): { sources: CutSource[]; cameras: boole
   return { sources: [], cameras: true };
 }
 
+/** "＋ 화면 추가" adds a game cut only in a Unity series: in a Python series only a scene's own first demo cut gets
+ *  the scene clip, so an added cut is the plain one a series without a game gets. */
+export const addsGameCut = (kind: GameKind) => kind === "unity";
+
+/** Cuts the 완성 screen offers to film automatically: none in a Python series (that filming is Unity's; such a cut
+ *  goes in as a card, as any cut without footage does). */
+export const autoCaptureCount = (kind: GameKind, cuts: { kind: string; footage?: unknown }[]) =>
+  kind === "python" ? 0 : cuts.filter((c) => c.kind === "capture" && !c.footage).length;
+
 const SPEAKER = /^\[([^\]\n]{1,20})\]\s*$/;
 
 /** Spoken lines in order; a line belongs to the last [speaker] above it (same rule as studio/production.py). */

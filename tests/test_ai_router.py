@@ -390,7 +390,7 @@ class RouterTest(unittest.TestCase):
         studio, launched, _ = self.real_process_studio('gemini')
         with self.assertRaises(AIError) as caught:
             ai_router.run(studio, 'draft', 'x' * 24001)
-        self.assertEqual(caught.exception.code, 'failed')
+        self.assertEqual(caught.exception.code, 'too_long')  # F3: the game build turns this code into its own sentence
         self.assertTrue(str(caught.exception).startswith('Gemini: '))
         self.assertEqual(launched, [])
         recipe = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
@@ -398,6 +398,37 @@ class RouterTest(unittest.TestCase):
         prompt = draft_prompt({'title': '공격력 999', 'logline': '거의 이겼는데'}, recipe, load_library(),
                               studio.episode.context(), note='짧게')
         self.assertLess(len(prompt), 24000)
+
+    def test_model_starting_with_a_dash_is_refused(self):
+        # F7: a hand-edited model such as "--x" would reach the CLI as a flag.
+        for bad in ('--x', '-m'):
+            for where in (block('claude', model=bad), block('claude', draft={'model': bad})):
+                with self.subTest(bad=bad, where=where), self.assertRaises(Invalid) as caught:
+                    ai_router.validate(where)
+                self.assertEqual(str(caught.exception), 'AI 설정을 확인해 주세요.')
+        self.assertEqual(ai_router.validate(block('gemini', 'gemini-3-pro'))['model'], 'gemini-3-pro')
+        self.assertEqual(ai_router.validate(block('claude', 'a-b'))['model'], 'a-b')
+
+    def test_wait_timeout_after_the_answer_never_shows_the_prompt(self):
+        # F8: subprocess.TimeoutExpired carries the command line, which holds Gemini's whole prompt.
+        import subprocess
+        studio, launched, _ = self.real_process_studio('gemini')
+
+        def wait(timeout=None):
+            raise subprocess.TimeoutExpired(['agy.exe', '-p', 'SECRET PROMPT TEXT'], timeout)
+
+        def popen(args, **kwargs):
+            launched.append(HangingProcess())
+            launched[-1].release.set()
+            launched[-1].wait = wait
+            return launched[-1]
+
+        with patch('studio.ai_router.subprocess.Popen', side_effect=popen), self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'SECRET PROMPT TEXT')
+        self.assertEqual(caught.exception.code, 'timeout')
+        self.assertEqual(str(caught.exception), 'Gemini: ' + ai_router.TIMED_OUT)
+        self.assertIsNone(caught.exception.__cause__.__cause__)
+        self.assertNotIn('SECRET', str(caught.exception))
 
     def test_check_reads_login_only(self):
         ai_router.FAKE = None

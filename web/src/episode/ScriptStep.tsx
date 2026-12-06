@@ -7,7 +7,7 @@ import type { CameraPreset, Cut, CutSource, EpisodeProject, EpisodeScene, FunId,
 import JobProgress from "./JobProgress";
 import { FunBar } from "./RecipeStep";
 import { actualMix, mixGap } from "./recipeRules";
-import { gameCuts, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+import { addsGameCut, gameCuts, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
 import { Arrow, Mini } from "./ui/StepHero";
@@ -214,7 +214,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
                   {cut.effects.length ? <small className="ep-muted">화면 효과: {cut.effects.join(" · ")}</small> : null}
                 </div>
               ))}
-              <button className="ep-btn soft" onClick={() => change({ ...scene, cuts: [...cuts, newCut(newId(), gameMode)] })}>＋ 화면 추가</button>
+              <button className="ep-btn soft" onClick={() => change({ ...scene, cuts: [...cuts, newCut(newId(), addsGameCut(gameKindOf(context.currentSeries)))] })}>＋ 화면 추가</button>
             </div>
           </div>
           <Disclosure title="자세히 조정" hint="주된 재미 · 예상 길이 · 분위기와 비교" open={context.expert}>

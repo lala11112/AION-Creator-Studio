@@ -100,7 +100,7 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
         )}
       </Disclosure>
       {error && <div className="ep-error" role="alert">{error}</div>}
-      <div className="ep-row">
+      <div className="ep-row ep-dialog-actions">
         <span className="ep-spacer" />
         <button className="ep-btn ghost" onClick={onClose}>닫기</button>
         <button className="ep-btn" disabled={saving || !fields.name.trim()} onClick={save}>{saving ? "저장 중…" : "저장"}</button>

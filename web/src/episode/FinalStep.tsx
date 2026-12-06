@@ -5,6 +5,8 @@ import type { FootageCut, Material, VoiceLine } from "./episodeTypes";
 import JobProgress from "./JobProgress";
 import MaterialPicker, { seconds } from "./MaterialPicker";
 import { SOURCES } from "./ScriptStep";
+import { autoCaptureCount } from "./scriptRules";
+import { gameKindOf } from "./seriesRules";
 import { celebrate } from "./ui/Confetti";
 import Disclosure from "./ui/Disclosure";
 import StepHero, { Arrow, Mini } from "./ui/StepHero";
@@ -65,7 +67,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
   }
 
   const all = cuts ?? [];
-  const toCapture = all.filter((c) => c.kind === "capture" && !c.footage).length;
+  const toCapture = autoCaptureCount(gameKindOf(series), all);
   const emptyCuts = all.filter((c) => c.kind !== "skip" && !c.footage).length;
   const emptyFiles = all.filter((c) => c.kind === "file" && !c.footage).length;
   const silent = lines.filter((l) => !isVoiced(l)).length;

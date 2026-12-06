@@ -6,8 +6,9 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems,
-  recordOf, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, stoppedText, uiNotice, undoLabel,
+  TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems, recordOf,
+  reshootChoice, rowNeedsSettings, sceneDetails, sceneLinks, sceneListHint, showsReshootLink, startLabel, statusLabel, statusOf, stoppedText,
+  uiNotice, undoLabel,
 } from "./productionRules";
 import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
@@ -202,7 +203,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
     <main className="ep-page narrow">
       {board.state === "running" && job && (
         <StepHero compact mood="fixing" title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
-          <JobProgress job={job.view} />
+          <JobProgress job={job.view} kind={python ? "python" : "unity"} />
           {!python && <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>}
           <button className="ep-link" onClick={stop}>■ 멈추기</button>
           {problem}
@@ -224,7 +225,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
               : (
                 <div className="ep-error">
                   {record.previewError || "장면 영상을 찍지 못했어요."}{" "}
-                  <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>
+                  {/* One reshoot link: here, unless the links row below already offers it. */}
+                  {!links?.reshoot && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
                 </div>
               )}
           {uiNotice(record) && <p className="ep-muted">{uiNotice(record)}</p>}
@@ -245,7 +247,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
             : (
               <div className="ep-links">
                 {links?.tryIt && <button className="ep-link" disabled={busy} onClick={() => void tryIt(scene.id)}>{TRY_LABEL}</button>}
-                {record.clip && links?.reshoot && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
+                {showsReshootLink(python ? "python" : "unity", record) && <button className="ep-link" disabled={busy} onClick={() => reshoot(scene.id, reshootChoice(record).showUi)}>{reshootChoice(record).label}</button>}
                 {!redoOpen && <button className="ep-link" disabled={busy} onClick={() => setRedoOpen(true)}>다시 만들기</button>}
                 <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>{undoLabel(record)}</button>
               </div>
@@ -255,7 +257,10 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
 
       {board.state === "failed" && scene && record && (
         <StepHero compact mood="oops" title={`장면 ${board.number}에서 멈췄어요`}>
-          <div className="ep-error">{stoppedText(python ? "python" : "unity", record)}</div>
+          <div className="ep-error">
+            {stoppedText(python ? "python" : "unity", record)}
+            {needsSettings(record.errorCode) && <> <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></>}
+          </div>
           {python && record.detail && <details className="ep-muted"><summary>자세히</summary>
             <pre style={{ whiteSpace: "pre-wrap", maxHeight: 240, overflow: "auto" }}>{record.detail}</pre></details>}
           <div className="ep-ask ep-wide">{noteInput}</div>
@@ -292,7 +297,12 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       <Disclosure title="장면 목록" hint={sceneListHint(project)}>
         {problems.length > 0 && (
           <div className="ep-ready">
-            {problems.map((r) => <span key={r.id} className="ep-chip bad" title={r.message}>! {r.message}</span>)}
+            {problems.map((r) => (
+              <span key={r.id}>
+                <span className="ep-chip bad" title={r.message}>! {r.message}</span>
+                {rowNeedsSettings(r) && <> <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></>}
+              </span>
+            ))}
             {/* Like every button here, it takes the last message with it: the reason a start was refused for must
                 not stay on screen above a list that now says "ready". */}
             <button className="ep-link" onClick={() => { setError(""); load(); }}>↻ 다시 확인</button>
@@ -310,7 +320,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
                   <span className="ep-num">{i + 1}</span>
                   <strong>{s.title}</strong>
                   {listed && needsBuild(listed)
-                    ? <span className={`ep-chip status-${status}`}>{STATUS_LABEL[status]}</span>
+                    ? <span className={`ep-chip status-${status}`}>{statusLabel(python ? "python" : "unity", status)}</span>
                     : <span className="ep-chip quiet">게임 작업 없음</span>}
                   <span className="ep-board-caret" aria-hidden>›</span>
                 </button>

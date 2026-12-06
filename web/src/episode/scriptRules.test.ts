@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject } from "./episodeTypes";
-import { countLines, gameCuts, redraftAsks, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+import { addsGameCut, autoCaptureCount, countLines, gameCuts, redraftAsks, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+
+describe("Python series cuts (F5)", () => {
+  const cuts = [{ kind: "capture", footage: null }, { kind: "capture", footage: { path: "a.mp4" } }, { kind: "file", footage: null }];
+  it("never offers Unity filming in a Python series", () => {
+    expect(autoCaptureCount("python", cuts)).toBe(0);
+    expect(autoCaptureCount("unity", cuts)).toBe(1);
+  });
+  it("adds a plain screen cut in a Python series: only a scene's own first demo cut gets the scene clip", () => {
+    expect(addsGameCut("python")).toBe(false);
+    expect(addsGameCut("")).toBe(false);
+    expect(addsGameCut("unity")).toBe(true);
+  });
+});
 
 describe("redraft warning", () => {
   const project = {

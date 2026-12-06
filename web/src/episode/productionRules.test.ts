@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
   PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision,
-  readinessProblems, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, stoppedText, uiNotice, undoLabel,
+  readinessProblems, reshootChoice, rowNeedsSettings, sceneDetails, sceneLinks, sceneListHint, showsReshootLink, startLabel, statusLabel, statusOf,
+  stoppedText, uiNotice, undoLabel,
 } from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
@@ -142,6 +143,34 @@ describe("productionRules", () => {
     expect(stoppedText("python", { status: "interrupted", error: null })).toBe(stoppedText("unity", { status: "interrupted", error: null }));
     expect(stoppedText("python", { status: "interrupted" })).toBe("");
     expect(stoppedText("unity", { status: "needs_check", error: "테스트를 통과하지 못했어요." })).toBe("테스트를 통과하지 못했어요.");
+  });
+
+  it("says the AI's own sentence when a Python scene stopped on an AI error (F2)", () => {
+    expect(stoppedText("python", { status: "needs_check", error: "Gemini: 사용 한도에 닿았어요.", errorCode: "failed" }))
+      .toBe("Gemini: 사용 한도에 닿았어요.");
+    expect(stoppedText("python", { status: "needs_check", error: "게임이 실행되지 않았어요.", errorCode: null, detail: "Traceback" })).toBe(PY_FAILED);
+    expect(stoppedText("python", { status: "interrupted", error: null, errorCode: null })).toBe("");
+  });
+
+  it("offers the reshoot link of a Python preview without a clip (F4)", () => {
+    expect(showsReshootLink("python", { status: "preview", clip: null, previewError: PY_FAILED })).toBe(true);
+    const clip = { path: "D:/a.mp4", seconds: 8, demoRan: true, uiHidden: false, demoMenu: "" };
+    expect(showsReshootLink("python", { status: "preview", clip })).toBe(false);
+    expect(showsReshootLink("unity", { status: "preview", clip })).toBe(true);
+    expect(showsReshootLink("unity", { status: "preview", clip: null })).toBe(false);
+  });
+
+  it("says the game is being made, not fixed, in a Python series (F11)", () => {
+    expect(statusLabel("python", "running")).toBe("AI가 만드는 중");
+    expect(statusLabel("unity", "running")).toBe("AI가 고치는 중");
+    expect(statusLabel("", "running")).toBe("AI가 고치는 중");
+    expect(statusLabel("python", "done")).toBe(STATUS_LABEL.done);
+  });
+
+  it("offers the settings beside a failed AI row only (F14)", () => {
+    expect(rowNeedsSettings({ id: "ai", ok: false, message: "쓸 AI를 골라 주세요." })).toBe(true);
+    expect(rowNeedsSettings({ id: "ai", ok: true, message: "" })).toBe(false);
+    for (const id of ["unity", "obs", "git"]) expect(rowNeedsSettings({ id, ok: false, message: "x" })).toBe(false);
   });
 
   it("picks the particle after a scene number", () => {

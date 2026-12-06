@@ -32,7 +32,8 @@ EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 CODEX_EFFORTS = ('low', 'medium', 'high', 'xhigh')
 CLAUDE_MODELS = ('fable', 'opus', 'sonnet', 'haiku')
 MODEL = re.compile(r'[A-Za-z0-9._\-\[\]]{1,100}')
-CODES = ('ai_unset', 'ai_not_connected', 'cancelled', 'timeout', 'failed', 'invalid_output', 'tool_used', 'model_rejected')
+CODES = ('ai_unset', 'ai_not_connected', 'cancelled', 'timeout', 'failed', 'invalid_output', 'tool_used', 'model_rejected',
+         'too_long')
 UNITY_ONLY = '유니티 게임 고치기는 아직 Claude Code만 할 수 있어요. 설정에서 게임 만들기를 Claude Code로 바꿔 주세요.'
 UNSET = '쓸 AI를 골라 주세요.'
 INVALID = 'AI 설정을 확인해 주세요.'
@@ -85,7 +86,8 @@ def _one_of(value, allowed):
 def _model(value):
     if value == '':
         return ''
-    if not isinstance(value, str) or not MODEL.fullmatch(value):
+    # A leading '-' would reach the CLI as a flag ('--model --x').
+    if not isinstance(value, str) or not MODEL.fullmatch(value) or value.startswith('-'):
         raise Invalid(INVALID)
     return value
 
@@ -395,7 +397,11 @@ def _run_process(args, cwd, stdin_text, timeout, cancel):
             if line is None:
                 break
             seen.append(line)
-        process.wait(timeout=30)
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            # Never its text: for Gemini the command line in it holds the whole prompt.
+            raise AIError(TIMED_OUT, code='timeout') from None
     finally:
         _stop_tree(process)
         for stream in (process.stdout, process.stderr):
@@ -509,7 +515,7 @@ def read_agy_stream(lines, model):
 
 def _gemini(studio, prompt, model, effort, progress, cancel, timeout):
     if len(prompt) > GEMINI_PROMPT_LIMIT:
-        raise AIError(f'보낼 글이 너무 길어요({len(prompt):,}자, 최대 {GEMINI_PROMPT_LIMIT:,}자). ' + NO_RETRY, code='failed')
+        raise AIError(f'보낼 글이 너무 길어요({len(prompt):,}자, 최대 {GEMINI_PROMPT_LIMIT:,}자). ' + NO_RETRY, code='too_long')
     exe = agy_exe()
     if not exe:
         raise AIError('Antigravity CLI(agy)가 이 PC에 없어요. 설치하고 로그인해 주세요.', code='failed')

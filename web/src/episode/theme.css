@@ -194,6 +194,8 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 .ep-dialog-peek .ep-mascot { animation: none; }
 .ep-dialog h2 { font-size: 22px; font-weight: 900; }
 .ep-dialog h3 { font-size: 15px; font-weight: 900; }
+/* The settings windows' button row stays in view at the bottom of the card's scroll area (1280×800). */
+.ep-dialog-actions { position: sticky; bottom: 0; z-index: 2; margin: 0 -26px -22px; padding: 12px 26px 22px; background: var(--surface); border-top: 1.5px solid var(--hair); }
 .ep-dialog-sect { display: grid; gap: 12px; padding-top: 14px; border-top: 1.5px dashed var(--hair); }
 /* Settings open with the series: what needs a look, the series in use, and what one can do about series. */
 .ep-series-sect { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1.5px dashed var(--hair); }

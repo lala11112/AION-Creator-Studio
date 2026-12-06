@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type AiBlock, type AiId, type Connection, type PartId,
-  aiChanged, draftWaitTitle, effortChoices, effortInUse, foldHint, gameNote, hasOverrides, isHelper, needsSettings, pickCard,
+  aiChanged, chosenNeedsHelp, draftWaitTitle, effortChoices, effortInUse, foldHint, gameNote, hasOverrides, isHelper, needsSettings, pickCard,
   resetParts, rowSummary, speakerOf, statusWord, summaryLines, withPart,
 } from "./aiRules";
 
@@ -64,6 +64,14 @@ describe("aiRules", () => {
     expect(gameNote(block("claude"))).toBeNull();
     expect(gameNote(block("codex", { game: { ai: "claude" } }))).toBeNull();
     expect(gameNote(block(""))).toBeNull();
+  });
+
+  it("shows the chosen card's help instead of the summary when it is not connected (F13)", () => {
+    expect(chosenNeedsHelp(block("gemini"), conn("install"))).toBe(true);
+    expect(chosenNeedsHelp(block("gemini"), conn("login"))).toBe(true);
+    expect(chosenNeedsHelp(block("gemini"), conn("ready"))).toBe(false);
+    expect(chosenNeedsHelp(block("gemini"), conn("unchecked"))).toBe(false);
+    expect(chosenNeedsHelp(block(""), conn("install"))).toBe(false);
   });
 
   it("picks a connected card and explains how to connect the others", () => {
@@ -139,8 +147,12 @@ describe("aiRules", () => {
   it("offers the settings only for a missing or unconnected AI", () => {
     expect(needsSettings("ai_unset")).toBe(true);
     expect(needsSettings("ai_not_connected")).toBe(true);
+    expect(needsSettings("ai_unity_only")).toBe(true);  // F10
+    expect(needsSettings("too_long")).toBe(true);  // F3
     expect(needsSettings("failed")).toBe(false);
     expect(needsSettings("")).toBe(false);
+    expect(needsSettings(undefined)).toBe(false);
+    expect(needsSettings(null)).toBe(false);
   });
 
   it("uses the game AI's name as the script speaker", () => {
