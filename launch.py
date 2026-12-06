@@ -9,6 +9,11 @@ def main():
     if sys.argv[1:2] == ['--pyrunner']:
         from studio.pygame_runner import main as run_game
         return run_game(sys.argv[2:])
+    # The packaged engine's form of the Gemini work folder's deny hook (studio/agy_deny.py is not a file there).
+    if sys.argv[1:2] == ['--agy-deny']:
+        from studio.agy_deny import main as deny
+        deny()
+        return 0
     import argparse
     from pathlib import Path
     from studio.instance import InstanceLock

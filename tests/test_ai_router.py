@@ -235,6 +235,18 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(gate['PreToolUse'][0]['matcher'], '*')
         self.assertIn('agy_deny.py', gate['PreToolUse'][0]['hooks'][0]['command'])
 
+    def test_gemini_deny_hook_runs_through_the_packaged_engine(self):
+        import subprocess
+        import sys
+        work = self.root / 'job'
+        with patch.object(sys, 'frozen', True, create=True), \
+                patch.object(sys, 'executable', r'C:\Apps\AionBackend\AionBackend.exe'):
+            ai_router.prepare_agy_folder(work)
+        hooks = json.loads((work / '.agents' / 'hooks.json').read_text(encoding='utf-8'))
+        command = next(iter(hooks.values()))['PreToolUse'][0]['hooks'][0]['command']
+        self.assertEqual(command, subprocess.list2cmdline([r'C:\Apps\AionBackend\AionBackend.exe', '--agy-deny']))
+        self.assertNotIn('agy_deny.py', command)
+
     def test_deny_hook_refuses(self):
         import subprocess
         import sys

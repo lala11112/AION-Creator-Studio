@@ -477,10 +477,17 @@ def prepare_agy_folder(work):
     agents = Path(work) / '.agents'
     (agents / 'agents').mkdir(parents=True, exist_ok=True)
     (agents / 'agents' / 'aion-text.md').write_text(AGENT, encoding='utf-8')
-    command = subprocess.list2cmdline([sys.executable, str(Path(__file__).with_name('agy_deny.py'))])
+    command = agy_deny_command()
     hooks = {'aion-text-only': {'enabled': True, 'PreToolUse': [
         {'matcher': '*', 'hooks': [{'type': 'command', 'command': command, 'timeout': 10}]}]}}
     (agents / 'hooks.json').write_text(json.dumps(hooks, indent=2), encoding='utf-8')
+
+
+def agy_deny_command():
+    """The packaged engine has no agy_deny.py on disk: it runs the hook as `AionBackend.exe --agy-deny` (see launch.py)."""
+    if getattr(sys, 'frozen', False):
+        return subprocess.list2cmdline([sys.executable, '--agy-deny'])
+    return subprocess.list2cmdline([sys.executable, str(Path(__file__).with_name('agy_deny.py'))])
 
 
 def agy_text_args(exe, model, effort, timeout, prompt):
