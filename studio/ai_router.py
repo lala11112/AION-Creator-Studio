@@ -155,12 +155,21 @@ def ai_state(studio):
             'connections': {ai: {**_unchecked(studio, ai), **studio.ai_connections.get(ai, {})} for ai in AIS}}
 
 
+def _real_exe(fixed, name):
+    """The program at its known path, else on PATH, but only a real .exe: a .cmd/.bat wrapper runs through cmd.exe,
+    which would read &, | and %VAR% in the arguments (Gemini's prompt is one) as shell syntax. None = not installed."""
+    for found in (fixed if Path(fixed).is_file() else None, shutil.which(name)):
+        if found and Path(found).suffix.lower() == '.exe':
+            return found
+    return None
+
+
 def claude_exe():
-    return CLAUDE_EXE if Path(CLAUDE_EXE).is_file() else shutil.which('claude')
+    return _real_exe(CLAUDE_EXE, 'claude')
 
 
 def agy_exe():
-    return AGY_EXE if Path(AGY_EXE).is_file() else shutil.which('agy')
+    return _real_exe(AGY_EXE, 'agy')
 
 
 def _check_claude(folder):
@@ -340,6 +349,16 @@ def _pump(stream, lines):
     lines.put(None)
 
 
+def _feed(stream, text):
+    """Write the prompt on its own thread: a CLI that does not read its stdin must not keep cancel and the time
+    limit from working (a draft prompt is bigger than the pipe buffer). Stopping the process ends the write."""
+    try:
+        stream.write(text)
+        stream.close()
+    except (OSError, ValueError):
+        pass  # the process went away; its missing answer is reported as such
+
+
 def _drain(stream):
     try:
         for _ in stream:
@@ -361,13 +380,9 @@ def _run_process(args, cwd, stdin_text, timeout, cancel):
     threading.Thread(target=_pump, args=(process.stdout, lines), daemon=True).start()
     threading.Thread(target=_drain, args=(process.stderr,), daemon=True).start()
     deadline = time.monotonic() + timeout
+    if stdin_text is not None:
+        threading.Thread(target=_feed, args=(process.stdin, stdin_text), daemon=True).start()
     try:
-        if stdin_text is not None:
-            try:
-                process.stdin.write(stdin_text)
-                process.stdin.close()
-            except OSError as exc:
-                raise AIError(FAILED, code='failed') from exc
         while True:
             if cancel is not None and cancel.is_set():
                 raise AIError('취소했어요.', code='cancelled')

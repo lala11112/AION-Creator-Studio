@@ -44,10 +44,11 @@ class FakeYouTube:
 class HangingProcess:
     """A Popen stand-in that never answers until released."""
 
-    def __init__(self):
+    def __init__(self, stuck_stdin=False):
         self.release = threading.Event()
         self.returncode = None
         self.pid = 4242
+        self.stuck_stdin = stuck_stdin
         test = self
 
         class Out:
@@ -64,7 +65,12 @@ class HangingProcess:
 
         class In:
             def write(self, text):
-                pass
+                # A CLI that never reads its stdin: a prompt bigger than the pipe buffer blocks the write until the
+                # process is stopped (bounded here, so the old code fails the test instead of hanging it).
+                if test.stuck_stdin:
+                    test.release.wait(5)
+                    if test.release.is_set():
+                        raise OSError('pipe closed')
 
             def close(self):
                 pass
@@ -284,18 +290,22 @@ class RouterTest(unittest.TestCase):
             ai_router.read_agy_stream(self.agy_lines(model='gemini-3-flash'), 'gemini-4-pro')
         self.assertEqual(caught.exception.code, 'failed')
 
-    def real_process_studio(self, main):
+    def real_process_studio(self, main, stuck_stdin=False):
         ai_router.FAKE = None
         studio = self.studio(block(main))
         launched, stopped = [], []
 
         def popen(args, **kwargs):
-            launched.append(HangingProcess())
+            launched.append(HangingProcess(stuck_stdin))
             return launched[-1]
+
+        def stop(process):
+            stopped.append(process)
+            process.release.set()  # a stopped process closes its pipes
 
         self.addCleanup(lambda: [p.release.set() for p in launched])
         patches = [patch('studio.ai_router.subprocess.Popen', side_effect=popen),
-                   patch('studio.ai_router._stop_tree', side_effect=stopped.append),
+                   patch('studio.ai_router._stop_tree', side_effect=stop),
                    patch('studio.ai_router.claude_exe', return_value='claude.exe'),
                    patch('studio.ai_router.agy_exe', return_value='agy.exe')]
         for p in patches:
@@ -322,6 +332,59 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'timeout')
         self.assertEqual(str(caught.exception), 'Claude Code: 정해진 시간 안에 답하지 못했어요. 자동으로 다시 보내지 않았어요.')
         self.assertEqual(stopped, launched)
+
+    def test_cancel_and_timeout_work_while_the_prompt_is_being_written(self):
+        # Fix round 1: Claude Code gets the prompt on stdin; a CLI that never reads it must not hang the job.
+        import time
+        studio, launched, stopped = self.real_process_studio('claude', stuck_stdin=True)
+        cancel = threading.Event()
+        threading.Timer(.3, cancel.set).start()
+        started = time.monotonic()
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'x' * 20000, cancel=cancel)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(caught.exception.code, 'cancelled')
+        self.assertEqual(stopped, launched)
+        started = time.monotonic()
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'x' * 20000, timeout=.3)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(caught.exception.code, 'timeout')
+        self.assertEqual(stopped, launched)
+        self.assertEqual(len(launched), 2)
+
+    def test_only_a_real_exe_is_accepted(self):
+        # Fix round 1: a .cmd/.bat found on PATH runs through cmd.exe, which would read the prompt's & | %VAR%.
+        missing = self.root / 'none.exe'
+        for found, accepted in (('C:/tools/agy.cmd', False), ('C:/tools/agy.BAT', False), ('C:/tools/agy', False),
+                                ('C:/tools/agy.exe', True), ('C:/tools/agy.EXE', True)):
+            with self.subTest(found=found), patch('studio.ai_router.AGY_EXE', missing), \
+                    patch('studio.ai_router.CLAUDE_EXE', missing), \
+                    patch('studio.ai_router.shutil.which', return_value=found):
+                self.assertEqual(bool(ai_router.agy_exe()), accepted)
+                self.assertEqual(bool(ai_router.claude_exe()), accepted)
+        fixed = self.root / 'agy.cmd'
+        fixed.write_text('', encoding='utf-8')
+        with patch('studio.ai_router.AGY_EXE', fixed), patch('studio.ai_router.shutil.which', return_value=None):
+            self.assertIsNone(ai_router.agy_exe())
+        # A wrapper counts as not installed for the check, and a call refuses before any process starts.
+        ai_router.FAKE = None
+        studio = self.studio(block('gemini'))
+        commands, launched = [], []
+        with patch('studio.ai_router.AGY_EXE', missing), patch('studio.ai_router.CLAUDE_EXE', missing), \
+                patch('studio.ai_router.shutil.which', return_value='C:/npm/agy.cmd'), \
+                patch('studio.ai_router.run_cli', side_effect=lambda args, **k: commands.append(args)), \
+                patch('studio.ai_router.subprocess.Popen', side_effect=lambda *a, **k: launched.append(a)):
+            state = ai_router.check(studio, 'gemini')
+            self.assertEqual(state['connections']['gemini']['status'], 'install')
+            self.assertEqual(ai_router.check(studio, 'claude')['connections']['claude']['status'], 'install')
+            studio.ai_connections = {}  # never checked: the call itself must refuse
+            for main in ('gemini', 'claude'):
+                studio.settings['ai'] = block(main)
+                with self.assertRaises(AIError) as caught:
+                    ai_router.run(studio, 'draft', 'a & del x | %PATH%')
+                self.assertEqual(caught.exception.code, 'failed')
+        self.assertEqual((commands, launched), ([], []))
 
     def test_long_prompt_refused_for_gemini(self):
         studio, launched, _ = self.real_process_studio('gemini')
