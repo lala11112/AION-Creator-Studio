@@ -5,9 +5,15 @@ import time
 import unittest
 from pathlib import Path
 
+from studio import ai_router
 from studio.server import Studio
 from studio.store import Invalid
 from studio.voice import voice_lines
+
+try:
+    from ai_fixture import FakeAI as FakeRouterAI, legacy_settings
+except ImportError:  # run as tests.test_episode_flow
+    from tests.ai_fixture import FakeAI as FakeRouterAI, legacy_settings
 
 RECIPE = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
           'principles': {'value_turn': 'strong'}, 'techniques': ['cold_open'], 'reason': '웃음 중심'}
@@ -61,6 +67,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.ai = FakeAI()
+        legacy_settings(self.temp.name)
         self.studio = Studio(Path(self.temp.name), ai=self.ai, media=FakeMedia(), youtube=FakeYouTube())
         self.addCleanup(self.studio.jobs.shutdown)
         self.pid = self.studio.new_project('편', 'script')['id']
@@ -237,7 +244,7 @@ class EpisodeFlowTest(unittest.TestCase):
         result = self.studio.episode.production(self.pid)
         self.assertEqual([t['kind'] for t in result['board']['scenes'][0]['tasks']],
                          ['implement', 'capture', 'record'])  # no recording of the AI at work in a new draft
-        self.assertEqual([r['id'] for r in result['readiness']], ['unity', 'obs', 'claude', 'git'])
+        self.assertEqual([r['id'] for r in result['readiness']], ['unity', 'obs', 'ai', 'git'])
         self.assertIsNone(result['job'])  # no production run in progress
         # No game project is set, so no editor can hold it open (a Unity MCP CLI named unity.exe must not count).
         self.assertFalse(result['readiness'][0]['ok'])
@@ -442,6 +449,61 @@ class EpisodeFlowTest(unittest.TestCase):
         self.ai.gate.set()
         self.wait(job)
         self.assertTrue(self.studio.episode.apply(self.pid, 'episode-confirm', {})['episode']['confirmedAt'])
+
+    def choose_ai(self, main, **parts):
+        empty = {'ai': '', 'model': '', 'effort': ''}
+        self.studio.set_settings({'ai': {'main': main, 'model': '', 'effort': '',
+                                         'parts': {p: {**empty, **parts.get(p, {})} for p in ai_router.PARTS}}})
+        fake = FakeRouterAI(answer=lambda prompt: self.ai.structured(prompt))
+        ai_router.FAKE = fake
+        self.addCleanup(setattr, ai_router, 'FAKE', None)
+        return fake
+
+    def test_draft_runs_on_chosen_ai(self):
+        fake = self.choose_ai('claude')
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.assertEqual(self.project()['scenes'][0]['title'], '기둥 너머의 공격')
+        self.assertEqual(fake.calls, [('claude', 'topic'), ('claude', 'draft')])
+        self.assertEqual([r['effort'] for r in fake.received], ['medium', 'high'])
+
+    def test_draft_speaker_follows_game_ai(self):
+        fake = self.choose_ai('claude', game={'ai': 'gemini'})
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.assertIn('"[Gemini]"', fake.prompts[-1])
+        self.assertNotIn('[Claude]', fake.prompts[-1])
+
+    def test_no_ai_chosen_refuses_before_any_job(self):
+        self.choose_ai('')
+        with self.assertRaises(Exception) as caught:
+            self.studio.episode.start(self.pid, 'topic-suggest', {})
+        self.assertEqual(getattr(caught.exception, 'code', None), 'ai_unset')
+        self.assertEqual(self.studio.jobs.active_in_project(self.pid), [])
+
+    def test_a_failed_ai_call_keeps_the_episode_and_names_the_ai(self):
+        fake = self.choose_ai('gemini')
+        self.ready_to_draft()
+        before = self.project()
+        from studio.ai import AIError
+        fake.error = AIError('사용 한도에 닿았어요.')
+        state = self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}), 'failed')
+        self.assertEqual(state['errorCode'], 'failed')
+        self.assertTrue(state['error'].startswith('Gemini: '), state['error'])
+        self.assertEqual(self.project()['scenes'], before['scenes'])
+        self.assertEqual(fake.calls, [('gemini', 'topic'), ('gemini', 'draft')])
+
+    def test_readiness_ai_row(self):
+        self.ready_to_draft()
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
+        self.studio.episode.apply(self.pid, 'episode-confirm', {})
+        self.choose_ai('claude', game={'ai': 'codex'})
+        rows = self.studio.episode.production(self.pid)['readiness']
+        self.assertEqual([r['id'] for r in rows], ['unity', 'obs', 'ai', 'git'])
+        self.assertEqual((rows[2]['ok'], rows[2]['message']), (False, ai_router.UNITY_ONLY))
+        self.choose_ai('claude')
+        rows = self.studio.episode.production(self.pid)['readiness']
+        self.assertEqual((rows[2]['ok'], rows[2]['message']), (True, 'Claude Code가 준비돼 있어요. 게임은 Claude Code가 고쳐요.'))
 
 
 if __name__ == '__main__':

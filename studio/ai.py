@@ -20,10 +20,11 @@ import zlib
 
 
 class AIError(RuntimeError):
-    def __init__(self, message='', code=None, model=None):
+    def __init__(self, message='', code=None, model=None, ai=None):
         super().__init__(message)
         self.code = code
         self.model = model
+        self.ai = ai  # 'claude' | 'codex' | 'gemini' when the AI choice's router raised it
 
 
 # Codex reports a rejected model id in several shapes; any of them means "this account cannot use the id".
@@ -292,7 +293,7 @@ class AIService:
             session.initialize(); session.account()
             models=self._fetch_models(session)
         default=next((m['id'] for m in models if m['isDefault']), None)
-        return {'models':[{k:m[k] for k in ('id','label','isDefault')} for m in models],
+        return {'models':[{k:m[k] for k in ('id','label','isDefault','efforts') if k in m} for m in models],
                 'defaultId':default, 'selected':(self.config.get('model') or '')}
 
     @staticmethod
@@ -303,7 +304,13 @@ class AIService:
             if not isinstance(item, dict) or item.get('hidden'): continue
             model_id=item.get('id') or item.get('model')
             if not isinstance(model_id,str) or not MODEL_ID.fullmatch(model_id): continue
-            models.append({'id':model_id, 'label':str(item.get('displayName') or model_id)[:100], 'isDefault':item.get('isDefault') is True})
+            entry={'id':model_id, 'label':str(item.get('displayName') or model_id)[:100], 'isDefault':item.get('isDefault') is True}
+            # The field name is not documented (AI choice plan, ruling 4): read it when it is there, as names or objects.
+            efforts=item.get('supportedReasoningEfforts')
+            if isinstance(efforts, list):
+                names=[e if isinstance(e, str) else (e or {}).get('reasoningEffort') if isinstance(e, dict) else None for e in efforts]
+                entry['efforts']=[n for n in names if n in ('low','medium','high','xhigh')]
+            models.append(entry)
         return models
 
     def model_for_session(self, session):
@@ -316,16 +323,24 @@ class AIService:
         if not default: raise AIError('Codex 기본 모델을 확인하지 못했어요. AI 연결에서 모델을 골라 주세요.', code='model_unknown')
         return default
 
-    def _turn(self, prompt, cwd, references=None, progress=None, cancel=None, text_only=False, effort=None):
+    @staticmethod
+    def _checked_model(model):
+        if model is not None and not MODEL_ID.fullmatch(model):
+            raise AIError('Codex 모델 이름을 확인해 주세요. AI 연결에서 다시 고를 수 있어요.', code='model_invalid')
+        return model
+
+    def _turn(self, prompt, cwd, references=None, progress=None, cancel=None, text_only=False, effort=None, model=None):
         """One Codex turn. Text-only calls run read-only without shell or connector tools; only image output may write (C-04).
 
-        effort overrides the account's reasoning effort for this turn (None keeps the Codex setting)."""
+        effort overrides the account's reasoning effort for this turn (None keeps the Codex setting); model overrides
+        the saved model (None keeps it)."""
+        self._checked_model(model)
         _progress(progress,.02,'Starting Codex')
         command=text_only_command(self._command()) if text_only else image_command(self._command())
         forbidden=TEXT_FORBIDDEN_ITEMS if text_only else IMAGE_FORBIDDEN_ITEMS
         with self._session(cwd, cancel, command=command) as session:
             session.initialize(); session.account()
-            model=self.model_for_session(session)
+            model=model or self.model_for_session(session)
             params={'cwd':str(cwd),'approvalPolicy':'never','sandbox':'read-only' if text_only else 'workspace-write','model':model,
                 'baseInstructions':TEXT_INSTRUCTIONS if text_only else IMAGE_INSTRUCTIONS}
             try:
@@ -359,23 +374,34 @@ class AIService:
                     return {'items':items,'generationId':turn,'threadId':thread,'model':model}
 
     @staticmethod
-    def _json_text(result):
+    def _final_text(result):
         messages=[x for x in result['items'] if x.get('type')=='agentMessage']
         final=[x for x in messages if x.get('phase')=='final_answer']
-        text=(final or messages)[-1].get('text','') if messages else ''
-        text=text.strip()
+        return ((final or messages)[-1].get('text','') if messages else '').strip()
+
+    @staticmethod
+    def _json_text(result):
+        text=AIService._final_text(result)
         if text.startswith('```'): text='\n'.join(text.splitlines()[1:-1])
         try: return json.loads(text)
         except ValueError as exc: raise AIError('AI returned invalid structured output. Try again.') from exc
 
-    def _structured(self,prompt,progress,cancel,effort=None):
+    def _structured(self,prompt,progress,cancel,effort=None,model=None):
         if self.provider=='api': return self._api_text(prompt,progress,cancel)
         cwd=self.data_root/'ai-jobs'/uuid.uuid4().hex
-        return self._json_text(self._turn(prompt,cwd,progress=progress,cancel=cancel,text_only=True,effort=effort))
+        return self._json_text(self._turn(prompt,cwd,progress=progress,cancel=cancel,text_only=True,effort=effort,model=model))
 
-    def structured(self,prompt,progress=None,cancel=None,effort=None):
+    def structured(self,prompt,progress=None,cancel=None,effort=None,model=None):
         # Public entry for text-only structured tasks (channel analysis, scene drafts).
-        return self._structured(prompt,progress,cancel,effort)
+        self._checked_model(model)
+        return self._structured(prompt,progress,cancel,effort,model)
+
+    def answer(self,prompt,progress=None,cancel=None,effort=None,model=None):
+        """A text-only call whose answer is plain text (for example a whole program file), not JSON."""
+        self._checked_model(model)
+        if self.provider=='api': return self._api_text(prompt,progress,cancel,as_json=False)
+        cwd=self.data_root/'ai-jobs'/uuid.uuid4().hex
+        return self._final_text(self._turn(prompt,cwd,progress=progress,cancel=cancel,text_only=True,effort=effort,model=model))
 
     def plan_scene(self,scene,style,progress=None,cancel=None,request=''):
         if not isinstance(request,str) or len(request)>600: raise AIError('Scene request must be 600 characters or fewer')
@@ -548,11 +574,13 @@ class AIService:
             if not ok: raise AIError('OpenAI API request failed; verify your key, model, limits and connection') from value
             return value
 
-    def _api_text(self,prompt,progress,cancel):
+    def _api_text(self,prompt,progress,cancel,as_json=True):
         _progress(progress,.1,'Requesting OpenAI API')
-        payload=json.dumps({'model':self.config.get('apiModel','gpt-4.1-mini'),'input':prompt,'text':{'format':{'type':'json_object'}}}).encode()
-        result=self._api_request('/responses',payload,cancel)
+        request={'model':self.config.get('apiModel','gpt-4.1-mini'),'input':prompt}
+        if as_json: request['text']={'format':{'type':'json_object'}}
+        result=self._api_request('/responses',json.dumps(request).encode(),cancel)
         text=''.join(c.get('text','') for o in result.get('output',[]) for c in o.get('content',[]) if c.get('type')=='output_text')
+        if not as_json: return text
         try: return json.loads(text)
         except ValueError as exc: raise AIError('API returned invalid structured output') from exc
 

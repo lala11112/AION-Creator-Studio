@@ -76,8 +76,11 @@ def _events(message):
                 yield 'tool', _tool_label(part.get('name', ''), part.get('input'))
 
 
-def run_claude(prompt, cwd, *, mcp_config_path, command=None, timeout=2400, cancel=None, on_event=None, max_turns=120):
-    """Run one headless Claude Code task in the game folder; returns the parsed result or raises AIError."""
+def run_claude(prompt, cwd, *, mcp_config_path, command=None, timeout=2400, cancel=None, on_event=None, max_turns=120,
+               model=None, effort=None):
+    """Run one headless Claude Code task in the game folder; returns the parsed result or raises AIError.
+
+    model and effort are the AI choice's game part; None leaves Claude Code's own default."""
     # The user's global hooks (memory, auto-commit, notifications) would act inside AION's checkpoints.
     settings = Path(mcp_config_path).with_name('agent-settings.json')
     settings.write_text(json.dumps({'disableAllHooks': True}), encoding='utf-8')
@@ -85,7 +88,8 @@ def run_claude(prompt, cwd, *, mcp_config_path, command=None, timeout=2400, canc
             '--strict-mcp-config', '--mcp-config', str(mcp_config_path), '--settings', str(settings),
             '--allowedTools', ','.join(ALLOWED_TOOLS), '--disallowedTools', ','.join(DISALLOWED_TOOLS),
             # dontAsk: anything not listed is denied, whatever defaultMode the user's own settings choose.
-            '--permission-mode', 'dontAsk', '--max-turns', str(max_turns)]
+            '--permission-mode', 'dontAsk', '--max-turns', str(max_turns),
+            *(['--model', model] if model else []), *(['--effort', effort] if effort else [])]
     try:
         process = subprocess.Popen(args, cwd=str(cwd), env=clean_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',

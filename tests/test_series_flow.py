@@ -12,6 +12,11 @@ from studio.media import MediaEngine
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
 
+try:
+    from ai_fixture import legacy_settings
+except ImportError:  # run as tests.test_series_flow
+    from tests.ai_fixture import legacy_settings
+
 FFMPEG = Path(shutil.which('ffmpeg') or r'C:\ffmpeg\bin\ffmpeg.exe')
 RECIPE = {'skeleton': 'try_fail', 'fun': {'laugh': 20, 'tension': 10, 'achieve': 20, 'empathy': 10, 'learn': 40},
           'principles': {'value_turn': 'mid'}, 'techniques': [], 'reason': '배우는 재미'}
@@ -69,6 +74,7 @@ class Base(unittest.TestCase):
         self.materials = self.root / '자료 (구글 드라이브)'
         self.materials.mkdir()
         self.ai = FakeAI()
+        legacy_settings(self.root / 'data')  # an earlier user's settings: text by Codex (this fake), as before
         self.studio = Studio(self.root / 'data', ai=self.ai, media=self.media or FakeMedia(), youtube=FakeYouTube())
         self.addCleanup(self.studio.jobs.shutdown)
         self.series = self.studio.series.create({'name': '수업 기록', 'description': '노트북에서 녹화한 엑셀 수업',

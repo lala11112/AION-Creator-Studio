@@ -50,15 +50,16 @@ class ProductionTest(unittest.TestCase):
 
     def test_readiness_messages(self):
         ok_context = {'game': {'path': 'C:/g', 'isGit': True, 'dirty': False}, 'warnings': []}
-        rows = readiness(True, True, True, ok_context)
-        # The game is built by Claude Code (user decision 2026-11-01), so its CLI is what must be ready.
-        self.assertEqual([(r['id'], r['ok']) for r in rows], [('unity', True), ('obs', True), ('claude', True), ('git', True)])
+        ai_row = {'id': 'ai', 'ok': True, 'message': 'Claude Code가 준비돼 있어요.'}
+        rows = readiness(ai_row, True, True, ok_context)
+        # The AI that fixes the game (the AI choice's game part) is a row of its own, made by ai_router.readiness_row.
+        self.assertEqual([(r['id'], r['ok']) for r in rows], [('unity', True), ('obs', True), ('ai', True), ('git', True)])
         dirty = {'game': {'path': 'C:/g', 'isGit': True, 'dirty': True}, 'warnings': []}
-        git_row = readiness(True, True, True, dirty)[3]
+        git_row = readiness(ai_row, True, True, dirty)[3]
         self.assertFalse(git_row['ok'])
         self.assertIn('저장', git_row['message'])
         missing = {'game': {'path': '', 'isGit': False, 'dirty': None}, 'warnings': []}
-        rows = readiness(False, False, False, missing)
+        rows = readiness({'id': 'ai', 'ok': False, 'message': 'Claude Code를 설치하고 로그인해 주세요.'}, False, False, missing)
         self.assertTrue(all(not r['ok'] for r in rows))
         self.assertIn('Claude', rows[2]['message'])
         self.assertIn('게임 프로젝트', rows[3]['message'])

@@ -146,7 +146,9 @@ WISH = ('creatorWish in the data is what the creator asked of this draft: follow
         'when it asks for another size it wins over the size above. ')
 
 
-def draft_prompt(topic, recipe, library, context, materials=None, note=''):
+def draft_prompt(topic, recipe, library, context, materials=None, note='', builder='Claude'):
+    """builder: the speaker name of the AI that builds the game (the AI choice's game part), so a script never says
+    an AI did work another one did."""
     skeleton = next(s for s in library['skeletons'] if s['id'] == recipe['skeleton'])
     creator = creator_of(context)
     head = ('Draft the script and screens for this episode following the recipe. One scene is one event carried to its '
@@ -162,7 +164,7 @@ def draft_prompt(topic, recipe, library, context, materials=None, note=''):
     if game_mode(context):
         # AION films every scene itself (8.2): one automatic cut per scene, and no recording of the AI at work,
         # which needs OBS and comes out black today.
-        return (head + f'like "[{creator}]" for the creator and "[Claude]" for the AI that builds the game. Each scene has '
+        return (head + f'like "[{creator}]" for the creator and "[{builder}]" for the AI that builds the game. Each scene has '
                 'exactly one cut; its source id is demo (automatic gameplay) or camera (explanatory camera view). Never '
                 'use dev or any other source. What happens on screen must be showable by an automatic demo: never write '
                 'a scene that only works when the creator plays by hand. The cut says what is on screen, a camera id '

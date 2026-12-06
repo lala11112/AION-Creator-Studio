@@ -1,0 +1,426 @@
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from studio import ai_router
+from studio.ai import AIError
+from studio.episode_prompts import draft_prompt
+from studio.recipe import load_library
+from studio.server import Studio
+from studio.store import Invalid
+
+try:
+    from ai_fixture import FakeAI, legacy_settings
+except ImportError:  # run as tests.test_ai_router
+    from tests.ai_fixture import FakeAI, legacy_settings
+
+
+def block(main='', model='', effort='', **parts):
+    empty = {'ai': '', 'model': '', 'effort': ''}
+    return {'main': main, 'model': model, 'effort': effort,
+            'parts': {p: {**empty, **parts.get(p, {})} for p in ai_router.PARTS}}
+
+
+class FakeCodex:
+    provider = 'codex'
+
+    def status(self):
+        return {'available': True, 'capabilities': {'planning': True}}
+
+
+class FakeMedia:
+    ffmpeg = __file__
+    config = {}
+
+
+class FakeYouTube:
+    def status(self):
+        return {'connected': False}
+
+
+class HangingProcess:
+    """A Popen stand-in that never answers until released."""
+
+    def __init__(self):
+        self.release = threading.Event()
+        self.returncode = None
+        self.pid = 4242
+        test = self
+
+        class Out:
+            def __iter__(self):
+                test.release.wait(10)
+                return iter(())
+
+            def read(self):
+                test.release.wait(10)
+                return ''
+
+            def close(self):
+                pass
+
+        class In:
+            def write(self, text):
+                pass
+
+            def close(self):
+                pass
+
+        self.stdin, self.stdout, self.stderr = In(), Out(), Out()
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class RouterTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.fake = FakeAI(answer={'ok': True})
+        ai_router.FAKE = self.fake
+        self.addCleanup(setattr, ai_router, 'FAKE', None)
+
+    def studio(self, ai=None, root=None, settings=None):
+        root = root or self.root / 'data'
+        if ai is not None or settings is not None:
+            root.mkdir(parents=True, exist_ok=True)
+            value = settings if settings is not None else {'provider': 'codex', 'ai': ai}
+            (root / 'settings.json').write_text(json.dumps(value), encoding='utf-8')
+        studio = Studio(root, ai=FakeCodex(), media=FakeMedia(), youtube=FakeYouTube())
+        self.addCleanup(studio.jobs.shutdown)
+        return studio
+
+    def saved(self, studio):
+        return json.loads((studio.root / 'settings.json').read_text(encoding='utf-8'))
+
+    # Step 1: settings and resolving
+
+    def test_resolve_follows_main_then_part(self):
+        b = block('claude', 'opus', 'max')
+        self.assertEqual(ai_router.resolve(b, 'draft'), {'ai': 'claude', 'model': 'opus', 'effort': 'max'})
+        b['parts']['draft'] = {'ai': 'gemini'}
+        self.assertEqual(ai_router.resolve(b, 'draft'), {'ai': 'gemini', 'model': '', 'effort': ''})
+        b['parts']['draft'] = {'ai': 'claude', 'effort': 'high'}
+        self.assertEqual(ai_router.resolve(b, 'draft'), {'ai': 'claude', 'model': 'opus', 'effort': 'high'})
+
+    def test_run_fills_auto_effort(self):
+        studio = self.studio(block('claude'))
+        for part in ai_router.PARTS:
+            ai_router.run(studio, part, 'prompt')
+        self.assertEqual([r['effort'] for r in self.fake.received], ['medium', 'high', ''])
+        self.assertEqual([r['model'] for r in self.fake.received], ['', '', ''])
+
+    def test_legacy_settings_read_as_codex_text_claude_game(self):
+        legacy_settings(self.root / 'data')
+        studio = self.studio()
+        self.assertEqual(ai_router.effective(studio)['main'], 'codex')
+        self.assertEqual(ai_router.resolve(ai_router.effective(studio), 'game')['ai'], 'claude')
+        self.assertEqual(ai_router.resolve(ai_router.effective(studio), 'draft')['ai'], 'codex')
+        self.assertIs(ai_router.ai_state(studio)['legacy'], True)
+        self.assertNotIn('ai', self.saved(studio))
+
+    def test_new_install_stays_unset_after_first_save(self):
+        root = self.root / 'fresh'
+        self.studio(root=root).set_settings({'lastProjectId': ''})
+        again = self.studio(root=root)
+        state = ai_router.ai_state(again)
+        self.assertIs(state['unset'], True)
+        self.assertIs(state['legacy'], False)
+        with self.assertRaises(AIError) as caught:
+            ai_router.choose(again, 'topic')
+        self.assertEqual((caught.exception.code, str(caught.exception)), ('ai_unset', '쓸 AI를 골라 주세요.'))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_saving_other_settings_keeps_legacy(self):
+        legacy_settings(self.root / 'data')
+        studio = self.studio()
+        studio.set_settings({'ttsVoices': {'Claude': 'Brian'}})
+        self.assertNotIn('ai', self.saved(studio))
+        self.assertTrue(studio.ai_legacy)
+        again = self.studio()
+        self.assertTrue(ai_router.ai_state(again)['legacy'])
+        studio.set_settings({'ai': block('gemini')})
+        self.assertEqual(self.saved(studio)['ai']['main'], 'gemini')
+        self.assertFalse(ai_router.ai_state(studio)['legacy'])
+        self.assertFalse(studio.public_settings()['aiLegacy'])
+
+    def test_validate_refuses_unknown_values(self):
+        self.assertEqual(ai_router.validate(block('claude', 'claude-opus-5-5[1m]', 'xhigh')),
+                         block('claude', 'claude-opus-5-5[1m]', 'xhigh'))
+        for bad in (block('gpt'), block('claude', effort='ultra'), block('claude', model='a b'),
+                    {**block('claude'), 'parts': {'voice': {'ai': '', 'model': '', 'effort': ''}}},
+                    {**block('claude'), 'extra': 1}, 'claude', block('claude', draft={'ai': 'gpt'})):
+            with self.subTest(bad=bad), self.assertRaises(Invalid) as caught:
+                ai_router.validate(bad)
+            self.assertEqual(str(caught.exception), 'AI 설정을 확인해 주세요.')
+
+    # Step 2: the router and the adapters
+
+    def test_failure_calls_only_the_chosen_ai_once(self):
+        studio = self.studio(block('claude', draft={'ai': 'gemini'}))
+        self.fake.error = AIError('로그인이 만료됐어요.')
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'prompt')
+        self.assertEqual((caught.exception.code, caught.exception.ai), ('failed', 'gemini'))
+        self.assertTrue(str(caught.exception).startswith('Gemini: '), str(caught.exception))
+        self.assertEqual(self.fake.calls, [('gemini', 'draft')])
+
+    def test_not_connected_refuses_before_calling(self):
+        studio = self.studio(block('gemini'))
+        self.fake.statuses = {'gemini': 'login'}
+        ai_router.check(studio, 'gemini')
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'prompt')
+        self.assertEqual(caught.exception.code, 'ai_not_connected')
+        self.assertEqual(str(caught.exception), 'Gemini가 연결돼 있지 않아요. 설정에서 쓸 AI를 골라 주세요.')
+        self.assertEqual(self.fake.calls, [])
+
+    def test_text_output_strips_one_fence(self):
+        studio = self.studio(block('codex'))
+        self.fake.answer = '```python\nprint(1)\n```'
+        self.assertEqual(ai_router.run(studio, 'game', 'p', output='text'), 'print(1)')
+        self.fake.answer = '```json\n{"a": 1}\n```'
+        self.assertEqual(ai_router.run(studio, 'draft', 'p'), {'a': 1})
+        self.fake.answer = 'not json'
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'p', output='json')
+        self.assertEqual(caught.exception.code, 'invalid_output')
+        self.assertTrue(str(caught.exception).startswith('Codex: '))
+
+    def test_claude_args(self):
+        work = Path('C:/w')
+        self.assertEqual(ai_router.claude_text_args('claude.exe', work, '', ''), [
+            'claude.exe', '-p', '--output-format', 'stream-json', '--verbose', '--tools', '', '--strict-mcp-config',
+            '--mcp-config', str(work / 'mcp.json'), '--settings', str(work / 'settings.json'), '--no-session-persistence',
+            '--permission-mode', 'dontAsk', '--max-turns', '2'])
+        args = ai_router.claude_text_args('claude.exe', work, 'opus', 'high')
+        self.assertEqual(args[-4:], ['--model', 'opus', '--effort', 'high'])
+
+    def test_agy_args(self):
+        self.assertEqual(ai_router.agy_text_args('agy.exe', '', '', 900, 'hello'), [
+            'agy.exe', '--agent', 'aion-text', '--mode', 'plan', '--disable-slash-commands', '--output-format',
+            'stream-json', '--print-timeout', '900s', '-p', 'hello'])
+        self.assertEqual(ai_router.agy_text_args('agy.exe', 'gemini-4-pro', 'max', 30.5, 'hi')[-6:],
+                         ['--model', 'gemini-4-pro', '--effort', 'max', '-p', 'hi'])
+
+    def test_claude_work_folder_has_no_tools(self):
+        work = self.root / 'job'
+        ai_router.prepare_claude_folder(work)
+        self.assertEqual(json.loads((work / 'mcp.json').read_text(encoding='utf-8')), {'mcpServers': {}})
+        self.assertEqual(json.loads((work / 'settings.json').read_text(encoding='utf-8')), {'disableAllHooks': True})
+
+    def test_gemini_work_folder_denies_every_tool(self):
+        work = self.root / 'job'
+        ai_router.prepare_agy_folder(work)
+        agent = (work / '.agents' / 'agents' / 'aion-text.md').read_text(encoding='utf-8')
+        header = agent.split('---')[1]
+        for line in ('name: aion-text', 'tools: []', 'mainAgent: true', 'subagent: false', 'skills: []'):
+            self.assertIn(line, header)
+        hooks = json.loads((work / '.agents' / 'hooks.json').read_text(encoding='utf-8'))
+        gate = next(iter(hooks.values()))
+        self.assertIs(gate['enabled'], True)
+        self.assertEqual(gate['PreToolUse'][0]['matcher'], '*')
+        self.assertIn('agy_deny.py', gate['PreToolUse'][0]['hooks'][0]['command'])
+
+    def test_deny_hook_refuses(self):
+        import subprocess
+        import sys
+        deny = Path(ai_router.__file__).with_name('agy_deny.py')
+        done = subprocess.run([sys.executable, str(deny)], input='{"toolCall": {"name": "run_command"}}',
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(json.loads(done.stdout)['decision'], 'deny')
+
+    def test_read_claude_stream(self):
+        lines = [json.dumps({'type': 'system', 'subtype': 'init', 'model': 'claude-opus-5-5'}),
+                 'not json',
+                 json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '{"a": 1}'}]}}),
+                 json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': '{"a": 1}'})]
+        self.assertEqual(ai_router.read_claude_stream(lines), '{"a": 1}')
+        failed = lines[:3] + [json.dumps({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'usage limit'})]
+        with self.assertRaises(AIError) as caught:
+            ai_router.read_claude_stream(failed)
+        self.assertEqual(caught.exception.code, 'failed')
+        with self.assertRaises(AIError) as caught:
+            ai_router.read_claude_stream(lines[:3])
+        self.assertEqual(caught.exception.code, 'failed')
+
+    def test_read_claude_stream_refuses_tool_use(self):
+        lines = [json.dumps({'type': 'assistant', 'message': {'content': [
+                     {'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'C:/secret'}}]}}),
+                 json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': '{"a": 1}'})]
+        with self.assertRaises(AIError) as caught:
+            ai_router.read_claude_stream(lines)
+        self.assertEqual(caught.exception.code, 'tool_used')
+
+    def agy_lines(self, *extra, model='gemini-4-pro', status='SUCCESS'):
+        return [json.dumps({'event': 'init', 'init': {'model': model, 'tools': []}}), *map(json.dumps, extra),
+                json.dumps({'event': 'result', 'result': {'status': status, 'response': '{"a": 1}'}})]
+
+    def test_read_agy_stream_answer(self):
+        self.assertEqual(ai_router.read_agy_stream(self.agy_lines(), 'gemini-4-pro'), '{"a": 1}')
+        self.assertEqual(ai_router.read_agy_stream(self.agy_lines(), ''), '{"a": 1}')
+        for lines in (self.agy_lines(status='FAILED'), self.agy_lines()[:1], self.agy_lines() + self.agy_lines()[1:]):
+            with self.subTest(lines=lines), self.assertRaises(AIError) as caught:
+                ai_router.read_agy_stream(lines, '')
+            self.assertEqual(caught.exception.code, 'failed')
+
+    def test_read_agy_stream_refuses_tool_event(self):
+        for event in ({'event': 'tool_use', 'tool_use': {'name': 'run_command'}}, {'event': 'tool_result'},
+                      {'event': 'step', 'step_update': {'step_type': 'tool'}},
+                      {'event': 'step', 'step_update': {'step_type': 'text', 'subagent_info': {'name': 'x'}}}):
+            with self.subTest(event=event), self.assertRaises(AIError) as caught:
+                ai_router.read_agy_stream(self.agy_lines(event), '')
+            self.assertEqual(caught.exception.code, 'tool_used')
+
+    def test_read_agy_stream_model_mismatch(self):
+        with self.assertRaises(AIError) as caught:
+            ai_router.read_agy_stream(self.agy_lines(model='gemini-3-flash'), 'gemini-4-pro')
+        self.assertEqual(caught.exception.code, 'failed')
+
+    def real_process_studio(self, main):
+        ai_router.FAKE = None
+        studio = self.studio(block(main))
+        launched, stopped = [], []
+
+        def popen(args, **kwargs):
+            launched.append(HangingProcess())
+            return launched[-1]
+
+        self.addCleanup(lambda: [p.release.set() for p in launched])
+        patches = [patch('studio.ai_router.subprocess.Popen', side_effect=popen),
+                   patch('studio.ai_router._stop_tree', side_effect=stopped.append),
+                   patch('studio.ai_router.claude_exe', return_value='claude.exe'),
+                   patch('studio.ai_router.agy_exe', return_value='agy.exe')]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return studio, launched, stopped
+
+    def test_cancel_stops_process_tree(self):
+        for main in ('claude', 'gemini'):
+            with self.subTest(main=main):
+                studio, launched, stopped = self.real_process_studio(main)
+                cancel = threading.Event()
+                threading.Timer(.3, cancel.set).start()
+                with self.assertRaises(AIError) as caught:
+                    ai_router.run(studio, 'draft', 'prompt', cancel=cancel)
+                self.assertEqual(caught.exception.code, 'cancelled')
+                self.assertEqual(stopped, launched)
+                self.assertEqual(len(launched), 1)
+
+    def test_timeout_stops_process_tree(self):
+        studio, launched, stopped = self.real_process_studio('claude')
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'prompt', timeout=.3)
+        self.assertEqual(caught.exception.code, 'timeout')
+        self.assertEqual(str(caught.exception), 'Claude Code: 정해진 시간 안에 답하지 못했어요. 자동으로 다시 보내지 않았어요.')
+        self.assertEqual(stopped, launched)
+
+    def test_long_prompt_refused_for_gemini(self):
+        studio, launched, _ = self.real_process_studio('gemini')
+        with self.assertRaises(AIError) as caught:
+            ai_router.run(studio, 'draft', 'x' * 24001)
+        self.assertEqual(caught.exception.code, 'failed')
+        self.assertTrue(str(caught.exception).startswith('Gemini: '))
+        self.assertEqual(launched, [])
+        recipe = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
+                  'principles': {'value_turn': 'strong'}, 'techniques': ['cold_open'], 'reason': '웃음 중심'}
+        prompt = draft_prompt({'title': '공격력 999', 'logline': '거의 이겼는데'}, recipe, load_library(),
+                              studio.episode.context(), note='짧게')
+        self.assertLess(len(prompt), 24000)
+
+    def test_check_reads_login_only(self):
+        ai_router.FAKE = None
+        studio = self.studio(block('claude'))
+        claude, agy = self.root / 'claude.exe', self.root / 'agy.exe'
+        claude.write_text('', encoding='utf-8')
+        agy.write_text('', encoding='utf-8')
+        commands = []
+
+        def run_cli(args, *, cwd, timeout, cancel=None):
+            commands.append(list(args))
+            if args[0] == claude:
+                return 0, json.dumps({'loggedIn': True, 'authMethod': 'claude.ai', 'apiProvider': 'firstParty',
+                                      'subscriptionType': 'max'})
+            return 0, 'Available models\ngemini-4-pro  Gemini 4 Pro\ngemini-4-flash\nclaude-x  other\n'
+
+        class Codex(FakeCodex):
+            _status_cache = 'old'
+
+            def _command(self):
+                return ['codex.exe']
+
+            def status(self):
+                self.cache_seen = self._status_cache
+                return {'available': False}
+
+        studio.ai = Codex()
+        with patch('studio.ai_router.run_cli', side_effect=run_cli), patch('studio.ai_router.CLAUDE_EXE', claude), \
+                patch('studio.ai_router.AGY_EXE', agy):
+            state = ai_router.check(studio, None)
+        self.assertEqual(commands, [[claude, 'auth', 'status', '--json'], [agy, 'models']])
+        self.assertIsNone(studio.ai.cache_seen)
+        connections = state['connections']
+        self.assertEqual({k: v['status'] for k, v in connections.items()},
+                         {'claude': 'ready', 'codex': 'login', 'gemini': 'ready'})
+        self.assertEqual([m['id'] for m in connections['gemini']['models']], ['gemini-4-pro', 'gemini-4-flash'])
+        self.assertEqual(connections['claude']['efforts'], ['low', 'medium', 'high', 'xhigh', 'max'])
+        self.assertEqual([m['id'] for m in connections['claude']['models']], ['fable', 'opus', 'sonnet', 'haiku'])
+        self.assertIs(connections['claude']['freeModel'], True)
+        self.assertTrue(connections['claude']['checkedAt'])
+        saved = json.loads((studio.root / 'ai-choice' / 'connections.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved['gemini']['status'], 'ready')
+        # Missing programs are "install"; nothing is started for them.
+        commands.clear()
+        with patch('studio.ai_router.run_cli', side_effect=run_cli), \
+                patch('studio.ai_router.CLAUDE_EXE', self.root / 'none.exe'), \
+                patch('studio.ai_router.AGY_EXE', self.root / 'none.exe'), \
+                patch('studio.ai_router.shutil.which', return_value=None):
+            state = ai_router.check(studio, 'claude')
+            self.assertEqual(state['connections']['claude']['status'], 'install')
+            state = ai_router.check(studio, 'gemini')
+            self.assertEqual(state['connections']['gemini']['status'], 'install')
+        self.assertEqual(commands, [])
+        # A new Studio reads the record back, and a missing program refuses before any call.
+        again = self.studio()
+        self.assertEqual(ai_router.ai_state(again)['connections']['claude']['status'], 'install')
+        with self.assertRaises(AIError) as caught:
+            ai_router.choose(again, 'draft')
+        self.assertEqual(caught.exception.code, 'ai_not_connected')
+
+    def test_check_uses_fake_and_refuses_unknown_ai(self):
+        studio = self.studio(block('claude'))
+        state = ai_router.check(studio, None)
+        self.assertEqual(self.fake.checks, ['claude', 'codex', 'gemini'])
+        self.assertEqual(state['connections']['codex']['status'], 'ready')
+        with self.assertRaises(Invalid):
+            ai_router.check(studio, 'gpt')
+
+    def test_state_shape(self):
+        studio = self.studio(block('claude', 'opus', draft={'ai': 'gemini'}))
+        state = ai_router.ai_state(studio)
+        self.assertEqual(set(state), {'ai', 'legacy', 'unset', 'resolved', 'connections'})
+        self.assertEqual(state['resolved']['draft'], {'ai': 'gemini', 'label': 'Gemini', 'model': '', 'effort': ''})
+        self.assertEqual(state['resolved']['topic'], {'ai': 'claude', 'label': 'Claude Code', 'model': 'opus', 'effort': ''})
+        self.assertEqual(state['connections']['codex']['status'], 'unchecked')
+        self.assertEqual(self.fake.calls + self.fake.checks, [])
+
+    def test_readiness_row(self):
+        for game, ok, message in (('claude', True, 'Claude Code가 준비돼 있어요. 게임은 Claude Code가 고쳐요.'),
+                                  ('codex', False, ai_router.UNITY_ONLY), ('gemini', False, ai_router.UNITY_ONLY)):
+            with self.subTest(game=game):
+                studio = self.studio(block('claude', game={'ai': game}), root=self.root / game)
+                self.assertEqual(ai_router.readiness_row(studio), {'id': 'ai', 'ok': ok, 'message': message})
+        studio = self.studio(root=self.root / 'fresh')
+        self.assertEqual(ai_router.readiness_row(studio), {'id': 'ai', 'ok': False, 'message': '쓸 AI를 골라 주세요.'})
+
+
+if __name__ == '__main__':
+    unittest.main()

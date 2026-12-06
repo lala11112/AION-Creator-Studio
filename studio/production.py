@@ -74,7 +74,8 @@ def process_running(name):
     return name.lower().encode('ascii') in (done.stdout or b'').lower()
 
 
-def readiness(claude_ready, unity_running, obs_running, context):
+def readiness(ai_row, unity_running, obs_running, context):
+    """ai_row: the row of the AI that fixes the game ({'id': 'ai', 'ok', 'message'}, ai_router.readiness_row)."""
     game = context.get('game') or {}
     if not game.get('path'):
         git = (False, '시리즈 설정에서 게임 프로젝트 폴더를 지정해 주세요. 게임 컷은 게임이 연결된 시리즈에서만 만들어요.')
@@ -85,8 +86,6 @@ def readiness(claude_ready, unity_running, obs_running, context):
     else:
         git = (True, '게임 프로젝트가 깨끗한 상태예요.')
     rows = [('unity', unity_running, '유니티가 켜져 있어요.', '유니티에서 게임 프로젝트를 열어 주세요.'),
-            ('obs', obs_running, 'OBS가 켜져 있어요.', 'OBS를 켜 주세요. 개발 과정 녹화에 써요.'),
-            ('claude', bool(claude_ready), 'Claude Code가 준비돼 있어요. 게임은 Claude가 고쳐요.',
-             'Claude Code를 설치하고 로그인해 주세요. 게임을 고치는 AI예요.')]
+            ('obs', obs_running, 'OBS가 켜져 있어요.', 'OBS를 켜 주세요. 개발 과정 녹화에 써요.')]
     return [{'id': key, 'ok': ok, 'message': good if ok else bad} for key, ok, good, bad in rows] \
-        + [{'id': 'git', 'ok': git[0], 'message': git[1]}]
+        + [dict(ai_row), {'id': 'git', 'ok': git[0], 'message': git[1]}]

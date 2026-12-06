@@ -13,6 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
+from . import ai_router
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -55,7 +56,12 @@ class Studio:
         self.root = self.store.root
         self.jobs = JobManager(root)
         self.settings_path = self.root / 'settings.json'
-        self.settings = json.loads(self.settings_path.read_text(encoding='utf-8')) if self.settings_path.exists() else {'provider': 'codex'}
+        # A new install starts with an empty AI choice that the first save writes along, so the next start does not
+        # take it for an earlier user's file without 'ai' (ai_legacy: text by Codex, the game by Claude Code).
+        self.settings = json.loads(self.settings_path.read_text(encoding='utf-8')) if self.settings_path.exists() \
+            else {'provider': 'codex', 'ai': ai_router.empty_block()}
+        self.ai_legacy = 'ai' not in self.settings
+        self.ai_connections = ai_router.load_connections(self.root)
         # Earlier game settings and episodes become the first series on the first run with series.
         self.series = SeriesStore(self.root, self.settings,
                                   has_projects=lambda: any(True for _ in (self.root / 'projects').glob('*/project.json')))
@@ -98,7 +104,8 @@ class Studio:
 
     def public_settings(self):
         return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey')),
-                                                                             'obsPasswordSet': self.obs_password.is_set()}
+                                                                             'obsPasswordSet': self.obs_password.is_set(),
+                                                                             'ai': ai_router.effective(self), 'aiLegacy': self.ai_legacy}
 
     def set_settings(self, values):
         with self.settings_lock:
@@ -107,6 +114,9 @@ class Studio:
             flags = {'channelTemplateEnabled', 'previewCheck', 'expertMode'}
             maps = {'ttsVoices'}
             updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed | flags | maps}}
+            # Written only when sent: an earlier user who saves other settings keeps reading as before (no 'ai').
+            if 'ai' in values:
+                updated['ai'] = ai_router.validate(values['ai'])
             if updated.get('provider') not in ('codex', 'api'):
                 raise Invalid('AI 연결 방식을 확인해 주세요.')
             for key in allowed:
@@ -142,6 +152,7 @@ class Studio:
             # API key lives in this process only. Never persist it as plaintext.
             atomic_json(self.settings_path, {k: v for k, v in updated.items() if k != 'apiKey'})
             self.settings = updated
+            self.ai_legacy = self.ai_legacy and 'ai' not in values
             self.ai = service
             self.subscriptions.ai = service
             return self.public_settings()
@@ -703,6 +714,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json({'fonts':font_catalog()})
             if method == 'GET' and parts == ['api', 'connections']:
                 return self.json({'connections':app.subscriptions.list()})
+            if method == 'GET' and parts == ['api', 'ai']:
+                return self.json(ai_router.ai_state(app))
+            if method == 'POST' and parts == ['api', 'ai', 'check']:
+                # Reads login states only; no AI is called.
+                return self.json(ai_router.check(app, self.data().get('ai')))
             if method == 'GET' and parts == ['api', 'codex', 'models']:
                 if app.ai.provider != 'codex':
                     raise Invalid('Codex 구독 모드를 선택해 주세요. API 모드에서는 모델 목록을 보지 않습니다.')
@@ -909,9 +925,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if getattr(exc, 'code', None):
                 payload['code'] = exc.code
             self.json(payload, 400)
-        except (YouTubeError, AIError) as exc:
+        except YouTubeError as exc:
             self.close_connection = True
             self.json({'error': str(exc), 'code': getattr(exc, 'code', None)}, 400)
+        except AIError as exc:
+            self.close_connection = True
+            # ai: which AI the AI choice was calling, so the screen can offer its settings.
+            self.json({'error': str(exc), 'code': exc.code, 'ai': exc.ai}, 400)
         except (OSError, RuntimeError) as exc:
             self.close_connection = True
             self.json({'error': str(exc)}, 500)

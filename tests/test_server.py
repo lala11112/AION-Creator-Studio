@@ -105,6 +105,67 @@ class ServerTests(unittest.TestCase):
         status, _, body = self.request('GET', '/api/projects/' + p['id'] + '/draft')
         self.assertEqual((status, json.loads(body)), (200, {'job': None, 'topic': None, 'error': None}))
 
+    def use_fake_ai(self, **kwargs):
+        from studio import ai_router
+        try:
+            from ai_fixture import FakeAI as FakeRouterAI
+        except ImportError:  # run as tests.test_server
+            from tests.ai_fixture import FakeAI as FakeRouterAI
+        fake = FakeRouterAI(**kwargs)
+        ai_router.FAKE = fake
+        self.addCleanup(setattr, ai_router, 'FAKE', None)
+        return fake
+
+    def test_ai_routes(self):
+        fake = self.use_fake_ai(statuses={'gemini': 'login'})
+        self.login()
+        status, _, body = self.request('GET', '/api/ai')
+        state = json.loads(body)
+        self.assertEqual((status, set(state)), (200, {'ai', 'legacy', 'unset', 'resolved', 'connections'}))
+        self.assertEqual((state['unset'], state['legacy'], state['ai']['main']), (True, False, ''))
+        self.assertEqual(state['connections']['claude']['status'], 'unchecked')
+        self.assertEqual(fake.checks, [])
+        status, _, body = self.request('POST', '/api/ai/check', {'ai': 'gemini'})
+        self.assertEqual((status, json.loads(body)['connections']['gemini']['status']), (200, 'login'))
+        self.assertEqual(fake.checks, ['gemini'])
+        status, _, body = self.request('POST', '/api/ai/check', {})
+        self.assertEqual(fake.checks, ['gemini', 'claude', 'codex', 'gemini'])
+        self.assertEqual(self.request('POST', '/api/ai/check', {'ai': 'gpt'})[0], 400)
+        empty = {'ai': '', 'model': '', 'effort': ''}
+        block = {'main': 'claude', 'model': '', 'effort': '', 'parts': {'topic': empty, 'draft': empty, 'game': empty}}
+        status, _, body = self.request('PUT', '/api/settings', {'ai': block})
+        saved = json.loads(body)
+        self.assertEqual((status, saved['ai']['main'], saved['aiLegacy']), (200, 'claude', False))
+        self.assertEqual(json.loads(self.request('GET', '/api/ai')[2])['resolved']['draft']['label'], 'Claude Code')
+        self.assertEqual(self.request('PUT', '/api/settings', {'ai': {**block, 'main': 'gpt'}})[0], 400)
+
+    def test_a_job_refused_for_no_ai_carries_the_code(self):
+        fake = self.use_fake_ai(answer={'topics': []})
+        self.login()
+        pid = json.loads(self.request('POST', '/api/projects', {'title': '편', 'mode': 'script'})[2])['id']
+        status, _, body = self.request('POST', f'/api/projects/{pid}/topic-suggest', {})
+        self.assertEqual((status, json.loads(body)), (400, {'error': '쓸 AI를 골라 주세요.', 'code': 'ai_unset', 'ai': None}))
+        self.assertEqual(fake.calls, [])
+
+    def test_a_failed_ai_job_carries_the_code(self):
+        from studio.ai import AIError
+        fake = self.use_fake_ai(error=AIError('사용 한도에 닿았어요.'))
+        self.login()
+        empty = {'ai': '', 'model': '', 'effort': ''}
+        self.request('PUT', '/api/settings', {'ai': {'main': 'gemini', 'model': '', 'effort': '',
+                                                     'parts': {'topic': empty, 'draft': empty, 'game': empty}}})
+        pid = json.loads(self.request('POST', '/api/projects', {'title': '편', 'mode': 'script'})[2])['id']
+        status, _, body = self.request('POST', f'/api/projects/{pid}/topic-suggest', {})
+        job = json.loads(body)['job']
+        for _ in range(200):
+            job = json.loads(self.request('GET', f'/api/jobs/{job["id"]}')[2])
+            if job['status'] not in ('queued', 'running'):
+                break
+            time.sleep(.02)
+        self.assertEqual((job['status'], job['errorCode']), ('failed', 'failed'))
+        self.assertEqual(job['error'], 'Gemini: 사용 한도에 닿았어요.')
+        self.assertEqual(fake.calls, [('gemini', 'topic')])
+
     def test_home_connect_route_rejects_a_folder_that_is_not_a_unity_game(self):
         self.login()
         status, _, body = self.request('POST', '/api/home/connect', {'path': self.temp.name})

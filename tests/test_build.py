@@ -12,10 +12,14 @@ from studio.obs import ObsRecorder
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
 
+from studio import ai_router
+
 try:
     from test_obs import FakeObs
+    from ai_fixture import legacy_settings
 except ImportError:  # run as tests.test_build
     from tests.test_obs import FakeObs
+    from tests.ai_fixture import legacy_settings
 
 
 def git(repo, *args):
@@ -55,8 +59,9 @@ class Game:
         self.editor = True
         self.minimized = False
 
-    def agent(self, prompt, cwd, *, mcp_config_path, cancel=None, on_event=None, **_):
+    def agent(self, prompt, cwd, *, mcp_config_path, cancel=None, on_event=None, **options):
         self.prompts.append(prompt)
+        self.options = options
         on_event(time.time(), 'tool', 'unity: manage_scene')
         return self.plans.pop(0)()
 
@@ -109,6 +114,7 @@ class BuildFlowTest(unittest.TestCase):
         git(self.repo, 'add', '-A')
         git(self.repo, 'commit', '-q', '-m', 'start')
         self.start = head(self.repo)
+        legacy_settings(root / 'data')
         self.studio = Studio(root / 'data', ai=FakeAI(), media=FakeMedia(), youtube=FakeYouTube())
         self.addCleanup(self.studio.jobs.shutdown)
         self.studio.settings.update(gameProjectPath=str(self.repo), mediaRoot=str(root / 'media'), obsScene='AION 개발 녹화')
@@ -163,6 +169,35 @@ class BuildFlowTest(unittest.TestCase):
         self.assertNotIn('s2', project['production']['scenes'])  # screen-only scenes need no game work
         self.assertNotIn('s3', project['production']['scenes'])  # waits until the preview is decided
         self.assertIn('기둥 뒤는 안전하겠죠', self.game.prompts[0])
+
+    def choose_game_ai(self, game):
+        empty = {'ai': '', 'model': '', 'effort': ''}
+        self.studio.set_settings({'ai': {'main': 'claude', 'model': '', 'effort': '',
+                                         'parts': {'topic': empty, 'draft': empty, 'game': {**empty, **game}}}})
+
+    def test_unity_build_refused_for_other_ai(self):
+        for ai in ('gemini', 'codex'):
+            with self.subTest(ai=ai):
+                self.choose_game_ai({'ai': ai})
+                self.game.plans = [self.game.write('pillar.txt')]
+                with self.assertRaises(Invalid) as caught:
+                    self.service.start(self.pid, {})
+                self.assertEqual(str(caught.exception), ai_router.UNITY_ONLY)
+                self.assertEqual(self.game.prompts, [])
+                self.assertIsNone(self.service.active_job(self.pid))
+
+    def test_model_and_effort_reach_agent(self):
+        self.choose_game_ai({'ai': 'claude', 'model': 'opus', 'effort': 'high'})
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual((self.game.options.get('model'), self.game.options.get('effort')), ('opus', 'high'))
+
+    def test_legacy_settings_build_with_tool_defaults(self):
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual((self.game.options.get('model'), self.game.options.get('effort')), (None, None))
 
     def test_active_job_is_reported_while_running(self):
         import threading

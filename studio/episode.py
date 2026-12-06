@@ -2,6 +2,8 @@
 import copy
 import json
 
+from . import ai_router
+from .ai_router import JOB_PARTS
 from .episode_prompts import (draft_prompt, game_mode, recipe_prompt, sources_for, topic_prompt, validated_draft,
                               validated_recipe_suggestion, validated_topics)
 from .capture import unity_project_open, unity_root
@@ -10,12 +12,9 @@ from .production import build_board, needs_game, process_running, readiness
 from .recipe import default_recipe, load_library, validate_recipe
 from .series import describe, series_context
 from .store import DEFAULT_EPISODE, DEFAULT_SCENE, Conflict, Invalid, now, uid
-from .subscriptions import CLAUDE_EXE
 
 JOBS = ('topic-suggest', 'recipe-suggest', 'episode-draft')
-# Reasoning effort per task. Measured 2026-11-02 on gpt-6.1-sol: topic cards took 141 s at the Codex default (max)
-# and 34 s at medium with cards of the same quality; the draft is the creative work, so it keeps more thinking.
-EFFORT = {'topic-suggest': 'medium', 'recipe-suggest': 'medium', 'episode-draft': 'high'}
+# Reasoning effort per task: ai_router.AUTO_EFFORT (by JOB_PARTS), unless the AI choice sets one.
 ACTIONS = ('topic-apply', 'recipe-apply', 'episode-confirm')
 TOPIC_MATERIALS = 20
 DRAFTING = '줄거리를 받는 중이에요. 끝난 뒤에 다시 해 주세요.'
@@ -104,7 +103,8 @@ class EpisodeService:
         # Readiness of Unity, OBS, Claude Code and git only matters to a series built around a game.
         if game or any(needs_game(s) for s in project['scenes']):
             editor_open = bool(game) and unity_project_open(unity_root(game))
-            rows = readiness(CLAUDE_EXE.is_file(), editor_open, process_running('obs64.exe'), self.context(project))
+            rows = readiness(ai_router.readiness_row(self.studio), editor_open, process_running('obs64.exe'),
+                             self.context(project))
         return {'board': build_board(project, self.studio.creator_of(project)), 'readiness': rows,
                 'gameMode': bool(game), 'materials': self.studio.materials.summary(series),
                 'job': self.studio.build.active_job(project_id)}
@@ -141,6 +141,8 @@ class EpisodeService:
     def start(self, project_id, action, data):
         if action not in JOBS:
             raise Invalid('지원하지 않는 작업입니다.')
+        # No AI chosen, or the chosen one found logged out by its last check: refused before anything is written.
+        ai_router.choose(self.studio, JOB_PARTS[action])
         snapshot = self.studio.store.get(project_id)
         episode = episode_of(snapshot)
         note, carry = '', {}
@@ -174,17 +176,20 @@ class EpisodeService:
             mood = self._mood(snapshot)
             snapshot = self._set(project_id, lambda project, ep: ep.update(recipe=ep['recipe'] or mood))
             episode = episode_of(snapshot)
-        ai, library, context = self.studio.ai, self.library(), self.context(snapshot)
+        library, context = self.library(), self.context(snapshot)
+
+        def ask(prompt, progress, cancel):
+            return ai_router.run(self.studio, JOB_PARTS[action], prompt, progress=progress, cancel=cancel)
 
         def run(progress, cancel):
             if action == 'topic-suggest':
                 recent = [{'name': m['relative'], 'kind': m['kind']} for m in self._materials(snapshot, TOPIC_MATERIALS)]
-                topics = validated_topics(ai.structured(topic_prompt(context, materials=recent), progress, cancel, EFFORT[action]))
+                topics = validated_topics(ask(topic_prompt(context, materials=recent), progress, cancel))
                 self.studio.check_cancel(cancel)
                 self._set(project_id, lambda project, ep: ep.update(topicCandidates=topics))
                 return {'count': len(topics)}
             if action == 'recipe-suggest':
-                suggestion = validated_recipe_suggestion(ai.structured(recipe_prompt(episode['topic'], library, context), progress, cancel, EFFORT[action]), library)
+                suggestion = validated_recipe_suggestion(ask(recipe_prompt(episode['topic'], library, context), progress, cancel), library)
                 self.studio.check_cancel(cancel)
                 def keep(project, ep):
                     if not _same(ep['topic'], episode['topic']):
@@ -199,10 +204,11 @@ class EpisodeService:
 
         def draft_job(progress, cancel):
             listed, ids = for_prompt(self._materials(snapshot))
+            # The script's AI speaker is the AI that builds the game ("[Claude]", "[Codex]", "[Gemini]").
+            builder = ai_router.SPEAKERS.get(ai_router.resolve(ai_router.effective(self.studio), 'game')['ai'], 'Claude')
             prompt = draft_prompt(carry.get('topic') or episode['topic'], carry.get('recipe') or episode['recipe'],
-                                  library, context, listed, note)
-            draft = validated_draft(ai.structured(prompt, progress, cancel, EFFORT[action]), sources_for(context), ids,
-                                    trim=game_mode(context))
+                                  library, context, listed, note, builder)
+            draft = validated_draft(ask(prompt, progress, cancel), sources_for(context), ids, trim=game_mode(context))
             self.studio.check_cancel(cancel)
             scenes = [{**copy.deepcopy(DEFAULT_SCENE), **scene} for scene in draft['scenes']]
             def replace(project, ep):

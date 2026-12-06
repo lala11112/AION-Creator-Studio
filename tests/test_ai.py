@@ -35,6 +35,7 @@ for line in sys.stdin:
   if p.get('sandbox') not in ('read-only','workspace-write'):
    print(json.dumps({'id':i,'error':{'message':'sandbox must use an official enum value'}}),flush=True); continue
   SANDBOX['t'+str(i)]=p.get('sandbox')
+  pathlib.Path(__file__).with_name('model.txt').write_text(str(p.get('model')))
   r={'thread':{'id':'t'+str(i)}}
  elif method=='turn/start':
   prompt=p['input'][0]['text']
@@ -246,6 +247,40 @@ class AITests(unittest.TestCase):
         with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
             self.service().structured('STREAM shotPrompt')
         self.assertEqual((self.root / 'effort.txt').read_text(), 'None')
+
+    def test_structured_uses_given_model(self):
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            self.service(model='gpt-6-luna').structured('STREAM shotPrompt', model='gpt-6-sol')
+        self.assertEqual((self.root / 'model.txt').read_text(), 'gpt-6-sol')
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            self.service(model='gpt-6-luna').structured('STREAM shotPrompt')
+        self.assertEqual((self.root / 'model.txt').read_text(), 'gpt-6-luna')
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            answer = self.service().answer('STREAM shotPrompt', effort='low', model='gpt-6-sol')
+        self.assertEqual(json.loads(answer)['shotPrompt'], 'Wide shot')
+        self.assertEqual((self.root / 'effort.txt').read_text(), 'low')
+        with patch('studio.ai.subprocess.Popen') as launch, self.assertRaises(AIError) as caught:
+            self.service().structured('STREAM shotPrompt', model='../config')
+        self.assertEqual(caught.exception.code, 'model_invalid')
+        launch.assert_not_called()
+
+    def test_run_claude_passes_model_and_effort(self):
+        try:
+            from test_agent import FAKE as CLAUDE
+        except ImportError:  # run as tests.test_ai
+            from tests.test_agent import FAKE as CLAUDE
+        from studio.agent import run_claude
+        (self.root / 'fake_claude.py').write_text(CLAUDE, encoding='utf-8')
+        record, mcp = self.root / 'record.json', self.root / 'mcp.json'
+        mcp.write_text('{}', encoding='utf-8')
+        command = [sys.executable, str(self.root / 'fake_claude.py'), str(record)]
+        run_claude('장면', self.root, mcp_config_path=mcp, command=command, model='opus', effort='high')
+        argv = json.loads(record.read_text(encoding='utf-8'))['argv']
+        self.assertEqual(argv[argv.index('--model'):argv.index('--model') + 4], ['--model', 'opus', '--effort', 'high'])
+        run_claude('장면', self.root, mcp_config_path=mcp, command=command)
+        argv = json.loads(record.read_text(encoding='utf-8'))['argv']
+        self.assertNotIn('--model', argv)
+        self.assertNotIn('--effort', argv)
 
     def test_writing_progress_shows_no_count_before_any_text(self):
         # "· 0자" read like a stuck counter: the count appears only once text has arrived.

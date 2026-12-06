@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import ai_router
 from .agent import run_claude, unity_mcp_config
 from .ai import AIError
 from .capture import (FPS, SCENE_CLIP_SECONDS, register_capture, submit_capture, submit_tests, unity_project_open,
@@ -156,6 +157,12 @@ class BuildService:
             raise Invalid('게임 프로젝트에 커밋하지 않은 변경이 있어요. 정리한 뒤 다시 시작해 주세요.')
         if not self.tools.editor_open(str(game)):
             raise Invalid('유니티에서 게임 프로젝트를 열어 주세요.')
+        # The AI choice's game part: only Claude Code can fix a Unity game today, and it is never swapped for another.
+        game_ai = ai_router.resolve(ai_router.effective(self.studio), 'game')['ai']
+        if not game_ai:
+            raise AIError(ai_router.UNSET, code='ai_unset')
+        if game_ai != 'claude':
+            raise Invalid(ai_router.UNITY_ONLY)
         if not self.tools.claude_ready():
             raise Invalid('Claude Code를 설치하고 로그인해 주세요. 게임을 고치는 AI예요.')
         if any(has_dev(s) for s in targets):
@@ -219,10 +226,12 @@ class BuildService:
             config = self.studio.root / 'production' / 'unity-mcp.json'
             atomic_json(config, self.tools.mcp_config(str(game)))
             context = series_context(str(game), self.studio.series_setting(project, 'styleDocPath'))
+            chosen = ai_router.resolve(ai_router.effective(self.studio), 'game')  # '' = Claude Code's own default
             for attempt in (1, 2):
                 self._put(project_id, scene_id, attempts=attempt)
                 result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure, seconds=seconds), game,
-                                          mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT)
+                                          mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT,
+                                          model=chosen['model'] or None, effort=chosen['effort'] or None)
                 on_event(time.time(), 'tests', '딸깍 PD가 유니티 테스트를 돌려요')
                 tests = self.tools.wait(str(game), self.tools.submit_tests(str(game)), timeout=TESTS_TIMEOUT, cancel=cancel)
                 # AION's own verdict: zero tests run is not a pass (deleting or disabling them must not commit).
