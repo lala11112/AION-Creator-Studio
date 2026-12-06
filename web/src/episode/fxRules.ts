@@ -32,26 +32,33 @@ export function fxRow(item: FxItem): string {
 
 export const fxCount = (record: FxRecord) => `넣은 효과 ${record.items.length}개`;
 
-/** What was left out and why; `settings` when the settings are the fix (no AI chosen, or not connected). */
-export function fxFailure(error: { message: string; code: string }): { text: string; settings: boolean } {
-  if (error.code === "sfx_missing") return { text: "효과음은 넣지 못했어요. 효과음 묶음을 찾지 못했어요.", settings: false };
+/** What was left out (`text`, the strong line) and why (`reason`, the engine's message as it came, shown quieter
+ *  under it; "" for the one-line `sfx_missing`); `settings` when the settings are the fix (no AI chosen, or not connected). */
+export function fxFailure(error: { message: string; code: string }): { text: string; reason: string; settings: boolean } {
+  if (error.code === "sfx_missing") return { text: "효과음은 넣지 못했어요. 효과음 묶음을 찾지 못했어요.", reason: "", settings: false };
   return {
-    text: `효과는 넣지 못했어요. ${error.message} 영상은 효과 없이 만들었어요.`,
+    text: "효과는 넣지 못했어요. 영상은 효과 없이 만들었어요.",
+    reason: error.message,
     settings: error.code === "ai_unset" || error.code === "ai_not_connected",
   };
 }
 
 /** What the finished screen shows from the latest export's `fx`; null (nothing at all) when it has none.
- *  fold: the effects that went in. line: the failure, or that nothing was picked ("" when neither). again: the quiet
- *  "pick again" link shows, only while a switch is on (`on`; with both off it would make a video without effects);
+ *  fold: the effects that went in. line (+ reason): the failure, or that nothing was picked ("" when neither).
+ *  again: the quiet "pick again" link shows only while a switch is on (with both off it would make a video without
+ *  effects), and not when only sounds are on and the sound set is missing (it could never pick anything);
  *  it goes inside the fold when there is one, else beside the line. */
-export function fxResult(record: FxRecord | null | undefined, on: boolean) {
+export function fxResult(record: FxRecord | null | undefined, settings: Switches) {
   if (!record) return null;
   const items = Array.isArray(record.items) ? record.items : [];
   const fold = items.length ? { title: fxCount({ items }), rows: items.map(fxRow) } : null;
   if (record.error) {
     const failure = fxFailure(record.error);
-    return { fold, line: failure.text, failure: true, settings: failure.settings, again: on };
+    const again = fxOn(settings) && !(record.error.code === "sfx_missing" && settings.fxScreen !== true);
+    return { fold, line: failure.text, reason: failure.reason, failure: true, settings: failure.settings, again };
   }
-  return { fold, line: fold ? "" : FX_NOTHING, failure: false, settings: false, again: on };
+  return { fold, line: fold ? "" : FX_NOTHING, reason: "", failure: false, settings: false, again: fxOn(settings) };
 }
+
+/** The ✨ line on the finished screen: not while a failure or "nothing picked" line speaks for the latest video. */
+export const fxPromiseFinished = (settings: Switches, result: ReturnType<typeof fxResult>) => (result?.line ? "" : fxPromise(settings));

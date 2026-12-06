@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, exportUrl } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeExport, FootageCut, Material, VoiceLine } from "./episodeTypes";
-import { FX_AGAIN, fxOn, fxPromise, fxResult } from "./fxRules";
+import { FX_AGAIN, fxPromise, fxPromiseFinished, fxResult } from "./fxRules";
 import JobProgress from "./JobProgress";
 import MaterialPicker, { seconds } from "./MaterialPicker";
 import { SOURCES } from "./ScriptStep";
@@ -54,6 +54,21 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
     if (exports.length > seen.current) celebrate("trophy");
     seen.current = exports.length;
   }, [exports.length]);
+  // A render pressed on the finished screen (maybe from far down the page): its progress is brought into view once,
+  // below the sticky top bar, unless it is already on screen. Never when the screen opens.
+  const progressBox = useRef<HTMLDivElement>(null);
+  const showProgress = useRef(false);
+  const makeAgain = (body: object = {}) => {
+    showProgress.current = true;
+    void job.start("episode-render", body);
+  };
+  useEffect(() => {
+    const box = progressBox.current;
+    if (!showProgress.current || !box) return;
+    showProgress.current = false;
+    const { top, bottom } = box.getBoundingClientRect();
+    if (top < parseFloat(getComputedStyle(box).scrollMarginTop) || bottom > window.innerHeight) box.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [!!job.view]);
 
   async function chooseFile(cut: FootageCut) {
     const desktop = window.aionDesktop;
@@ -90,8 +105,9 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
   const missing = emptyCuts || silent;
   // AI 꾸미기: the line before making (only when a switch is on) and what the latest video got (only when it has fx).
   const promise = fxPromise(context.settings);
-  const fx = finished ? fxResult(latest?.fx, fxOn(context.settings)) : null;
-  const again = <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("episode-render", { fxRefresh: true })}>{FX_AGAIN}</button>;
+  const fx = finished ? fxResult(latest?.fx, context.settings) : null;
+  const promiseAfter = fxPromiseFinished(context.settings, fx);
+  const again = <button className="ep-link" disabled={!!job.busy} onClick={() => makeAgain({ fxRefresh: true })}>{FX_AGAIN}</button>;
   const say = rendering ? "화면과 목소리를 이어 붙이고 자막을 넣는 중이에요."
     : latest ? "완성했어요! 아래에서 바로 볼 수 있어요. 고친 뒤에 다시 만들어도 돼요."
     : missing ? `아직 빈 화면 ${emptyCuts}개, 목소리 없는 줄 ${silent}개가 있어요. 그대로 만들면 '준비 중' 카드와 무음으로 들어가요.`
@@ -135,7 +151,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
     <main className="ep-page">
       <StepHero mood={failed ? "sorry" : rendering ? "laptop" : latest ? "trophy" : missing ? "play" : "thumbsup"}
         title={rendering ? "MP4를 만들고 있어요" : latest ? "한 편이 완성됐어요!" : "이제 MP4로 만들어요"} say={say}>
-        {job.view && <JobProgress job={job.view} />}
+        {job.view && <div ref={progressBox} className="ep-wide ep-progress-spot"><JobProgress job={job.view} /></div>}
         {failed && <div className="ep-error" role="alert">{failed}</div>}
         {finished ? (
           <>
@@ -144,8 +160,8 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
               <button className="ep-btn big ghost" disabled={!!job.busy} onClick={openFolder}>📁 폴더 열기</button>
             </div>
             <div className="ep-links">
-              <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("episode-render")}>↻ 다시 만들기</button>
-              {promise && <span className="ep-muted">{promise}</span>}
+              <button className="ep-link" disabled={!!job.busy} onClick={() => makeAgain()}>↻ 다시 만들기</button>
+              {promiseAfter && <span className="ep-muted">{promiseAfter}</span>}
               {series?.materialsPath && (emptyFiles > 0 || silentMine > 0) && (
                 <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("materials-match")}>
                   {job.busy === "materials-match" ? "찾는 중…" : "📁 자료 폴더에서 찾기"}
@@ -159,7 +175,12 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
             </div>
             {fx?.line && (
               <div className={fx.failure ? "ep-warning" : "ep-row"}>
-                <span className={fx.failure ? undefined : "ep-muted"}>{fx.line}</span>
+                {fx.failure ? (
+                  <span className="ep-fx-why">
+                    <span>{fx.line}</span>
+                    {fx.reason && <span className="ep-muted">{fx.reason}</span>}
+                  </span>
+                ) : <span className="ep-muted">{fx.line}</span>}
                 {fx.settings && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
                 {!fx.fold && fx.again && again}
               </div>
@@ -201,8 +222,8 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
 
       {fx?.fold && (
         <Disclosure title={fx.fold.title} open={context.expert}>
-          <div className="ep-line-group">
-            {fx.fold.rows.map((row, i) => <span key={i} className="ep-chip quiet">{row}</span>)}
+          <div className="ep-fx-rows">
+            {fx.fold.rows.map((row, i) => <span key={i} className="ep-fx-row">{row}</span>)}
           </div>
           {fx.again && <div className="ep-links">{again}</div>}
         </Disclosure>

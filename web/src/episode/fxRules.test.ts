@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FX_AGAIN, FX_NOTHING, fxCount, fxFailure, fxOn, fxPromise, fxResult, fxRow } from "./fxRules";
+import { FX_AGAIN, FX_NOTHING, fxCount, fxFailure, fxOn, fxPromise, fxPromiseFinished, fxResult, fxRow } from "./fxRules";
+
+const BOTH = { fxSound: true, fxScreen: true };
 
 describe("fxRules", () => {
   it("says before making which effects an AI will put in, and nothing when both switches are off", () => {
@@ -31,46 +33,73 @@ describe("fxRules", () => {
     expect(fxCount({ items })).toBe("넣은 효과 3개");
   });
 
-  it("says what was left out, and offers the settings only when they are the fix", () => {
+  it("says what was left out on one strong line and the engine's reason, as it came, on a quieter one", () => {
     expect(fxFailure({ code: "sfx_missing", message: "효과음 묶음을 찾지 못했어요." }))
-      .toEqual({ text: "효과음은 넣지 못했어요. 효과음 묶음을 찾지 못했어요.", settings: false });
-    expect(fxFailure({ code: "timeout", message: "느려요." }))
-      .toEqual({ text: "효과는 넣지 못했어요. 느려요. 영상은 효과 없이 만들었어요.", settings: false });
+      .toEqual({ text: "효과음은 넣지 못했어요. 효과음 묶음을 찾지 못했어요.", reason: "", settings: false });
+    // the real timeout line: the router's AI name in front, two sentences
+    const timeout = "Claude Code: 정해진 시간 안에 답하지 못했어요. 자동으로 다시 보내지 않았어요.";
+    expect(fxFailure({ code: "timeout", message: timeout }))
+      .toEqual({ text: "효과는 넣지 못했어요. 영상은 효과 없이 만들었어요.", reason: timeout, settings: false });
     expect(fxFailure({ code: "ai_unset", message: "AI를 고르지 않았어요." }).settings).toBe(true);
     expect(fxFailure({ code: "ai_not_connected", message: "연결되지 않았어요." }).settings).toBe(true);
     expect(fxFailure({ code: "fx_encode", message: "효과를 입히다가 문제가 생겼어요." }))
-      .toEqual({ text: "효과는 넣지 못했어요. 효과를 입히다가 문제가 생겼어요. 영상은 효과 없이 만들었어요.", settings: false });
+      .toEqual({ text: "효과는 넣지 못했어요. 영상은 효과 없이 만들었어요.", reason: "효과를 입히다가 문제가 생겼어요.", settings: false });
+    expect(fxFailure({ code: "failed", message: "효과 자리를 고르다가 문제가 생겼어요." }).reason).toBe("효과 자리를 고르다가 문제가 생겼어요.");
   });
 
   it("shows nothing after making when the video has no effect record", () => {
-    expect(fxResult(undefined, true)).toBeNull();
-    expect(fxResult(null, true)).toBeNull();
+    expect(fxResult(undefined, BOTH)).toBeNull();
+    expect(fxResult(null, BOTH)).toBeNull();
   });
 
   it("folds the effects that went in, with no line under the buttons", () => {
-    const view = fxResult({ items: [{ at: 12, kind: "zoom", label: "" }, { at: 3.2, kind: "sfx", label: "휙" }] }, true);
-    expect(view).toEqual({ fold: { title: "넣은 효과 2개", rows: ["0:12 · 줌", "0:03 · 효과음 · 휙"] }, line: "", failure: false, settings: false, again: true });
+    const view = fxResult({ items: [{ at: 12, kind: "zoom", label: "" }, { at: 3.2, kind: "sfx", label: "휙" }] }, BOTH);
+    expect(view).toEqual({
+      fold: { title: "넣은 효과 2개", rows: ["0:12 · 줌", "0:03 · 효과음 · 휙"] }, line: "", reason: "", failure: false, settings: false, again: true,
+    });
   });
 
   it("says when the AI picked no place, with no fold", () => {
-    expect(fxResult({ items: [] }, true)).toEqual({ fold: null, line: FX_NOTHING, failure: false, settings: false, again: true });
+    expect(fxResult({ items: [] }, BOTH)).toEqual({ fold: null, line: FX_NOTHING, reason: "", failure: false, settings: false, again: true });
     expect(FX_NOTHING).toBe("AI가 넣을 자리를 고르지 않았어요.");
     // an engine record without items reads as none
-    expect(fxResult({} as never, true)).toEqual({ fold: null, line: FX_NOTHING, failure: false, settings: false, again: true });
+    expect(fxResult({} as never, BOTH)).toEqual({ fold: null, line: FX_NOTHING, reason: "", failure: false, settings: false, again: true });
   });
 
   it("shows only the failure line when nothing went in because of an error", () => {
-    expect(fxResult({ items: [], error: { code: "ai_unset", message: "AI를 고르지 않았어요." } }, true)).toEqual({
-      fold: null, line: "효과는 넣지 못했어요. AI를 고르지 않았어요. 영상은 효과 없이 만들었어요.", failure: true, settings: true, again: true,
+    expect(fxResult({ items: [], error: { code: "ai_unset", message: "AI를 고르지 않았어요." } }, BOTH)).toEqual({
+      fold: null, line: "효과는 넣지 못했어요. 영상은 효과 없이 만들었어요.", reason: "AI를 고르지 않았어요.", failure: true, settings: true, again: true,
     });
   });
 
   it("shows both the failure line and the fold when sounds were left out and screen effects went in", () => {
-    const view = fxResult({ items: [{ at: 0, kind: "fade_in", label: "" }], error: { code: "sfx_missing", message: "효과음 묶음을 찾지 못했어요." } }, true);
+    const view = fxResult({ items: [{ at: 0, kind: "fade_in", label: "" }], error: { code: "sfx_missing", message: "효과음 묶음을 찾지 못했어요." } }, BOTH);
     expect(view).toEqual({
       fold: { title: "넣은 효과 1개", rows: ["0:00 · 페이드 인"] },
-      line: "효과음은 넣지 못했어요. 효과음 묶음을 찾지 못했어요.", failure: true, settings: false, again: true,
+      line: "효과음은 넣지 못했어요. 효과음 묶음을 찾지 못했어요.", reason: "", failure: true, settings: false, again: true,
     });
+  });
+
+  it("offers no pick-again when only sounds are on and the sound set is missing: it could never pick", () => {
+    const missing = { items: [], error: { code: "sfx_missing", message: "효과음 묶음을 찾지 못했어요." } };
+    expect(fxResult(missing, { fxSound: true })?.again).toBe(false);
+    expect(fxResult(missing, { fxSound: true, fxScreen: false })?.again).toBe(false);
+    expect(fxResult(missing, BOTH)?.again).toBe(true);
+    expect(fxResult(missing, { fxScreen: true })?.again).toBe(true);
+    // another failure with sounds only can still pick next time
+    expect(fxResult({ items: [], error: { code: "timeout", message: "느려요." } }, { fxSound: true })?.again).toBe(true);
+  });
+
+  it("hides the ✨ line on the finished screen while a failure or 'nothing picked' line is shown", () => {
+    const failed = fxResult({ items: [], error: { code: "timeout", message: "느려요." } }, BOTH);
+    expect(fxPromiseFinished(BOTH, failed)).toBe("");
+    expect(fxPromiseFinished(BOTH, fxResult({ items: [] }, BOTH))).toBe("");
+    const missing = fxResult({ items: [{ at: 0, kind: "fade_in", label: "" }], error: { code: "sfx_missing", message: "x" } }, BOTH);
+    expect(fxPromiseFinished(BOTH, missing)).toBe("");
+    // every other state: as before
+    expect(fxPromiseFinished(BOTH, fxResult({ items: [{ at: 0, kind: "fade_in", label: "" }] }, BOTH))).toBe("✨ AI가 효과음과 화면 효과를 넣어요.");
+    expect(fxPromiseFinished({ fxSound: true }, null)).toBe("✨ AI가 효과음을 넣어요.");
+    expect(fxPromiseFinished({}, null)).toBe("");
   });
 
   it("names the quiet link that picks again", () => {
@@ -79,13 +108,14 @@ describe("fxRules", () => {
 
   it("offers to pick again only while a switch is on, and keeps the rest about the existing video", () => {
     const items = [{ at: 3.2, kind: "sfx", label: "휙" }];
-    expect(fxResult({ items }, true)?.again).toBe(true);
-    expect(fxResult({ items: [] }, true)?.again).toBe(true);
-    const off = fxResult({ items, error: { code: "timeout", message: "느려요." } }, false);
+    expect(fxResult({ items }, BOTH)?.again).toBe(true);
+    expect(fxResult({ items: [] }, BOTH)?.again).toBe(true);
+    const off = fxResult({ items, error: { code: "timeout", message: "느려요." } }, {});
     expect(off?.again).toBe(false);
     expect(off?.fold).toEqual({ title: "넣은 효과 1개", rows: ["0:03 · 효과음 · 휙"] });
-    expect(off?.line).toBe("효과는 넣지 못했어요. 느려요. 영상은 효과 없이 만들었어요.");
-    expect(fxResult({ items: [] }, false)).toMatchObject({ line: FX_NOTHING, again: false });
-    expect(fxResult(undefined, true)).toBeNull();
+    expect(off?.line).toBe("효과는 넣지 못했어요. 영상은 효과 없이 만들었어요.");
+    expect(off?.reason).toBe("느려요.");
+    expect(fxResult({ items: [] }, { fxSound: false, fxScreen: false })).toMatchObject({ line: FX_NOTHING, again: false });
+    expect(fxResult(undefined, BOTH)).toBeNull();
   });
 });
