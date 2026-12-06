@@ -5,8 +5,8 @@
 .ep-manual-chapters { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; padding: 4px 2px; }
 .ep-manual-chapters .ep-chip { flex: none; }
 .ep-manual-pdf-failed { font-size: 13px; font-weight: 700; color: var(--check-ink); white-space: nowrap; }
-.ep-manual-page { display: grid; place-items: center; min-height: 0; min-width: 0; }
-.ep-manual-page img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ep-manual-page { position: relative; display: grid; place-items: center; min-height: 0; min-width: 0; }
+.ep-manual-page img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .ep-manual-failed { display: grid; justify-items: center; gap: 12px; padding: 28px 32px; background: var(--surface); border: var(--line); border-radius: var(--radius); box-shadow: var(--shadow); font-weight: 700; }
 .ep-manual-failed p { margin: 0; }
 .ep-manual-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

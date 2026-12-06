@@ -12,6 +12,7 @@ export default function ManualSheet({ step, onClose }: { step: Step; onClose: ()
   const [broken, setBroken] = useState<number | null>(null);
   const [pdfFailed, setPdfFailed] = useState(false);
   const primary = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   // Read when it opens; the props stay current for the keys without listening again.
   const live = useRef({ index, page, onClose });
   live.current = { index, page, onClose };
@@ -37,6 +38,17 @@ export default function ManualSheet({ step, onClose }: { step: Step; onClose: ()
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
+      // Tab stays inside the sheet: the screen under it must not get a press while it is covered.
+      if (e.key === "Tab") {
+        const own = [...(sheet.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]") ?? [])];
+        if (!own.length) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const at = own.indexOf(document.activeElement as HTMLElement);
+        const next = at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + own.length) % own.length;
+        own[next].focus();
+        return;
+      }
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Escape") return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -71,7 +83,7 @@ export default function ManualSheet({ step, onClose }: { step: Step; onClose: ()
   const here = index ? chapterAt(index, page) : "";
 
   return (
-    <div className="ep-manual" role="dialog" aria-modal="true" aria-label={MANUAL_COPY.title}>
+    <div ref={sheet} className="ep-manual" role="dialog" aria-modal="true" aria-label={MANUAL_COPY.title}>
       <div className="ep-manual-top">
         <strong className="ep-manual-title">{MANUAL_COPY.title}</strong>
         <nav className="ep-manual-chapters">
