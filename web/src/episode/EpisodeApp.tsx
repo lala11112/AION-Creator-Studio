@@ -6,6 +6,8 @@ import { canEnter, episodeOf, firstOpenStep } from "./episodeSteps";
 import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step } from "./episodeTypes";
 import { HOME_COPY } from "./homeRules";
 import HomeStep, { GamePathForm } from "./HomeStep";
+import ManualSheet from "./ManualSheet";
+import { MANUAL_COPY } from "./manualRules";
 import Mascot, { Face } from "./Mascot";
 import SeriesSection from "./SeriesSection";
 import SeriesSettings from "./SeriesSettings";
@@ -65,6 +67,7 @@ export default function EpisodeApp() {
   const [wizard, setWizard] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [manual, setManual] = useState(false);
 
   const open = useCallback(async (id: string) => {
     const loaded = await api<EpisodeProject>(`/api/projects/${encodeURIComponent(id)}`);
@@ -275,6 +278,7 @@ export default function EpisodeApp() {
           </div>
         )}
         {inEpisode ? <Stepper step={step} project={project} gameMode={gameMode} go={go} /> : <span className="ep-spacer" />}
+        <button className="ep-chip quiet" onClick={() => setManual(true)}>{MANUAL_COPY.chip}</button>
         <button className={`ep-icon-btn${h.warnings.length ? " dot" : ""}`} aria-label="설정"
           title={h.warnings.length ? "설정 · 확인할 것이 있어요" : "설정"} onClick={() => openSettings()}>⚙</button>
       </header>
@@ -306,6 +310,7 @@ export default function EpisodeApp() {
             onEdit={(s) => { closeSettings(); setEditing(s); }}
             onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard(true))} />} />
       )}
+      {manual && <ManualSheet step={wizard ? "series" : step} onClose={() => setManual(false)} />}
       {editing && (
         <SeriesSettings series={editing} onClose={() => setEditing(null)}
           onSaved={(overview) => {
