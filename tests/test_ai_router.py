@@ -205,7 +205,7 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(ai_router.claude_text_args('claude.exe', work, '', ''), [
             'claude.exe', '-p', '--output-format', 'stream-json', '--verbose', '--tools', '', '--strict-mcp-config',
             '--mcp-config', str(work / 'mcp.json'), '--settings', str(work / 'settings.json'), '--no-session-persistence',
-            '--permission-mode', 'dontAsk', '--max-turns', '2'])
+            '--permission-mode', 'dontAsk', '--max-turns', '2', '--safe-mode'])
         args = ai_router.claude_text_args('claude.exe', work, 'opus', 'high')
         self.assertEqual(args[-4:], ['--model', 'opus', '--effort', 'high'])
 

@@ -417,10 +417,12 @@ def prepare_claude_folder(work):
 
 
 def claude_text_args(exe, workdir, model, effort):
+    # --safe-mode: the user's own CLAUDE.md, skills and plugins must not reach a text job (a real call without it read
+    # them, 2026-12-06). Not --bare: that mode never reads the subscription (OAuth) login.
     workdir = Path(workdir)
     return [str(exe), '-p', '--output-format', 'stream-json', '--verbose', '--tools', '', '--strict-mcp-config',
             '--mcp-config', str(workdir / 'mcp.json'), '--settings', str(workdir / 'settings.json'),
-            '--no-session-persistence', '--permission-mode', 'dontAsk', '--max-turns', '2',
+            '--no-session-persistence', '--permission-mode', 'dontAsk', '--max-turns', '2', '--safe-mode',
             *(['--model', model] if model else []), *(['--effort', effort] if effort else [])]
 
 
