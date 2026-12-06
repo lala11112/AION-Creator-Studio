@@ -239,7 +239,7 @@ class ProjectStore:
                 raise Conflict('다른 창이나 작업에서 변경했습니다. 다시 불러온 뒤 변경해 주세요.')
             value = copy.deepcopy(value)
             # Public project edits cannot change file locations, provenance or completed exports.
-            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage', 'seriesId'):
+            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage', 'seriesId', 'fx'):
                 if key in current:
                     value[key] = copy.deepcopy(current[key])
                 else:
@@ -313,7 +313,7 @@ class ProjectStore:
             raise Invalid('미디어 파일이 없거나 경로가 올바르지 않습니다.')
         return path
 
-    def register_export(self, project_id, output, duration, validation, source_revision, ai_video_asset_ids=None):
+    def register_export(self, project_id, output, duration, validation, source_revision, ai_video_asset_ids=None, extra=None):
         directory = self.project_dir(project_id) / 'exports'
         directory.mkdir(exist_ok=True)
         output = Path(output).resolve()
@@ -323,7 +323,7 @@ class ProjectStore:
         record = {'id': uid(), 'name': output.name, 'relativePath': output.relative_to(self.project_dir(project_id)).as_posix(),
                   'createdAt': now(), 'duration': duration, 'validation': validation,
                   'sourceRevision': source_revision, 'size': output.stat().st_size,
-                  'aiVideoAssetIds': ai_ids, 'syntheticMedia': bool(ai_ids)}
+                  'aiVideoAssetIds': ai_ids, 'syntheticMedia': bool(ai_ids), **(extra or {})}
         self.mutate(project_id, lambda p: p['exports'].append(record))
         return record
 

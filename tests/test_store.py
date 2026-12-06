@@ -62,6 +62,36 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(Invalid):
             self.store.save(p['id'], p, p['revision'])
 
+    def test_fx_is_kept_when_the_screen_saves_the_project(self):
+        record = {'cues': [{'kind': 'fade_in'}], 'fingerprint': 'a' * 40, 'ai': 'codex', 'pickedAt': '2026-12-07T03:00:00',
+                  'lastError': None}
+        project = self.store.mutate(self.project['id'], lambda p: p.update(fx=record))
+        client = {k: v for k, v in project.items() if k != 'fx'}
+        client['title'] = '고친 제목'
+        saved = self.store.save(project['id'], client, project['revision'])
+        self.assertEqual((saved['fx'], saved['title']), (record, '고친 제목'))
+        forged = {**saved, 'fx': {'cues': [{'kind': 'fade_out'}], 'fingerprint': 'b' * 40}}
+        saved = self.store.save(project['id'], forged, saved['revision'])
+        self.assertEqual(saved['fx'], record)
+        fresh = self.store.create('새 편', 'script')
+        saved = self.store.save(fresh['id'], {**fresh, 'fx': record}, fresh['revision'])
+        self.assertNotIn('fx', saved)  # a project without a record cannot be given one by the screen
+
+    def test_register_export_merges_extra(self):
+        exports = self.store.project_dir(self.project['id']) / 'exports'
+        exports.mkdir(exist_ok=True)
+        (exports / 'a.mp4').write_bytes(b'video')
+        (exports / 'b.mp4').write_bytes(b'video')
+        plain = self.store.register_export(self.project['id'], exports / 'a.mp4', 3.0, {}, 1)
+        extra = {'fx': {'items': [{'at': .15, 'kind': 'sfx', 'label': '삑'}]}}
+        with_fx = self.store.register_export(self.project['id'], exports / 'b.mp4', 3.0, {}, 1, extra=extra)
+        stored = self.store.get(self.project['id'])['exports']
+        self.assertEqual(set(stored[0]), {'id', 'name', 'relativePath', 'createdAt', 'duration', 'validation', 'sourceRevision',
+                                          'size', 'aiVideoAssetIds', 'syntheticMedia'})
+        self.assertEqual(stored[0], plain)
+        self.assertEqual(stored[1]['fx'], extra['fx'])
+        self.assertEqual(stored[1], with_fx)
+
     def test_style_examples_are_reusable_across_projects_without_source_link(self):
         reference = self.store.add_style_reference('shot.png', io.BytesIO(b'reference'), 9)
         style = self.store.add_style('차분한 개발 과정', {'cutNotes': '실패와 성공을 같은 구도로 비교', 'referenceImages': [reference]})
