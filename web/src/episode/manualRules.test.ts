@@ -45,6 +45,22 @@ describe("manual rules", () => {
     expect(startPage(ix, "series")).toBe(4);
     expect(startPage({ ...ix, chapters: [] }, "board")).toBe(1);
   });
+  it("starts opens a step on its own page, the rest still on their chapter", () => {
+    const own = parseIndex({ ...raw(), starts: { lines: 10, script: 10 } }) as ManualIndex;
+    expect(own.starts).toEqual({ lines: 10, script: 10 });
+    expect(startPage(own, "lines")).toBe(10);
+    expect(startPage(own, "script")).toBe(10);
+    expect(startPage(own, "outline")).toBe(8);
+    expect(startPage(own, "board")).toBe(13);
+    expect(startPage(own, "toString" as never)).toBe(1);
+  });
+  it("parseIndex refuses bad starts", () => {
+    expect(parseIndex({ ...raw(), starts: { lines: 0 } })).toBeNull();
+    expect(parseIndex({ ...raw(), starts: { lines: 31 } })).toBeNull();
+    expect(parseIndex({ ...raw(), starts: { lines: "10" } })).toBeNull();
+    expect(parseIndex({ ...raw(), starts: [10] })).toBeNull();
+    expect(parseIndex({ ...raw(), starts: null })).toBeNull();
+  });
   it("chapterAt names the chapter a page is in", () => {
     expect(chapterAt(ix, 1)).toBe("");
     expect(chapterAt(ix, 4)).toBe("series");
