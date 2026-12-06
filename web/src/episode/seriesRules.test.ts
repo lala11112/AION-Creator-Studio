@@ -3,7 +3,7 @@ import type { Summary } from "../types";
 import type { Series, SeriesState } from "./episodeTypes";
 import {
   KIND_LABELS, PYTHON_LINE, activeSeries, episodeStage, episodesOf, gameKindOf, isGameSeries, materialsLine, seriesIcon, seriesOf,
-  seriesSaveBody, seriesSummary, shotListText,
+  seriesSaveBody, seriesSummary, showsGameStatus, shotListText,
 } from "./seriesRules";
 
 const series = (id: string, name: string, game = ""): Series => ({
@@ -40,6 +40,9 @@ describe("game kind", () => {
     expect(gameKindOf(null)).toBe("");
     expect([isGameSeries({ gameProjectPath: "", gameKind: "python" }), isGameSeries({ gameProjectPath: "" })]).toEqual([true, false]);
     expect(seriesIcon({ gameProjectPath: "", gameKind: "python" })).toBe("🎮");
+  });
+  it("shows the game status fold only for Unity (a Python status is English text for the AI)", () => {
+    expect([showsGameStatus("unity"), showsGameStatus("python"), showsGameStatus("")]).toEqual([true, false, false]);
   });
   it("always saves the kind, and a folder only for Unity", () => {
     const fields = { name: "점프", gameProjectPath: "C:/game", obsScene: "AION 개발 녹화" };

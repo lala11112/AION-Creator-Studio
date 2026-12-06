@@ -6,8 +6,8 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems,
-  recordOf, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
+  STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, readinessProblems,
+  recordOf, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, stoppedText, uiNotice, undoLabel,
 } from "./productionRules";
 import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
@@ -255,7 +255,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
 
       {board.state === "failed" && scene && record && (
         <StepHero compact mood="oops" title={`장면 ${board.number}에서 멈췄어요`}>
-          <div className="ep-error">{python ? PY_FAILED : record.error}</div>
+          <div className="ep-error">{stoppedText(python ? "python" : "unity", record)}</div>
           {python && record.detail && <details className="ep-muted"><summary>자세히</summary>
             <pre style={{ whiteSpace: "pre-wrap", maxHeight: 240, overflow: "auto" }}>{record.detail}</pre></details>}
           <div className="ep-ask ep-wide">{noteInput}</div>

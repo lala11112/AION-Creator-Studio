@@ -33,6 +33,10 @@ export function seriesSaveBody<T extends Pick<Series, "gameProjectPath" | "obsSc
   return { ...fields, gameKind: kind, gameProjectPath: unity ? fields.gameProjectPath : "", obsScene: unity ? fields.obsScene : "" };
 }
 
+/** The home's "게임 상태" fold reads the Unity game's status document; a Python series' status is English text written
+ *  for the AI, and its game already shows on the TV and in the scene list. */
+export const showsGameStatus = (kind: GameKind) => kind === "unity";
+
 /** A series with a game, or one without. */
 export const seriesIcon = (series: Pick<Series, "gameProjectPath" | "gameKind">) => (isGameSeries(series) ? "🎮" : "🎬");
 

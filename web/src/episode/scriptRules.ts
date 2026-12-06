@@ -1,4 +1,13 @@
-import type { EpisodeProject } from "./episodeTypes";
+import type { CutSource, EpisodeProject } from "./episodeTypes";
+import type { GameKind } from "./seriesRules";
+
+/** The game cut kinds a series can film, and whether a game cut offers camera views. A Python game is filmed only as
+ *  its automatic demo, from its one fixed view (design 6.3); a series without a game films no game cuts. */
+export function gameCuts(kind: GameKind): { sources: CutSource[]; cameras: boolean } {
+  if (kind === "python") return { sources: ["demo"], cameras: false };
+  if (kind === "unity") return { sources: ["dev", "demo", "camera"], cameras: true };
+  return { sources: [], cameras: true };
+}
 
 const SPEAKER = /^\[([^\]\n]{1,20})\]\s*$/;
 

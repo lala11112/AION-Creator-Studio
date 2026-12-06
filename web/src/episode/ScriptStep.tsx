@@ -7,11 +7,11 @@ import type { CameraPreset, Cut, CutSource, EpisodeProject, EpisodeScene, FunId,
 import JobProgress from "./JobProgress";
 import { FunBar } from "./RecipeStep";
 import { actualMix, mixGap } from "./recipeRules";
-import { redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+import { gameCuts, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
 import { Arrow, Mini } from "./ui/StepHero";
-import { isGameSeries } from "./seriesRules";
+import { gameKindOf, isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
 export const SOURCES: { id: CutSource; icon: string; label: string; game?: boolean }[] = [
@@ -25,9 +25,10 @@ export const SOURCES: { id: CutSource; icon: string; label: string; game?: boole
 ];
 export const sourceLabel = (id: string) => SOURCES.find((s) => s.id === id)?.label ?? id;
 
-/** A series without a game offers only files recorded anywhere (a cut already set to a game source still shows it). */
-export const sourcesFor = (gameMode: boolean, current?: CutSource) =>
-  SOURCES.filter((s) => gameMode || !s.game || s.id === current);
+/** Files recorded anywhere, plus the game cut kinds this series can film (`gameCuts`); a cut already set to another
+ *  game source still shows it. */
+export const sourcesFor = (gameSources: CutSource[], current?: CutSource) =>
+  SOURCES.filter((s) => !s.game || gameSources.includes(s.id) || s.id === current);
 
 /** A new cut starts as what this series can actually produce. */
 export const newCut = (id: string, gameMode: boolean): Cut =>
@@ -74,6 +75,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
   }, []);
   if (!edit) return null;
   const gameMode = isGameSeries(context.currentSeries);
+  const filmable = gameCuts(gameKindOf(context.currentSeries));
   const creator = context.currentSeries?.creatorName || "하이작";
   const episode = episodeOf(edit);
   const scenes = edit.scenes;
@@ -190,7 +192,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
                   <div className="ep-cut-head">
                     <span className="ep-code" title="촬영 번호: 이 번호로 파일 이름을 시작하면 자동으로 붙어요">S{at + 1}-C{i + 1}</span>
                     <div className="ep-cut-kinds" role="group" aria-label={`화면 ${i + 1} 종류`}>
-                      {sourcesFor(gameMode, cut.source).map((s) => (
+                      {sourcesFor(filmable.sources, cut.source).map((s) => (
                         <button key={s.id} className={`ep-chip${cut.source === s.id ? " on" : ""}`} aria-pressed={cut.source === s.id}
                           onClick={() => changeCut({ ...cut, source: s.id, camera: s.id === "demo" || s.id === "camera" ? cut.camera ?? "game" : null })}>
                           {s.icon} {s.label}
@@ -201,7 +203,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
                       onClick={() => change({ ...scene, cuts: cuts.filter((c) => c.id !== cut.id) })}>✕</button>
                   </div>
                   <textarea aria-label={`컷 ${i + 1} 화면 내용`} placeholder="무엇이 보이는지 적어요. 예: 엑셀을 처음 여는 화면" value={cut.content} onChange={(e) => changeCut({ ...cut, content: e.target.value })} />
-                  {(cut.source === "demo" || cut.source === "camera") && (
+                  {filmable.cameras && (cut.source === "demo" || cut.source === "camera") && (
                     <div className="ep-cut-kinds">
                       {CAMERAS.map((c) => (
                         <button key={c.id} className={`ep-chip${cut.camera === c.id ? " on" : ""}`} aria-pressed={cut.camera === c.id}

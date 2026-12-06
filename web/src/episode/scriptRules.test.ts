@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject } from "./episodeTypes";
-import { countLines, redraftAsks, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
+import { countLines, gameCuts, redraftAsks, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 
 describe("redraft warning", () => {
   const project = {
@@ -61,5 +61,13 @@ describe("speakerLines", () => {
     expect(countLines(script, "하이작")).toBe(3);
     expect(countLines(script, "Codex")).toBe(1);
     expect(countLines(script, "없음")).toBe(0);
+  });
+});
+
+describe("game cuts a series can film", () => {
+  it("offers only the automatic demo to a Python game, with no camera choice", () => {
+    expect(gameCuts("python")).toEqual({ sources: ["demo"], cameras: false });
+    expect(gameCuts("unity")).toEqual({ sources: ["dev", "demo", "camera"], cameras: true });
+    expect(gameCuts("")).toEqual({ sources: [], cameras: true });
   });
 });

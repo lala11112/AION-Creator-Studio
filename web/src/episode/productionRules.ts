@@ -105,6 +105,11 @@ export function sceneLinks(kind: GameKind, record: SceneBuild): { reshoot: boole
   return { reshoot: !!record.clip, tryIt: false };
 }
 
+/** The line a stopped scene shows. A Python scene's error is said in the plain sentence (its runner text waits behind
+ *  "자세히"); a scene without an error (interrupted when the app closed) says nothing, as a Unity one does. */
+export const stoppedText = (kind: GameKind, record: SceneBuild) =>
+  kind === "python" && record.error ? PY_FAILED : record.error ?? "";
+
 /** The scene list's own line while it is folded: how many scenes, and how many of the AI's are made. */
 export function sceneListHint(project: EpisodeProject) {
   const builds = project.scenes.filter(needsBuild);

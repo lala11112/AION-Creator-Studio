@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
   PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, isLastScene, jobScene, needsBuild, objectParticle, pendingDecision,
-  readinessProblems, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, uiNotice, undoLabel,
+  readinessProblems, reshootChoice, sceneDetails, sceneLinks, sceneListHint, startLabel, statusOf, stoppedText, uiNotice, undoLabel,
 } from "./productionRules";
 
 const scene = (id: string, sources: string[]): EpisodeScene => ({
@@ -134,6 +134,14 @@ describe("productionRules", () => {
     expect(sceneLinks("unity", { status: "preview", clip: { ...clip, uiHidden: true } })).toEqual({ reshoot: true, tryIt: false });
     expect(sceneLinks("unity", { status: "preview", clip: null })).toEqual({ reshoot: false, tryIt: false });
     expect([TRY_LABEL, PY_FAILED]).toEqual(["▶ 직접 해보기", "게임이 실행되지 않았어요."]);
+  });
+
+  it("says the Python failure line only when the scene carries an error", () => {
+    expect(stoppedText("python", { status: "needs_check", error: "게임이 실행되지 않았어요.", detail: "Traceback" })).toBe(PY_FAILED);
+    // an interrupted scene (the app closed mid-scene) has no error: it says what an interrupted Unity scene says
+    expect(stoppedText("python", { status: "interrupted", error: null })).toBe(stoppedText("unity", { status: "interrupted", error: null }));
+    expect(stoppedText("python", { status: "interrupted" })).toBe("");
+    expect(stoppedText("unity", { status: "needs_check", error: "테스트를 통과하지 못했어요." })).toBe("테스트를 통과하지 못했어요.");
   });
 
   it("picks the particle after a scene number", () => {

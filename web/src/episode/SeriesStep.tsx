@@ -6,7 +6,7 @@ import EpisodeShelf from "./EpisodeShelf";
 import { episodeOf, firstOpenStep } from "./episodeSteps";
 import type { SeriesOverview } from "./episodeTypes";
 import Mascot, { type Mood } from "./Mascot";
-import { activeSeries, episodeStage, episodesOf, isGameSeries, materialsLine, seriesSummary } from "./seriesRules";
+import { activeSeries, episodeStage, episodesOf, gameKindOf, isGameSeries, materialsLine, seriesSummary, showsGameStatus } from "./seriesRules";
 import Bubble from "./ui/Bubble";
 import Disclosure from "./ui/Disclosure";
 import { Arrow, MascotScene, Mini } from "./ui/StepHero";
@@ -49,7 +49,8 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
 
   const info = overview?.context?.series?.id === series.id ? overview.context : null;
   const gameMode = isGameSeries(series);
-  const lines = gameMode && info ? seriesSummary(info.game.status) : [];
+  const gameStatus = showsGameStatus(gameKindOf(series));
+  const lines = gameStatus && info ? seriesSummary(info.game.status) : [];
   const own = episodesOf(episodes ?? [], state, series.id);
   const current = episodeOf(context.project).topic;
   const currentSummary = own.find((p) => p.id === context.project?.id);
@@ -113,7 +114,7 @@ export default function SeriesStep({ context }: { context: EpisodeContext }) {
       )}
       <EpisodeShelf episodes={own} currentId={context.project?.id ?? null} busy={busy}
         onOpen={(p) => (p.id === context.project?.id ? context.go(firstOpenStep(context.project)) : void run(() => context.openProject(p.id)))} />
-      {gameMode && info && (
+      {gameStatus && info && (
         <Disclosure title="게임 상태" hint="지금까지 만든 것 · 최근 작업" open={context.expert}>
           {lines.length ? <ul className="ep-facts">{lines.map((l) => <li key={l}>{l}</li>)}</ul> : <p className="ep-muted">게임 상태를 아직 못 읽었어요.</p>}
           {info.game.recentCommits.length ? <p className="ep-muted">최근 작업: {info.game.recentCommits[0].replace(/^\w+\s/, "")}</p> : null}
