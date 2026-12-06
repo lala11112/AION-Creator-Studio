@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import struct
 import zlib
@@ -199,6 +200,16 @@ class AITests(unittest.TestCase):
         with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
             with self.assertRaisesRegex(AIError, 'timed out'):
                 self.service(timeout=.2).plan_scene({'script':'SLEEP'}, {})
+
+    def test_a_limit_for_one_call_replaces_the_services_own(self):
+        with patch('studio.ai.subprocess.Popen', side_effect=self.launch):
+            for entry in ('structured', 'answer'):
+                started = time.monotonic()
+                with self.subTest(entry=entry), self.assertRaisesRegex(AIError, 'timed out'):
+                    getattr(self.service(timeout=30), entry)('SLEEP', timeout=.3)
+                self.assertLess(time.monotonic() - started, 5)
+            with self.assertRaisesRegex(AIError, 'timed out'):
+                self.service(timeout=.2).structured('SLEEP')
 
     def test_highlights_use_transcript_timing(self):
         with patch('studio.ai.subprocess.Popen', side_effect=self.launch):

@@ -261,11 +261,12 @@ class AIService:
         if installed: return [installed]
         raise AIError('Codex executable not found. Choose its installed executable in Settings.')
 
-    def _session(self, cwd, cancel=None, status=False, command=None):
+    def _session(self, cwd, cancel=None, status=False, command=None, timeout=None):
         from .subscriptions import clean_env  # imported here: subscriptions imports this module
         Path(cwd).mkdir(parents=True, exist_ok=True)
         # Same environment as the planning chat: the subscription login only, never a paid-provider key override.
-        return _CodexSession(command or self._command(), cwd, min(self.timeout,20) if status else self.timeout, cancel, env=clean_env())
+        limit = min(self.timeout,20) if status else (self.timeout if timeout is None else timeout)
+        return _CodexSession(command or self._command(), cwd, limit, cancel, env=clean_env())
 
     def status(self):
         if self.provider == 'api':
@@ -333,16 +334,16 @@ class AIService:
         return model
 
     def _turn(self, prompt, cwd, references=None, progress=None, cancel=None, text_only=False, effort=None, model=None,
-              instructions=None):
+              instructions=None, timeout=None):
         """One Codex turn. Text-only calls run read-only without shell or connector tools; only image output may write (C-04).
 
         effort overrides the account's reasoning effort for this turn (None keeps the Codex setting); model overrides
-        the saved model (None keeps it)."""
+        the saved model (None keeps it); timeout replaces the service's own limit for this turn (None keeps it)."""
         self._checked_model(model)
         _progress(progress,.02,'Starting Codex')
         command=text_only_command(self._command()) if text_only else image_command(self._command())
         forbidden=TEXT_FORBIDDEN_ITEMS if text_only else IMAGE_FORBIDDEN_ITEMS
-        with self._session(cwd, cancel, command=command) as session:
+        with self._session(cwd, cancel, command=command, timeout=timeout) as session:
             session.initialize(); session.account()
             model=model or self.model_for_session(session)
             params={'cwd':str(cwd),'approvalPolicy':'never','sandbox':'read-only' if text_only else 'workspace-write','model':model,
@@ -390,23 +391,25 @@ class AIService:
         try: return json.loads(text)
         except ValueError as exc: raise AIError('AI returned invalid structured output. Try again.') from exc
 
-    def _structured(self,prompt,progress,cancel,effort=None,model=None):
-        if self.provider=='api': return self._api_text(prompt,progress,cancel)
+    def _structured(self,prompt,progress,cancel,effort=None,model=None,timeout=None):
+        if self.provider=='api': return self._api_text(prompt,progress,cancel,timeout=timeout)
         cwd=self.data_root/'ai-jobs'/uuid.uuid4().hex
-        return self._json_text(self._turn(prompt,cwd,progress=progress,cancel=cancel,text_only=True,effort=effort,model=model))
+        return self._json_text(self._turn(prompt,cwd,progress=progress,cancel=cancel,text_only=True,effort=effort,model=model,
+                                          timeout=timeout))
 
-    def structured(self,prompt,progress=None,cancel=None,effort=None,model=None):
-        # Public entry for text-only structured tasks (channel analysis, scene drafts).
+    def structured(self,prompt,progress=None,cancel=None,effort=None,model=None,timeout=None):
+        # Public entry for text-only structured tasks (channel analysis, scene drafts). timeout (seconds) replaces the
+        # service's own limit for this one call.
         self._checked_model(model)
-        return self._structured(prompt,progress,cancel,effort,model)
+        return self._structured(prompt,progress,cancel,effort,model,timeout)
 
-    def answer(self,prompt,progress=None,cancel=None,effort=None,model=None):
+    def answer(self,prompt,progress=None,cancel=None,effort=None,model=None,timeout=None):
         """A text-only call whose answer is plain text (for example a whole program file), not JSON."""
         self._checked_model(model)
-        if self.provider=='api': return self._api_text(prompt,progress,cancel,as_json=False)
+        if self.provider=='api': return self._api_text(prompt,progress,cancel,as_json=False,timeout=timeout)
         cwd=self.data_root/'ai-jobs'/uuid.uuid4().hex
         return self._final_text(self._turn(prompt,cwd,progress=progress,cancel=cancel,text_only=True,effort=effort,model=model,
-                                           instructions=ANSWER_INSTRUCTIONS))
+                                           instructions=ANSWER_INSTRUCTIONS,timeout=timeout))
 
     def plan_scene(self,scene,style,progress=None,cancel=None,request=''):
         if not isinstance(request,str) or len(request)>600: raise AIError('Scene request must be 600 characters or fewer')
@@ -556,7 +559,8 @@ class AIService:
         _progress(progress,1,'Storyboard image saved')
         return {'path':str(destination),'provider':self.provider,'generationId':generation_id,'actual':True}
 
-    def _api_request(self,endpoint,payload,cancel=None,content_type='application/json'):
+    def _api_request(self,endpoint,payload,cancel=None,content_type='application/json',timeout=None):
+        limit=self.timeout if timeout is None else timeout
         if cancel and cancel.is_set(): raise AIError('AI operation cancelled')
         key=self.config.get('apiKey')
         if not key: raise AIError('Enter an OpenAI API key to use API mode')
@@ -565,12 +569,12 @@ class AIService:
         def run():
             try:
                 opener=urllib.request.build_opener(_NoRedirect())
-                with opener.open(request,timeout=self.timeout) as response:
+                with opener.open(request,timeout=limit) as response:
                     if response.geturl().split('/v1/')[0]!='https://api.openai.com': raise AIError('API redirect rejected')
                     results.put((True,json.loads(response.read(150_000_000))))
             except Exception as exc: results.put((False,exc))
         threading.Thread(target=run,daemon=True).start()
-        deadline=time.monotonic()+self.timeout
+        deadline=time.monotonic()+limit
         while True:
             if cancel and cancel.is_set(): raise AIError('AI operation cancelled; an already submitted API request may still be billed')
             if time.monotonic()>deadline: raise AIError('AI operation timed out; an already submitted API request may still be billed')
@@ -579,11 +583,11 @@ class AIService:
             if not ok: raise AIError('OpenAI API request failed; verify your key, model, limits and connection') from value
             return value
 
-    def _api_text(self,prompt,progress,cancel,as_json=True):
+    def _api_text(self,prompt,progress,cancel,as_json=True,timeout=None):
         _progress(progress,.1,'Requesting OpenAI API')
         request={'model':self.config.get('apiModel','gpt-4.1-mini'),'input':prompt}
         if as_json: request['text']={'format':{'type':'json_object'}}
-        result=self._api_request('/responses',json.dumps(request).encode(),cancel)
+        result=self._api_request('/responses',json.dumps(request).encode(),cancel,timeout=timeout)
         text=''.join(c.get('text','') for o in result.get('output',[]) for c in o.get('content',[]) if c.get('type')=='output_text')
         if not as_json: return text
         try: return json.loads(text)
