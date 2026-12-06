@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, exportUrl } from "../api";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeExport, FootageCut, Material, VoiceLine } from "./episodeTypes";
-import { FX_AGAIN, fxPromise, fxResult } from "./fxRules";
+import { FX_AGAIN, fxOn, fxPromise, fxResult } from "./fxRules";
 import JobProgress from "./JobProgress";
 import MaterialPicker, { seconds } from "./MaterialPicker";
 import { SOURCES } from "./ScriptStep";
@@ -90,7 +90,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
   const missing = emptyCuts || silent;
   // AI 꾸미기: the line before making (only when a switch is on) and what the latest video got (only when it has fx).
   const promise = fxPromise(context.settings);
-  const fx = finished ? fxResult(latest?.fx) : null;
+  const fx = finished ? fxResult(latest?.fx, fxOn(context.settings)) : null;
   const again = <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("episode-render", { fxRefresh: true })}>{FX_AGAIN}</button>;
   const say = rendering ? "화면과 목소리를 이어 붙이고 자막을 넣는 중이에요."
     : latest ? "완성했어요! 아래에서 바로 볼 수 있어요. 고친 뒤에 다시 만들어도 돼요."
@@ -161,7 +161,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
               <div className={fx.failure ? "ep-warning" : "ep-row"}>
                 <span className={fx.failure ? undefined : "ep-muted"}>{fx.line}</span>
                 {fx.settings && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
-                {!fx.fold && again}
+                {!fx.fold && fx.again && again}
               </div>
             )}
           </>
@@ -204,7 +204,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
           <div className="ep-line-group">
             {fx.fold.rows.map((row, i) => <span key={i} className="ep-chip quiet">{row}</span>)}
           </div>
-          <div className="ep-links">{again}</div>
+          {fx.again && <div className="ep-links">{again}</div>}
         </Disclosure>
       )}
 

@@ -105,15 +105,15 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
         <span>세부 조정 항상 펼치기<small>재미 비율, 예상 길이 같은 자세한 항목을 처음부터 보여 줘요. 꺼 두면 필요할 때만 펼쳐요.</small></span>
       </label>
 
-      <div className="ep-dialog-sect">
+      <div className="ep-fx-panel">
         <h3>AI 꾸미기</h3>
         <p className="ep-muted">처음엔 꺼져 있어요. 켜면 영상을 만들 때 AI가 골라 넣어요.</p>
-        <label className="ep-toggle">
-          <input type="checkbox" checked={fxSound} onChange={(e) => setFxSound(e.target.checked)} />
+        <label className="ep-toggle ep-switch">
+          <input type="checkbox" role="switch" checked={fxSound} onChange={(e) => setFxSound(e.target.checked)} />
           <span>효과음 넣기<small>알맞은 자리에 저작권 없는 효과음을 넣어요.</small></span>
         </label>
-        <label className="ep-toggle">
-          <input type="checkbox" checked={fxScreen} onChange={(e) => setFxScreen(e.target.checked)} />
+        <label className="ep-toggle ep-switch">
+          <input type="checkbox" role="switch" checked={fxScreen} onChange={(e) => setFxScreen(e.target.checked)} />
           <span>화면 효과 넣기<small>페이드, 장면 전환, 줌, 튀어나오는 글자를 넣어요.</small></span>
         </label>
       </div>

@@ -42,15 +42,16 @@ export function fxFailure(error: { message: string; code: string }): { text: str
 }
 
 /** What the finished screen shows from the latest export's `fx`; null (nothing at all) when it has none.
- *  fold: the effects that went in. line: the failure, or that nothing was picked ("" when neither). The quiet
- *  "pick again" link goes inside the fold when there is one, else beside the line. */
-export function fxResult(record?: FxRecord | null) {
+ *  fold: the effects that went in. line: the failure, or that nothing was picked ("" when neither). again: the quiet
+ *  "pick again" link shows, only while a switch is on (`on`; with both off it would make a video without effects);
+ *  it goes inside the fold when there is one, else beside the line. */
+export function fxResult(record: FxRecord | null | undefined, on: boolean) {
   if (!record) return null;
   const items = Array.isArray(record.items) ? record.items : [];
   const fold = items.length ? { title: fxCount({ items }), rows: items.map(fxRow) } : null;
   if (record.error) {
     const failure = fxFailure(record.error);
-    return { fold, line: failure.text, failure: true, settings: failure.settings };
+    return { fold, line: failure.text, failure: true, settings: failure.settings, again: on };
   }
-  return { fold, line: fold ? "" : FX_NOTHING, failure: false, settings: false };
+  return { fold, line: fold ? "" : FX_NOTHING, failure: false, settings: false, again: on };
 }
