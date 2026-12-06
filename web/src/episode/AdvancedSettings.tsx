@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { Settings } from "../types";
+import { aiChanged, NO_AI, type AiBlock } from "./aiRules";
+import AiSettings from "./AiSettings";
 import type { VoiceLine } from "./episodeTypes";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
@@ -10,6 +12,9 @@ export type EpisodeSettings = Settings & {
   previewCheck?: boolean; ttsModel?: string; ttsVoices?: Record<string, string>; obsPasswordSet?: boolean;
   /** Detail folds on every screen start open. */
   expertMode?: boolean;
+  /** The AI choice in force (an earlier user's settings without one read as Codex + Claude Code for the game). */
+  ai?: AiBlock;
+  aiLegacy?: boolean;
 };
 
 const TTS_MODELS = [
@@ -39,6 +44,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   const [obsPassword, setObsPassword] = useState("");
   const [obsSet, setObsSet] = useState(!!settings.obsPasswordSet);
   const [error, setError] = useState("");
+  const [ai, setAi] = useState<AiBlock>(settings.ai ?? NO_AI);
   useEffect(() => {
     api<FalKey>("/api/fal").then(setFal).catch(() => undefined);
     if (!projectId) return;
@@ -54,7 +60,9 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   async function save() {
     try {
       const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));
-      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, ttsModel, ttsVoices }));
+      // The AI block is sent only when changed, so an earlier user who never touches it keeps today's AIs.
+      const changed = aiChanged(settings.ai ?? NO_AI, ai) ? { ai } : {};
+      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, ttsModel, ttsVoices, ...changed }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -81,6 +89,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
     <Dialog label="설정" mood="fixing" onClose={onClose}>
       <h2>설정</h2>
       {top}
+      <AiSettings ai={ai} onChange={setAi} />
       <p className="ep-muted">앱 전체에 쓰는 설정이에요.</p>
 
       <label className="ep-toggle">

@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { needsSettings } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import JobProgress from "./JobProgress";
@@ -47,7 +48,12 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
             {cards.length ? "다른 주제 보기" : "주제 추천받기"}
           </button>
         )}
-        {job.error && <div className="ep-error" role="alert">{job.error}</div>}
+        {job.error && (
+          <div className="ep-error" role="alert">
+            {job.error}
+            {needsSettings(job.errorCode) && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
+          </div>
+        )}
       </StepHero>
       {cards.length > 0 && (
         <section className="ep-topic-grid" aria-label="주제 카드">

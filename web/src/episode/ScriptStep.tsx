@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { needsSettings, speakerOf } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import type { CameraPreset, Cut, CutSource, EpisodeProject, EpisodeScene, FunId, RecipeLibrary } from "./episodeTypes";
@@ -149,7 +150,12 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
         <button className="ep-btn cta" disabled={locked} onClick={confirm}>확정하고 다음 <Arrow /></button>
       </section>
       {job.view && <JobProgress job={job.view} />}
-      {job.error && <div className="ep-error" role="alert">{job.error}</div>}
+      {job.error && (
+        <div className="ep-error" role="alert">
+          {job.error}
+          {needsSettings(job.errorCode) && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
+        </div>
+      )}
       <fieldset className="ep-script-body" disabled={locked}>
         <nav className="ep-panel ep-scenes" aria-label="장면 목록">
           {scenes.map((s, i) => (
@@ -173,7 +179,7 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
           </div>
           <div className="ep-editor-grid">
             <label className="ep-field">
-              🗣 대사 <small>[{creator}] 아래 줄은 내가 말해요. {gameMode ? "[Claude] 같은 " : ""}다른 이름은 AI 목소리가 읽어요 · {lines.length}줄</small>
+              🗣 대사 <small>[{creator}] 아래 줄은 내가 말해요. {gameMode ? `[${speakerOf(context.settings.ai)}] 같은 ` : ""}다른 이름은 AI 목소리가 읽어요 · {lines.length}줄</small>
               <textarea className="ep-script-text" value={scene.script} onChange={(e) => change({ ...scene, script: e.target.value })} />
             </label>
             <div className="ep-cuts">

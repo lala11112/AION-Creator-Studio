@@ -478,6 +478,32 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-board-row[aria-expanded="true"] .ep-board-caret { transform: rotate(90deg); }
 /* The scene the screen above is about. */
 .ep-board-item.now .ep-num { background: var(--violet); color: #fff; }
+/* Settings › 🤖 AI: three cards, then the folded rows (one open at a time, like the scene list). */
+.ep-ai-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ep-ai-card { display: grid; gap: 3px; justify-items: start; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 16px; background: #fff; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform .18s var(--spring), background .2s, box-shadow .2s; }
+.ep-ai-card:hover { transform: translateY(-2px); }
+.ep-ai-card.on { background: var(--violet-soft); box-shadow: var(--shadow-sm); }
+.ep-ai-card strong { font-weight: 900; }
+.ep-ai-card small { font-weight: 600; color: var(--muted); min-height: 1.2em; }
+.ep-ai-help { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-weight: 700; }
+.ep-ai-help small { flex-basis: 100%; }
+.ep-ai-rows { display: grid; }
+.ep-ai-row { border-bottom: 1.5px dashed var(--hair); }
+.ep-ai-row:last-child { border-bottom: none; }
+.ep-ai-row-head { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) auto auto; gap: 12px; align-items: center; width: 100%; padding: 10px 8px; border: none; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ep-ai-row-head:hover { background: rgba(43, 37, 64, .04); }
+.ep-ai-row-head .ep-chip { font-size: 12.5px; }
+.ep-ai-row-head .ep-board-caret { grid-column: 4; }
+.ep-ai-row-head[aria-expanded="true"] .ep-board-caret { transform: rotate(90deg); }
+.ep-ai-row-body { display: grid; gap: 10px; padding: 2px 8px 14px; animation: ep-rise .3s var(--ease) both; }
+.ep-ai-pick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 800; }
+.ep-ai-name { width: 5.5em; flex: none; }
+.ep-ai-pick select, .ep-ai-pick input { font-weight: 600; padding: 7px 10px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
+.ep-ai-pick small { flex-basis: 100%; padding-left: calc(5.5em + 8px); }
+.ep-chip.dim { opacity: .5; cursor: not-allowed; }
+.ep-ai-reset { justify-self: end; }
+.ep-ai-row-body .ep-warn { font-weight: 700; color: var(--check-ink); }
+.ep-error .ep-link { margin-left: 10px; }
 .ep-todo { display: flex; gap: 10px; align-items: center; background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 9px 12px; font-weight: 700; }
 .ep-shots { display: grid; gap: 12px; }
 .ep-shot-list { display: grid; gap: 8px; }

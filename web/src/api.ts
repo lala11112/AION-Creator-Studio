@@ -1,8 +1,11 @@
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** The engine's error code (e.g. `ai_unset`), when the answer carries one. */
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 export async function api<T>(
@@ -28,6 +31,7 @@ export async function api<T>(
     throw new ApiError(
       result.error || "요청을 처리할 수 없습니다.",
       response.status,
+      result.code || undefined,
     );
   return result;
 }

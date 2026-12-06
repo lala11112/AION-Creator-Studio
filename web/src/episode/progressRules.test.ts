@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXPECTED, formatElapsed, koreanMessage, shownFraction, timeHint } from "./progressRules";
+import { EXPECTED, expectedFor, formatElapsed, koreanMessage, setDraftAi, shownFraction, timeHint } from "./progressRules";
 
 describe("progressRules", () => {
   it("moves with time, follows the engine when it is ahead, and never claims to be done", () => {
@@ -27,5 +27,14 @@ describe("progressRules", () => {
     }
     expect(koreanMessage("Codex is working")).toBe("AI에게 요청을 보냈어요");
     expect(koreanMessage("AI가 답을 쓰고 있어요 · 300자")).toBe("AI가 답을 쓰고 있어요 · 300자");
+  });
+
+  it("names the AI that writes the outline, and keeps the old title when none is known", () => {
+    setDraftAi("Gemini");
+    expect(expectedFor("episode-draft").title).toBe("Gemini가 줄거리를 쓰는 중…");
+    expect(expectedFor("episode-draft").seconds).toBe(EXPECTED["episode-draft"].seconds);
+    expect(expectedFor("topic-suggest").title).toBe(EXPECTED["topic-suggest"].title);
+    setDraftAi("");
+    expect(expectedFor("episode-draft").title).toBe("줄거리를 쓰고 있어요");
   });
 });

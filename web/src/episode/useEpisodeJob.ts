@@ -1,24 +1,34 @@
 import { useRef, useState } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import type { Job } from "../types";
+import { draftLabel } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject } from "./episodeTypes";
 import type { JobView } from "./JobProgress";
+import { setDraftAi } from "./progressRules";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Episode jobs (topic/recipe/draft) and instant actions, with one busy flag and one error line per screen.
- *  While a job runs, `view` carries its progress for <JobProgress>. */
+ *  While a job runs, `view` carries its progress for <JobProgress>. `errorCode` is the engine's code of the last
+ *  error (e.g. `ai_unset`), so a screen can offer the settings next to it. */
 export function useEpisodeJob(context: EpisodeContext) {
   const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setErrorText] = useState("");
+  const [errorCode, setErrorCode] = useState("");
   const [view, setView] = useState<JobView | null>(null);
   const running = useRef<string | null>(null);
   const path = (action: string) => `/api/projects/${encodeURIComponent(context.project!.id)}/${action}`;
+  const setError = (message: string, code = "") => {
+    setErrorText(message);
+    setErrorCode(code);
+  };
+  const fail = (e: unknown) => setError((e as Error).message, (e as ApiError).code ?? "");
 
   /** Watch a job to its end. `begin` starts it, or hands over one that already runs. */
   async function watch(action: string, begin: () => Promise<Job>, startedAt = Date.now()) {
     const projectId = context.project!.id;
+    if (action === "episode-draft") setDraftAi(draftLabel(context.settings.ai));
     setBusy(action);
     setError("");
     setView({ action, fraction: 0, message: "", startedAt });
@@ -36,11 +46,13 @@ export function useEpisodeJob(context: EpisodeContext) {
       }
       // Stopping is the user's own doing: nothing to apologise for.
       if (state.status === "cancelled") return false;
-      if (state.status !== "succeeded") throw new Error(state.error || "작업을 마치지 못했어요. 다시 시도해 주세요.");
+      // A failed job record keeps the engine's code as `errorCode`.
+      if (state.status !== "succeeded")
+        throw new ApiError(state.error || "작업을 마치지 못했어요. 다시 시도해 주세요.", 0, state.errorCode ?? undefined);
       await context.reload(projectId);
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      fail(e);
       return false;
     } finally {
       running.current = null;
@@ -62,7 +74,7 @@ export function useEpisodeJob(context: EpisodeContext) {
     try {
       return (await api<{ job: Job }>(path(action), "POST", body)).job;
     } catch (e) {
-      setError((e as Error).message);
+      fail(e);
       return null;
     } finally {
       setBusy("");
@@ -83,12 +95,12 @@ export function useEpisodeJob(context: EpisodeContext) {
       context.setProject(updated);
       return updated;
     } catch (e) {
-      setError((e as Error).message);
+      fail(e);
       return null;
     } finally {
       setBusy("");
     }
   }
 
-  return { busy, error, setError, start, follow, begin, cancel, act, view };
+  return { busy, error, errorCode, setError, start, follow, begin, cancel, act, view };
 }

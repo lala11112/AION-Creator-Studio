@@ -1,3 +1,5 @@
+import { draftWaitTitle } from "./aiRules";
+
 /** Usual duration of each AI wait (measured 2026-11-02 where noted), shown so a long wait never looks frozen. */
 export const EXPECTED: Record<string, { seconds: number; label: string; title: string }> = {
   "topic-suggest": { seconds: 40, label: "30초~1분", title: "주제 카드를 만드는 중이에요" }, // measured 34 s at medium
@@ -13,7 +15,13 @@ export const EXPECTED: Record<string, { seconds: number; label: string; title: s
   "production-reshoot": { seconds: 30, label: "20초 안팎", title: "장면 영상을 다시 찍는 중이에요" }, // one clip, as footage-capture
 };
 const FALLBACK = { seconds: 60, label: "1분 안팎", title: "AI가 작업하는 중이에요" };
-export const expectedFor = (action: string) => EXPECTED[action] ?? FALLBACK;
+// The AI that writes the outline (settings › 🤖 AI), set when a draft wait starts; "" keeps the title above.
+let draftAi = "";
+export const setDraftAi = (name: string) => {
+  draftAi = name;
+};
+export const expectedFor = (action: string) =>
+  action === "episode-draft" && draftAi ? { ...EXPECTED[action], title: draftWaitTitle(draftAi) } : EXPECTED[action] ?? FALLBACK;
 
 /** The bar never claims to be done: it follows the engine when that is ahead, else elapsed time against the usual
  *  duration (85% at the usual time, then slowly toward 97%). */

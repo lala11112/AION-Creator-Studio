@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Job } from "../types";
+import { draftLabel, draftWaitTitle, needsSettings } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import JobProgress from "./JobProgress";
@@ -62,7 +63,8 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
     context.go("board", updated);
   }
 
-  const title = state === "receiving" ? incoming ?? episode.topic?.title ?? "줄거리"
+  const writer = draftLabel(context.settings.ai);
+  const title = state === "receiving" ? (writer ? draftWaitTitle(writer) : incoming ?? episode.topic?.title ?? "줄거리")
     : state === "empty" ? "줄거리를 받아 볼까요?"
     : state === "confirmed" ? "이 줄거리로 정했어요" : gameMode ? "이 줄거리로 만들까요?" : "이 줄거리로 갈까요?";
   return (
@@ -75,7 +77,12 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
             {outlineRows(project).map((row) => <li key={row.id}><span className="ep-num">{row.n}</span><span>{row.title}</span></li>)}
           </ol>
         )}
-        {job.error && <div className="ep-error" role="alert">{firstSentence(job.error)}</div>}
+        {job.error && (
+          <div className="ep-error" role="alert">
+            {firstSentence(job.error)}
+            {needsSettings(job.errorCode) && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
+          </div>
+        )}
         {action && !again && (
           <div className="ep-go">
             <button className="ep-btn big cta" disabled={!!job.busy} onClick={press}>{action.label} <Arrow /></button>
