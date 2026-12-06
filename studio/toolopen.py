@@ -114,7 +114,8 @@ def reveal_file(path, opener=None):
 
 
 class ToolOpener:
-    """Starts the editor or OBS once: while the program it started is still loading, a second press starts nothing."""
+    """Starts the editor (per game folder) or OBS once: while the program it started is still loading, a second press
+    starts nothing."""
 
     def __init__(self, studio):
         self.studio = studio
@@ -141,13 +142,15 @@ class ToolOpener:
         root = unity_root(game)
         if unity_project_open(root):
             return {'tool': 'unity', 'state': 'running'}
-        if not self._alive('unity'):
+        # One editor per game folder: an editor still loading series A's game must not stop series B's from starting.
+        key = ('unity', str(root))
+        if not self._alive(key):
             version = unity_version(root)
             editor = unity_editor(version) if version else None
             if not editor:
                 raise ToolClosed(f'이 PC에서 유니티 {version}을 찾지 못했어요. 유니티 허브에서 프로젝트를 열어 주세요.'
                                  if version else NO_VERSION, 'editor_missing')
-            self.started['unity'] = starter([str(editor), '-projectPath', str(root)])
+            self.started[key] = starter([str(editor), '-projectPath', str(root)])
         return {'tool': 'unity', 'state': 'starting'}
 
     def _obs(self, starter):

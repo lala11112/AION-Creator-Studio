@@ -161,6 +161,21 @@ class ToolOpenerTest(unittest.TestCase):
         self.assertEqual(self.opener.open('p1', 'unity', self.starter), {'tool': 'unity', 'state': 'starting'})
         self.assertEqual(len(self.starter.calls), 2)
 
+    def test_open_unity_remembers_each_game_folder(self):
+        # Series A's editor can run for hours: a press for series B's game must still start B's editor.
+        other = Path(self.temp.name) / 'other'
+        (other / 'Assets').mkdir(parents=True)
+        (other / 'ProjectSettings').mkdir()
+        (other / 'ProjectSettings' / 'ProjectVersion.txt').write_text(f'm_EditorVersion: {VERSION}\n', encoding='utf-8')
+        self.opener.open('p1', 'unity', self.starter)
+        self.settings['gameProjectPath'] = str(other)
+        self.assertEqual(self.opener.open('p1', 'unity', self.starter), {'tool': 'unity', 'state': 'starting'})
+        self.assertEqual([call[0][2] for call in self.starter.calls], [str(self.game), str(other)])
+        self.opener.open('p1', 'unity', self.starter)                   # B still loading
+        self.settings['gameProjectPath'] = str(self.game)
+        self.opener.open('p1', 'unity', self.starter)                   # A still loading
+        self.assertEqual(len(self.starter.calls), 2)
+
     def test_open_unity_says_running_when_the_project_is_open(self):
         self.state['open'] = True
         self.assertEqual(self.opener.open('p1', 'unity', self.starter), {'tool': 'unity', 'state': 'running'})
