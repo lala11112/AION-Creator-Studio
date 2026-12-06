@@ -26,6 +26,12 @@ let draftAi = "";
 export const setDraftAi = (name: string) => {
   draftAi = name;
 };
+// An AI picks the effects first (settings › AI 꾸미기), set when a render wait starts.
+const RENDER_FX: Expected = { ...EXPECTED["episode-render"], seconds: 120, label: "2분 안팎" };
+let renderFx = false;
+export const setRenderFx = (on: boolean) => {
+  renderFx = on;
+};
 
 /** Whole minutes for a time range: "8~16분", or "2분쯤" when both ends round to the same minute. */
 export function minuteRange(low: number, high: number) {
@@ -38,6 +44,7 @@ export function minuteRange(low: number, high: number) {
 // sceneTime: how long scenes took on this PC (the engine's production answer); it replaces the measured default.
 export function expectedFor(action: string, kind: GameKind = "", sceneTime?: SceneTime | null): Expected {
   if (action === "episode-draft" && draftAi) return { ...EXPECTED[action], title: draftWaitTitle(draftAi) };
+  if (action === "episode-render" && renderFx) return RENDER_FX;
   if (action !== "production-start") return EXPECTED[action] ?? FALLBACK;
   const base = kind === "python" ? PYTHON_SCENE : EXPECTED[action];
   if (!sceneTime) return base;

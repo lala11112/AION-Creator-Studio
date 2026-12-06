@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  EXPECTED, expectedFor, formatElapsed, koreanMessage, minuteRange, progressTitleShown, setDraftAi, shownFraction, timeHint,
+  EXPECTED, expectedFor, formatElapsed, koreanMessage, minuteRange, progressTitleShown, setDraftAi, setRenderFx, shownFraction, timeHint,
 } from "./progressRules";
 import { jobScene } from "./productionRules";
 
@@ -39,6 +39,17 @@ describe("progressRules", () => {
     expect(expectedFor("topic-suggest").title).toBe(EXPECTED["topic-suggest"].title);
     setDraftAi("");
     expect(expectedFor("episode-draft").title).toBe("줄거리를 쓰고 있어요");
+  });
+
+  it("gives the MP4 more time when an AI picks effects first (AI 꾸미기)", () => {
+    expect(expectedFor("episode-render")).toMatchObject({ seconds: 60, label: "1분 안팎" });
+    setRenderFx(true);
+    expect(expectedFor("episode-render")).toMatchObject({ seconds: 120, label: "2분 안팎", title: EXPECTED["episode-render"].title });
+    expect(expectedFor("topic-suggest")).toEqual(EXPECTED["topic-suggest"]);
+    setRenderFx(false);
+    expect(expectedFor("episode-render")).toEqual(EXPECTED["episode-render"]);
+    // the engine's Korean progress line is shown as it comes
+    expect(koreanMessage("AI가 효과 자리를 고르고 있어요")).toBe("AI가 효과 자리를 고르고 있어요");
   });
 
   it("does not repeat the hero's sentence as the progress block's bold line (F15)", () => {

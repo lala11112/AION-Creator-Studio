@@ -1,5 +1,9 @@
 // Shapes shared with the engine (studio/episode.py, recipe.py, production.py). Field names match the JSON.
 import type { Job, Summary } from "../types";
+import type { FxRecord } from "./fxRules";
+
+/** One finished MP4 (project.exports); `fx` only when an AI 꾸미기 switch was on for that render. */
+export type EpisodeExport = { id: string; createdAt: string; duration: number; fx?: FxRecord };
 
 export const FUN_IDS = ["laugh", "tension", "achieve", "empathy", "learn"] as const;
 export type FunId = (typeof FUN_IDS)[number];
