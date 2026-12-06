@@ -13,6 +13,7 @@ from . import ai_router
 from .ai import AIError
 
 PICK_TIMEOUT = 180
+PAID_API = '돈이 드는 API 연결에서는 효과를 고르지 않아요.'
 MAX_ENTRIES = 200
 TEXT_LIMITS = {'title': 14, 'keyword': 12}
 LINE_CHARS = 80
@@ -112,7 +113,9 @@ def prompt(outline, sounds, on):
 def _clean(text):
     if not isinstance(text, str):
         return ''
-    return ' '.join(''.join(' ' if unicodedata.category(c) == 'Cc' else c for c in text).split())
+    # Control characters become spaces; format characters (zero-width, bidi controls) are removed.
+    kept = (' ' if unicodedata.category(c) == 'Cc' else c for c in text if unicodedata.category(c) != 'Cf')
+    return ' '.join(''.join(kept).split())
 
 
 def _compact(text):
@@ -151,8 +154,12 @@ def _cue(entry, scenes, sound_ids, kinds):
         if not text or len(text) > TEXT_LIMITS[kind]:
             return None
         if kind == 'keyword':
+            said = scenes[scene - 1]['lines'][cue['line']]['text']
             words = _compact(text)
-            if not words or words not in _compact(scenes[scene - 1]['lines'][cue['line']]['text']):
+            if not words or words not in _compact(said):
+                return None
+            # The shown text may leave out spaces and punctuation, but never adds a character nobody said.
+            if any(c not in said.lower() for c in text.lower() if not c.isspace()):
                 return None
         cue['text'] = text
     return cue
@@ -188,9 +195,12 @@ def fingerprint(outline, on, library_version):
 
 
 def pick(studio, outline, sounds, on, *, cancel=None):
+    ai = ai_router.choose(studio, 'draft')['ai']
+    if ai == 'codex' and getattr(studio.ai, 'provider', 'codex') == 'api':
+        raise AIError(PAID_API, code='failed')  # this feature never spends money
     answer = ai_router.run(studio, 'draft', prompt(outline, sounds, on), output='json', progress=None, cancel=cancel,
                            timeout=PICK_TIMEOUT, auto_effort='low', codex_timeout=PICK_TIMEOUT)
-    return {'cues': validated(answer, outline, sounds, on), 'ai': ai_router.choose(studio, 'draft')['ai']}
+    return {'cues': validated(answer, outline, sounds, on), 'ai': ai}
 
 
 def _r(value):

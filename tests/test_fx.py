@@ -126,6 +126,18 @@ class ValidatedTest(unittest.TestCase):
         self.assertEqual(self.check([keyword('진짜 됐다')]), [keyword('진짜 됐다')])
         self.assertEqual(self.check([keyword('대성공')]), [])
         self.assertEqual(self.check([keyword('!?')]), [])  # nothing left to compare
+        # The shown text adds no character nobody said; format characters are removed.
+        for added in ('진짜🔥됐다', '진짜 됐다 ★★', '{진짜}'):
+            self.assertEqual(self.check([keyword(added)]), [], added)
+        self.assertEqual(self.check([keyword('진짜‮됐다')]), [keyword('진짜됐다')])
+        self.assertEqual(self.check([keyword('진짜 됐다!')]), [keyword('진짜 됐다!')])
+        project, lines = project_and_lines(('시작', [], [('하이작', 'WOW 대박!')]))
+        outline = fx.outline(project, lines, [timeline(2.0)])
+        for said in ('wow', '대박!'):
+            cue = {'kind': 'keyword', 'scene': 1, 'line': 0, 'text': said}
+            self.assertEqual(fx.validated({'cues': [cue]}, outline, SOUNDS, BOTH), [cue])
+        titled = self.check([{'kind': 'title', 'scene': 1, 'text': '보스​ 등⁧장'}])
+        self.assertEqual(titled, [{'kind': 'title', 'scene': 1, 'text': '보스 등장'}])
 
     def test_switched_off_groups_are_dropped(self):
         self.assertEqual(self.check(EXAMPLES, SOUND), [EXAMPLES[4]])
@@ -363,7 +375,27 @@ class PickTest(unittest.TestCase):
         self.addCleanup(setattr, ai_router, 'FAKE', None)
         empty = {'ai': '', 'model': '', 'effort': ''}
         block = {'main': 'gemini', 'model': '', 'effort': '', 'parts': {p: dict(empty) for p in ai_router.PARTS}}
-        self.studio = types.SimpleNamespace(ai_legacy=False, settings={'ai': block}, ai_connections={})
+        self.studio = types.SimpleNamespace(ai_legacy=False, settings={'ai': block}, ai_connections={},
+                                            ai=types.SimpleNamespace())
+
+    def test_a_paid_api_connection_is_never_asked(self):
+        self.studio.settings['ai']['main'] = 'codex'
+        self.studio.ai = types.SimpleNamespace(provider='api')
+        self.fake.answer = lambda prompt: self.fail('the AI was asked')
+        with self.assertRaises(AIError) as caught:
+            fx.pick(self.studio, standard_outline(), SOUNDS, BOTH)
+        self.assertEqual(str(caught.exception), '돈이 드는 API 연결에서는 효과를 고르지 않아요.')
+        self.assertEqual(caught.exception.code, 'failed')
+        self.assertEqual(self.fake.calls, [])
+        self.fake.answer = {'cues': []}
+        for service in (types.SimpleNamespace(), types.SimpleNamespace(provider='codex')):
+            self.studio.ai = service
+            self.assertEqual(fx.pick(self.studio, standard_outline(), SOUNDS, BOTH), {'cues': [], 'ai': 'codex'})
+        self.assertEqual(len(self.fake.calls), 2)
+        # Another AI is asked even when the Codex service is in API mode.
+        self.studio.settings['ai']['main'] = 'gemini'
+        self.studio.ai = types.SimpleNamespace(provider='api')
+        self.assertEqual(fx.pick(self.studio, standard_outline(), SOUNDS, BOTH)['ai'], 'gemini')
 
     def test_pick_asks_once_and_returns_filtered_cues(self):
         outline = standard_outline()
