@@ -59,17 +59,32 @@ def _caption_text(text):
     return str(text).replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\r", "").replace("\n", r"\N")
 
 
+_FRAME = 1 / 30
+
+
+def _fixed(value):
+    # Fixed-point text for ffmpeg options: Python writes values under 1e-4 as "1e-05", which ffmpeg refuses.
+    return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def _fade_length(value, name, maximum):
+    # A fade shorter than one frame is no fade (and a zero-length fade is never written).
+    length = _number(value or 0, name, 0, maximum)
+    return length if length >= _FRAME else 0
+
+
 def _scene_effects(scene, seconds):
     """Check a scene's effect data (scene-local seconds) the way captions are checked; unknown keys are ignored."""
     fx = scene.get("fx") or {}
-    effects = {"fadeIn": _number(fx.get("fadeIn") or 0, "scene fade in", 0, seconds),
-               "fadeOut": _number(fx.get("fadeOut") or 0, "scene fade out", 0, seconds), "zooms": [], "texts": []}
+    effects = {"fadeIn": _fade_length(fx.get("fadeIn"), "scene fade in", seconds),
+               "fadeOut": _fade_length(fx.get("fadeOut"), "scene fade out", seconds), "zooms": [], "texts": []}
     for zoom in fx.get("zooms") or []:
         start = _number(zoom.get("start"), "zoom start", 0, seconds)
         end = _number(zoom.get("end"), "zoom end", 0, seconds)
         if end <= start:
             raise ValueError("Invalid zoom range")
-        effects["zooms"].append((start, end))
+        if end - start >= _FRAME:
+            effects["zooms"].append((start, end))
     for item in fx.get("texts") or []:
         if item.get("kind") not in ("title", "keyword"):
             raise ValueError("Invalid effect text kind")
@@ -77,7 +92,8 @@ def _scene_effects(scene, seconds):
         end = _number(item.get("end"), "effect text end", 0, seconds)
         if end <= start:
             raise ValueError("Invalid effect text range")
-        effects["texts"].append((item["kind"], start, end, item.get("text", "")))
+        if end - start >= _FRAME:
+            effects["texts"].append((item["kind"], start, end, item.get("text", "")))
     return effects
 
 
@@ -85,7 +101,7 @@ def _zoom_filter(windows, width, height):
     # Per-frame size, then a fixed-size centre crop: 1.12x, 0.2 s in and 0.2 s out at each window's edges.
     level = None
     for start, end in windows:
-        ramp = f"clip(min((t-{start})/0.2,({end}-t)/0.2),0,1)"
+        ramp = f"clip(min((t-{_fixed(start)})/0.2,({_fixed(end)}-t)/0.2),0,1)"
         level = ramp if level is None else f"max({level},{ramp})"
     zoom = f"(1+0.12*{level})"
     return (f"scale=w='trunc({width}*{zoom}/2)*2':h='trunc({height}*{zoom}/2)*2':eval=frame,"
@@ -382,7 +398,7 @@ class MediaEngine:
             total += seconds
         _number(total, "project duration", .1, 43200)
         fx = project.get("fx") or {}
-        fades = {name: _number(fx.get(name) or 0, "video " + label, 0, total) for name, label in
+        fades = {name: _fade_length(fx.get(name), "video " + label, total) for name, label in
                  [("fadeIn", "fade in"), ("fadeInAudio", "sound fade in"), ("fadeOut", "fade out"), ("fadeOutAudio", "sound fade out")]}
         bgm = asset(project["bgmAssetId"]) if project.get("bgmAssetId") else None
         if bgm:
@@ -421,7 +437,7 @@ class MediaEngine:
                 if effects["zooms"]:
                     picture_fx += "," + _zoom_filter(effects["zooms"], width, height)
                 if effects["fadeIn"]:
-                    picture_fx += f",fade=t=in:d={effects['fadeIn']}"
+                    picture_fx += f",fade=t=in:d={_fixed(effects['fadeIn'])}"
                 if effects["fadeOut"]:
                     picture_fx += "," + _fade_out(seconds, effects["fadeOut"])
                 filters = [f"[0:v:0]setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,"
@@ -453,11 +469,11 @@ class MediaEngine:
             # Whole-video fades: the sound before the limiter, the picture after the captions so they darken too.
             sound_fx = video_fx = ""
             if fades["fadeInAudio"]:
-                sound_fx += f"afade=t=in:d={fades['fadeInAudio']},"
+                sound_fx += f"afade=t=in:d={_fixed(fades['fadeInAudio'])},"
             if fades["fadeOutAudio"]:
-                sound_fx += f"afade=t=out:st={round(total - fades['fadeOutAudio'], 4)}:d={fades['fadeOutAudio']},"
+                sound_fx += f"afade=t=out:st={_fixed(total - fades['fadeOutAudio'])}:d={_fixed(fades['fadeOutAudio'])},"
             if fades["fadeIn"]:
-                video_fx += f",fade=t=in:d={fades['fadeIn']}"
+                video_fx += f",fade=t=in:d={_fixed(fades['fadeIn'])}"
             if fades["fadeOut"]:
                 video_fx += "," + _fade_out(total, fades["fadeOut"])
             if bgm:

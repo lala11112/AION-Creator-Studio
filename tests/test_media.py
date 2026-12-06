@@ -495,6 +495,29 @@ class MediaTests(unittest.TestCase):
         self.assertNotIn("{\\fs200}", dialogue[0])
         self.assertIn("｛＼fs200｝쾅", dialogue[0])
 
+    def test_fixed_point_numbers_never_use_an_exponent(self):
+        from studio.media import _fixed
+        for value, text in [(1e-05, "0.00001"), (5e-05, "0.00005"), (1234.5, "1234.5"), (0.25, "0.25"), (2, "2")]:
+            with self.subTest(value=value):
+                self.assertEqual(_fixed(value), text)
+
+    def test_fades_shorter_than_a_frame_are_left_out(self):
+        scenes = [{"imageAssetId": "dark", "duration": 1, "captions": []}]
+        plain = self._recorded_render({"id": "tiny", "style": {"outputWidth": 320, "outputHeight": 180}, "scenes": scenes})
+        tiny_scene = [{**scenes[0], "fx": {"fadeIn": .00001, "fadeOut": .00001,
+                                           "zooms": [{"start": .5, "end": .51}],
+                                           "texts": [{"kind": "title", "start": .5, "end": .51, "text": "x"}]}}]
+        tiny = {"fadeIn": .00001, "fadeOut": .00001, "fadeInAudio": .00001, "fadeOutAudio": .00001}
+        for project in [{"id": "tiny", "style": {"outputWidth": 320, "outputHeight": 180}, "scenes": tiny_scene},
+                        {"id": "tiny", "style": {"outputWidth": 320, "outputHeight": 180}, "scenes": scenes, "fx": tiny}]:
+            with self.subTest(project=project):
+                self.assertEqual(self._recorded_render(project), plain)
+
+    def test_sound_fade_with_a_tiny_start_still_renders(self):
+        # total - fadeOutAudio = 0.00005 s: the afade start must be written without an exponent.
+        result = self._fx_render([{"imageAssetId": "dark", "duration": 1, "captions": []}], {"fadeOutAudio": .99995})
+        self.assertEqual(result["validation"]["fullDecode"], "passed")
+
     def test_bad_effect_data_is_refused(self):
         cases = [({"texts": [{"kind": "title", "start": 4, "end": 6, "text": "x"}]}, "effect text end"),
                  ({"texts": [{"kind": "keyword", "start": 2, "end": 2, "text": "x"}]}, "range"),
