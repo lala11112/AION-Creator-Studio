@@ -1,0 +1,89 @@
+{
+  "version": "self-made-1",
+  "sounds": [
+    {
+      "id": "whoosh1",
+      "file": "whoosh1.wav",
+      "name": "휙",
+      "use": "빠르게 지나가거나 화면이 바뀔 때",
+      "duration": 0.38
+    },
+    {
+      "id": "whoosh2",
+      "file": "whoosh2.wav",
+      "name": "휘익",
+      "use": "크게 움직이거나 장면이 넘어갈 때",
+      "duration": 0.7
+    },
+    {
+      "id": "pop1",
+      "file": "pop1.wav",
+      "name": "뿅",
+      "use": "무언가 나타나거나 가볍게 강조할 때",
+      "duration": 0.16
+    },
+    {
+      "id": "pop2",
+      "file": "pop2.wav",
+      "name": "뽁",
+      "use": "작게 터지거나 사라질 때",
+      "duration": 0.12
+    },
+    {
+      "id": "ding",
+      "file": "ding.wav",
+      "name": "띵",
+      "use": "좋은 생각이 났거나 알아챘을 때",
+      "duration": 0.95
+    },
+    {
+      "id": "success",
+      "file": "success.wav",
+      "name": "성공",
+      "use": "해냈을 때, 잘 됐을 때",
+      "duration": 0.8
+    },
+    {
+      "id": "fail",
+      "file": "fail.wav",
+      "name": "실패",
+      "use": "틀렸거나 망했을 때",
+      "duration": 0.75
+    },
+    {
+      "id": "click",
+      "file": "click.wav",
+      "name": "딸깍",
+      "use": "버튼을 누르거나 무언가 정했을 때",
+      "duration": 0.08
+    },
+    {
+      "id": "thud",
+      "file": "thud.wav",
+      "name": "쿵",
+      "use": "무겁게 떨어지거나 충격이 있을 때",
+      "duration": 0.42
+    },
+    {
+      "id": "riser",
+      "file": "riser.wav",
+      "name": "고조",
+      "use": "기대를 끌어올릴 때, 결과 직전",
+      "duration": 1.3
+    },
+    {
+      "id": "sparkle",
+      "file": "sparkle.wav",
+      "name": "반짝",
+      "use": "예쁘거나 새로 생긴 것을 보여 줄 때",
+      "duration": 0.65
+    },
+    {
+      "id": "pickup",
+      "file": "pickup.wav",
+      "name": "획득",
+      "use": "무언가 얻거나 점수가 오를 때",
+      "duration": 0.28
+    }
+  ]
+}
