@@ -40,6 +40,7 @@ SFX_LEVEL, SFX_EDGE = .45, .03
 FX_PICKING = 'AI가 효과 자리를 고르고 있어요'
 SFX_MISSING = {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'}
 FX_ENCODE = {'message': '효과를 입히다가 문제가 생겼어요.', 'code': 'fx_encode'}
+FX_FAILED = {'message': '효과 자리를 고르다가 문제가 생겼어요.', 'code': 'failed'}
 
 
 def scene_timeline(lines):
@@ -151,26 +152,26 @@ class EpisodeAssembler:
             timelines = [p['timeline'] for p in parts]
             effects = self._effects(project, lines, timelines, on, refresh, progress, cancel) if any(on.values()) else None
             placed = effects['placed'] if effects and effects['placed'] and effects['placed']['items'] else None
-            pictures, failed = {}, False
+            pictures, failed = {}, None
             try:
                 result = self._assemble(project, parts, placed, effects, pictures, font, work, exports, progress, cancel)
-            except Exception:
+            except Exception as exc:
                 if cancel.is_set() or not placed:
                     raise
                 # Effects must never cost the video: once more with no effect at all, reusing the pictures already made.
-                failed = True
+                failed = str(exc)[-300:]  # the cause, kept in the project only (never shown)
                 result = self._assemble(project, parts, None, None, pictures, font, work, exports, progress, cancel)
             # Only now, with the video made, the project changes (the screen reloads it only after a job that succeeded).
             extra = None
             if effects is not None:
                 record = effects['record']
-                if failed:
-                    stamp = {'lastError': {**FX_ENCODE, 'at': now()}}
+                if failed is not None:
+                    stamp = {'lastError': {**FX_ENCODE, 'at': now(), 'detail': failed}}
                     store.mutate(project_id, lambda p: p.update(fx={**(record or p.get('fx') or {}), **stamp}))
                 elif record is not None:
                     store.mutate(project_id, lambda p: p.update(fx=record))
-                error = FX_ENCODE if failed else effects['error']
-                extra = {'fx': {'items': placed['items'] if placed and not failed else [], **({'error': error} if error else {})}}
+                error = FX_ENCODE if failed is not None else effects['error']
+                extra = {'fx': {'items': placed['items'] if placed and failed is None else [], **({'error': error} if error else {})}}
             record = store.register_export(project_id, result['path'], result['duration'], result.get('validation', {}),
                                            project['revision'], extra=extra)
             return {'export': record, 'metadataPath': result['metadataPath'], 'missing': missing}
@@ -185,30 +186,42 @@ class EpisodeAssembler:
             try:
                 library = sfx_library.load(self.sfx_folder)
                 sounds, version, folder = library['sounds'], library['version'], library['folder']
-            except sfx_library.SfxLibraryError:
+            except Exception:  # anything that breaks the loader counts as a missing set
+                if cancel.is_set():
+                    raise
                 on['sound'], state['error'] = False, SFX_MISSING
         if not any(on.values()):
             return state
-        outline = fx.outline(project, lines, timelines)
-        mark = fx.fingerprint(outline, on, version)
-        kept = project.get('fx') or {}
-        if not refresh and kept.get('fingerprint') == mark:
-            cues = kept.get('cues') or []
-        else:
-            progress(0, FX_PICKING)
-            try:
+        # Effects must never cost the video: whatever goes wrong from here leaves them all out, as an AI failure does.
+        try:
+            outline = fx.outline(project, lines, timelines)
+            mark = fx.fingerprint(outline, on, version)
+            kept = project.get('fx') or {}
+            if not refresh and kept.get('fingerprint') == mark:
+                cues = kept.get('cues') or []
+            else:
+                progress(0, FX_PICKING)
                 picked = fx.pick(self.studio, outline, sounds, on, cancel=cancel)
-            except AIError as exc:
-                if cancel.is_set():
-                    raise
-                failure = {'message': str(exc), 'code': exc.code}
-                state['record'] = {'cues': [], 'fingerprint': '', 'ai': '', 'pickedAt': None, 'lastError': {**failure, 'at': now()}}
-                state['error'] = failure
-                return state
-            cues = picked['cues']
-            state['record'] = {'cues': cues, 'fingerprint': mark, 'ai': picked['ai'], 'pickedAt': now(), 'lastError': None}
-        state['placed'] = fx.place(cues, timelines, sounds, on)
-        state['files'] = {s['id']: {'path': folder / s['file'], 'duration': s['duration']} for s in sounds}
+                cues = picked['cues']
+                state['record'] = {'cues': cues, 'fingerprint': mark, 'ai': picked['ai'], 'pickedAt': now(), 'lastError': None}
+            placed = fx.place(cues, timelines, sounds, on)
+            state['files'] = {s['id']: {'path': folder / s['file'], 'duration': s['duration']} for s in sounds}
+            state['placed'] = placed
+        except AIError as exc:
+            if cancel.is_set():
+                raise
+            return self._fx_failed(state, {'message': str(exc), 'code': exc.code}, {})
+        except Exception as exc:
+            if cancel.is_set():
+                raise
+            return self._fx_failed(state, FX_FAILED, {'detail': str(exc)[-300:]})
+        return state
+
+    @staticmethod
+    def _fx_failed(state, failure, extra):
+        """No effect at all; the project forgets the pick so the next press asks again (extra: kept, never shown)."""
+        state['record'] = {'cues': [], 'fingerprint': '', 'ai': '', 'pickedAt': None, 'lastError': {**failure, 'at': now(), **extra}}
+        state['placed'], state['files'], state['error'] = None, {}, failure
         return state
 
     def _assemble(self, project, parts, placed, effects, pictures, font, work, exports, progress, cancel):
@@ -222,9 +235,10 @@ class EpisodeAssembler:
             self._audio(audio, timeline, part['sources'], work, cancel, sounds)
             # The written track can run a few samples past the plan; the scene must cover all of it.
             duration = max(timeline['duration'], media.probe(audio)['duration'])
-            if number not in pictures:
-                pictures[number] = work / f'scene-{number}.mp4'
-                self._picture(pictures[number], part['cuts'] or [None], duration, font, work, cancel)
+            if number not in pictures:  # kept only once made, so a picture that failed half-way is made again
+                picture = work / f'scene-{number}.mp4'
+                self._picture(picture, part['cuts'] or [None], duration, font, work, cancel)
+                pictures[number] = picture
             files[f'v{number}'], files[f'a{number}'] = pictures[number], audio
             scene = part['scene']
             scenes.append({'id': scene['id'], 'title': scene.get('title', ''), 'duration': duration,

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from studio import ai_router
+from studio import ai_router, fx
 from studio.ai import AIError
 from studio.assemble import (CARD_FONT_SIZE, CARD_LINES, CARD_MARGIN, CARD_WIDTH, FPS, WIDTH, EpisodeAssembler, frame_slots,
                              scene_timeline, wrap_text)
@@ -475,10 +475,70 @@ class EffectsRenderTest(unittest.TestCase):
         self.assertLess(self.rms(self.path(export), .17, .38), .001)  # the second run left the sound out too
         record = self.studio.store.get(self.pid)['fx']
         self.assertEqual(record['lastError']['code'], 'fx_encode')
+        self.assertEqual(record['lastError']['detail'], 'ffmpeg could not draw the effects')  # kept, never shown
         self.assertEqual(record['cues'], [{'kind': 'fade_in'}, sfx_cue(1, 0)])  # the pick is kept for the next press
         self.stop_capturing()
         self.rendered()
         self.assertEqual(len(self.fake.calls), 1)
+
+    def assert_effects_left_out(self, export, detail):
+        """The video is made with no effect, the export says so in a sentence, the project keeps the cause."""
+        self.assertGreater(self.studio.media.probe(self.path(export))['duration'], 3)
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': '효과 자리를 고르다가 문제가 생겼어요.', 'code': 'failed'}})
+        record = self.studio.store.get(self.pid)['fx']
+        self.assertEqual((record['cues'], record['fingerprint'], record['ai'], record['pickedAt']), ([], '', '', None))
+        self.assertEqual(record['lastError']['code'], 'failed')
+        self.assertEqual(record['lastError']['message'], '효과 자리를 고르다가 문제가 생겼어요.')
+        self.assertEqual(record['lastError']['detail'], detail)
+        self.assertTrue(record['lastError']['at'])
+
+    def test_an_unexpected_error_of_the_ai_still_makes_the_video(self):
+        self.switches(sound=True, screen=True)
+        self.fake.error = RuntimeError('boom')
+        self.assert_effects_left_out(self.rendered(), 'boom')
+        self.rendered()
+        self.assertEqual(len(self.fake.calls), 2)  # the next press asks again
+
+    def test_an_error_while_placing_still_makes_the_video(self):
+        self.switches(sound=True, screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_in'}, sfx_cue(1, 0)]}
+        real = fx.place
+
+        def broken(*args, **kwargs):
+            raise KeyError('x' * 400 + 'the end')
+        fx.place = broken
+        self.addCleanup(setattr, fx, 'place', real)
+        self.assert_effects_left_out(self.rendered(), str(KeyError('x' * 400 + 'the end'))[-300:])
+
+    def test_an_unreadable_sound_list_leaves_only_the_sounds_out(self):
+        self.switches(sound=True, screen=True)
+        (self.sounds / 'library.json').write_text(json.dumps({'version': 'test-1', 'sounds': [
+            {'id': 'beep', 'file': 5, 'name': '삑', 'use': '놀랄 때', 'duration': .3}]}), encoding='utf-8')
+        self.fake.answer = {'cues': [{'kind': 'title', 'scene': 1, 'text': '보스 등장'}]}
+        export = self.rendered()
+        self.assertEqual([(i['kind'], i['label']) for i in export['fx']['items']], [('title', '보스 등장')])
+        self.assertEqual(export['fx']['error'], {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'})
+
+    def test_a_scene_picture_that_failed_once_is_made_again(self):
+        # The first run's picture of scene 2 fails half-way; the run without effects must make it again, not reuse it.
+        self.switches(screen=True)
+        self.fake.answer = {'cues': [{'kind': 'fade_in'}]}
+        real, calls = self.studio.assembly._picture, []
+
+        def picture(target, *args, **kwargs):
+            calls.append(target.name)
+            if target.name == 'scene-2.mp4' and calls.count('scene-2.mp4') == 1:
+                target.write_bytes(b'half')
+                raise RuntimeError('영상 조립에 실패했어요: ' + 'y' * 400 + 'card refused')
+            return real(target, *args, **kwargs)
+        self.studio.assembly._picture = picture
+        export = self.rendered()
+        self.assertEqual(calls, ['scene-1.mp4', 'scene-2.mp4', 'scene-2.mp4'])
+        self.assertEqual(export['fx'], {'items': [], 'error': {'message': '효과를 입히다가 문제가 생겼어요.', 'code': 'fx_encode'}})
+        self.assertGreater(self.studio.media.probe(self.path(export))['duration'], 3)
+        detail = self.studio.store.get(self.pid)['fx']['lastError']['detail']
+        self.assertEqual(len(detail), 300)
+        self.assertTrue(detail.endswith('card refused'))
 
     def test_cancel_while_the_ai_is_asked_ends_the_job(self):
         self.switches(screen=True)
