@@ -7,12 +7,14 @@ import sys
 import threading
 import webbrowser
 
-from studio.server import Studio, make_server
-from studio.store import atomic_json
-from studio.instance import InstanceLock
-
 
 def main():
+    # The packaged engine runs a simple game as its own child: no lock, no server, and none of the server's modules are
+    # imported (the runner's guard lets a game import only what is already loaded; its environment has no home folder).
+    if sys.argv[1:2] == ['--pyrunner']:
+        from studio.pygame_runner import main as run_game
+        return run_game(sys.argv[2:])
+    from studio.instance import InstanceLock
     parser = argparse.ArgumentParser(description='AION Creator Studio — local mentoring demo')
     parser.add_argument('--data-dir', type=Path, help='App-owned projects and settings folder')
     parser.add_argument('--media-config', type=Path, help='Existing local media toolchain JSON')
@@ -40,6 +42,8 @@ def main():
 
 
 def run(args, app_root, data_root):
+    from studio.server import Studio, make_server
+    from studio.store import atomic_json
     studio = Studio(data_root, media_config=args.media_config)
     if args.check:
         # Read-only service readiness (Codex uses its normal account protocol).

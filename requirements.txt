@@ -3,3 +3,5 @@ Pillow==12.3.0
 # OBS recording of the Unity window during AI game work (obs-websocket v5).
 obsws-python==1.8.0
 certifi==2026.10.23
+# Python game series: runs and films the simple games (LGPL-2.1).
+pygame-ce==2.5.8

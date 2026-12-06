@@ -116,6 +116,8 @@ def summaries(folder, limit=10):
 
 
 def runner_command(args):
+    if getattr(sys, 'frozen', False):   # the packaged engine (launch.py --pyrunner)
+        return [sys.executable, '--pyrunner', *args]
     return [sys.executable, '-s', '-B', '-m', 'studio.pygame_runner', *args]
 
 
