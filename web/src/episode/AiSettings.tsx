@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
-  AI_LABEL, AIS, EFFORT_LABEL, PART_LABEL, PARTS, UNCHECKED, effortChoices, foldHint, gameNote, hasOverrides, isHelper,
+  AI_LABEL, AIS, EFFORT_LABEL, PART_LABEL, PARTS, UNCHECKED, effortChoices, effortInUse, foldHint, gameNote, hasOverrides, isHelper,
   pickCard, resetParts, resolvePart, rowSummary, statusWord, summaryLines, withPart,
   type AiBlock, type AiId, type AiState, type Connection, type PartId,
 } from "./aiRules";
@@ -93,6 +93,7 @@ function AiRow({ row, ai, open, conn, onToggle, onChange }: {
     onChange(part ? withPart(ai, part, patch, conn(patch.ai || ai.main)) : { ...ai, model: patch.model ?? ai.model, effort: patch.effort ?? ai.effort });
   const listed = c.models.some((m) => m.id === own.model);
   const note = part === "game" ? gameNote(ai) : null;
+  const inUse = effortInUse(ai, row);
   return (
     <div className={`ep-ai-row${open ? " open" : ""}`}>
       <button type="button" className="ep-ai-row-head" aria-expanded={open} onClick={onToggle}>
@@ -136,7 +137,7 @@ function AiRow({ row, ai, open, conn, onToggle, onChange }: {
               <div className="ep-ai-pick" role="group" aria-label="추론 강도">
                 <span className="ep-ai-name">추론 강도</span>
                 {effortChoices(c).map((e) => (
-                  <button key={e} type="button" className={`ep-chip${own.effort === e ? " on" : ""}`} aria-pressed={own.effort === e}
+                  <button key={e} type="button" className={`ep-chip${inUse === e ? " on" : ""}`} aria-pressed={inUse === e}
                     onClick={() => set({ effort: e })}>{EFFORT_LABEL[e] ?? e}</button>
                 ))}
                 <small className="ep-muted">높을수록 오래 생각해요.</small>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type AiBlock, type AiId, type Connection, type PartId,
-  aiChanged, draftWaitTitle, effortChoices, foldHint, gameNote, hasOverrides, isHelper, needsSettings, pickCard,
+  aiChanged, draftWaitTitle, effortChoices, effortInUse, foldHint, gameNote, hasOverrides, isHelper, needsSettings, pickCard,
   resetParts, rowSummary, speakerOf, statusWord, summaryLines, withPart,
 } from "./aiRules";
 
@@ -114,6 +114,22 @@ describe("aiRules", () => {
     expect(next.parts.draft).toEqual({ ai: "codex", model: "", effort: "" });
     expect(withPart(ai, "draft", { effort: "low" }).parts.draft).toEqual({ ai: "claude", model: "opus", effort: "low" });
     expect(ai.parts.draft.effort).toBe("max");
+  });
+
+  it("following the main again drops an effort the main AI does not take", () => {
+    const ai = block("codex", { draft: { ai: "gemini", effort: "max" } });
+    const codex = conn("ready", { efforts: ["low", "medium", "high", "xhigh"] });
+    expect(withPart(ai, "draft", { ai: "" }, codex).parts.draft).toEqual({ ai: "", model: "", effort: "" });
+    const high = block("codex", { draft: { ai: "gemini", effort: "high" } });
+    expect(withPart(high, "draft", { ai: "" }, codex).parts.draft.effort).toBe("high");
+  });
+
+  it("lights the effort that will really be used", () => {
+    const ai = block("claude", { draft: { ai: "gemini" }, game: { effort: "low" } }, { effort: "max" });
+    expect(effortInUse(ai, "main")).toBe("max");
+    expect(effortInUse(ai, "topic")).toBe("max");
+    expect(effortInUse(ai, "draft")).toBe("");
+    expect(effortInUse(ai, "game")).toBe("low");
   });
 
   it("names the AI writing the outline while it waits", () => {

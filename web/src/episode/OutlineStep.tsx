@@ -79,7 +79,7 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
         )}
         {job.error && (
           <div className="ep-error" role="alert">
-            {firstSentence(job.error)}
+            {needsSettings(job.errorCode) ? job.error : firstSentence(job.error)}
             {needsSettings(job.errorCode) && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
           </div>
         )}

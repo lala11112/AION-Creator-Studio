@@ -95,13 +95,17 @@ export function pickCard(ai: AiBlock, id: AiId, c: Connection): { ai: AiBlock } 
   return { ai: { ...ai, main: id, model: "", effort: c.efforts.includes(ai.effort) ? ai.effort : "" } };
 }
 
-/** Change one job's choice. A new AI forgets the model (it was the other AI's) and an effort it does not take. */
+/** Change one job's choice. A new AI (or the main, for 메인 따름) forgets the model (it was the other AI's) and an
+ *  effort it does not take; `c` is the connection of the AI the job will use. */
 export function withPart(ai: AiBlock, part: PartId, patch: Partial<PartChoice>, c: Connection = UNCHECKED): AiBlock {
   let item = { ...ai.parts[part], ...patch };
   if (patch.ai !== undefined && patch.ai !== ai.parts[part].ai)
-    item = { ...item, model: "", effort: patch.effort ?? (!patch.ai || c.efforts.includes(item.effort) ? item.effort : "") };
+    item = { ...item, model: "", effort: patch.effort ?? (c.efforts.includes(item.effort) ? item.effort : "") };
   return { ...ai, parts: { ...ai.parts, [part]: item } };
 }
+
+/** The effort a row will really use: its own, or the main's it inherits ("" = automatic). */
+export const effortInUse = (ai: AiBlock, row: "main" | PartId) => (row === "main" ? ai.effort : resolvePart(ai, row).effort);
 
 export const effortChoices = (c: Connection) => ["", ...c.efforts];
 

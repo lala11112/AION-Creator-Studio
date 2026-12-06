@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { api, mediaUrl } from "../api";
+import { api, mediaUrl, type ApiError } from "../api";
 import type { Job } from "../types";
+import { needsSettings } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
@@ -37,6 +38,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const [lines, setLines] = useState<VoiceLine[]>([]);
   const [job, setJob] = useState<{ id: string; view: JobView } | null>(null);
   const [error, setError] = useState("");
+  /** The start refusal the settings fix (`ai_unset`, `ai_not_connected`); the link shows while it is the error. */
+  const [aiRefusal, setAiRefusal] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [redoOpen, setRedoOpen] = useState(false);
@@ -101,6 +104,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       follow(started.id);
     } catch (e) {
       setError((e as Error).message);
+      // No AI chosen, or the chosen one not connected: the settings fix it.
+      if (needsSettings((e as ApiError).code)) setAiRefusal((e as Error).message);
       // A refused start can still have changed records (an interrupted commit comes back as a scene to decide on).
       await context.reload(project.id).catch(() => null);
       // And the scene list must not go on saying "ready" under the reason the start was refused for.
@@ -165,7 +170,12 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const board = boardState(project, !!job && !filming, job?.view.message);
   const { scene, record } = board;
   const held = busy || filming;
-  const problem = error && <div className="ep-error" role="alert">{error}</div>;
+  const problem = error && (
+    <div className="ep-error" role="alert">
+      {error}
+      {error === aiRefusal && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
+    </div>
+  );
   const noteInput = (
     <input className="ep-note" aria-label="바꿀 점 한 줄" placeholder="바꿀 점 한 줄 (비워도 돼요)" value={note} maxLength={300}
       onChange={(e) => setNote(e.target.value)} />

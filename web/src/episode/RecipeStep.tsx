@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { api } from "../api";
+import { needsSettings } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import { FUN_IDS, type FunId, type FunMix, type PrincipleLevel, type Recipe, type RecipeLibrary } from "./episodeTypes";
@@ -81,7 +82,12 @@ export default function RecipeStep({ context }: { context: EpisodeContext }) {
       <StepHero mood={job.error ? "sorry" : thinking ? "thinking" : "mix"} title={<>어떤 분위기로 만들까요? {fromAi && <span className="ep-badge">AI 추천</span>}</>} say={say}>
         {job.view && <JobProgress job={job.view} />}
         {draft && <div className="ep-mixcard"><FunBar fun={draft.fun} library={library} /></div>}
-        {job.error && <div className="ep-error" role="alert">{job.error}</div>}
+        {job.error && (
+          <div className="ep-error" role="alert">
+            {job.error}
+            {needsSettings(job.errorCode) && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
+          </div>
+        )}
         <div className="ep-row">
           <button className="ep-btn big cta" disabled={!ready || !!job.busy} onClick={() => draft && use(draft)}>이 분위기로 줄거리 받기 <Arrow /></button>
           {!suggestion && !thinking && <button className="ep-btn ghost" disabled={!!job.busy} onClick={() => job.start("recipe-suggest")}>✨ AI 추천 받기</button>}
