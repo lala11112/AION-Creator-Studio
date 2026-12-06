@@ -54,7 +54,12 @@ class GamePromptTest(unittest.TestCase):
         # No summary line: the fallback; no fence: everything but the summary line is the code.
         self.assertEqual(validated_game(answer(summary=None), fallback='장면 2: 가시')['summary'], '장면 2: 가시')
         self.assertEqual(validated_game('SUMMARY: 바꿨어요.\nimport pygame\nTITLE = "a"\n')['code'], 'import pygame\nTITLE = "a"\n')
-        for bad in (answer(code='\n'), answer(summary='가' * 201), {'summary': 'x', 'code': CODE}, None, answer(summary=None),
+        # A long summary is cut, never a reason to throw a working game away.
+        long = validated_game(answer(summary='가' * 250))
+        self.assertEqual((long['summary'], long['code']), ('가' * 199 + '…', CODE))
+        self.assertEqual(validated_game(answer(summary='가' * 200))['summary'], '가' * 200)
+        self.assertEqual(validated_game(answer(summary=''), fallback='장면 2: 가시')['summary'], '장면 2: 가시')
+        for bad in (answer(code='\n'), {'summary': 'x', 'code': CODE}, None, answer(summary=None), answer(summary=''),
                     answer(code='x' * (MAX_CHARS + 1))):
             with self.assertRaises(Invalid, msg=str(bad)[:80]):
                 validated_game(bad)

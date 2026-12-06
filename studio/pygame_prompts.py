@@ -81,8 +81,8 @@ def validated_game(result, fallback=''):
     summary = summary or fallback
     if not summary:
         raise Invalid('Start the answer with the line "SUMMARY: <one Korean sentence saying what changed>".')
-    if len(summary) > MAX_SUMMARY:
-        raise Invalid(f'Keep the SUMMARY line under {MAX_SUMMARY} characters.')
+    if len(summary) > MAX_SUMMARY:  # cut, never refused: a long sentence must not cost a working game
+        summary = summary[:MAX_SUMMARY - 1] + '…'
     if not code:
         raise Invalid('Send the whole game.py in one python block.')
     code += '\n'

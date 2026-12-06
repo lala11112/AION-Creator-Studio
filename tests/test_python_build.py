@@ -217,6 +217,19 @@ class PythonBuildTest(unittest.TestCase):
         self.assertFalse((self.folder / 'game.py').exists())  # scene 1 made the game
         self.assertEqual(summaries(self.folder), [])
 
+    def test_missing_kept_file_is_refused_in_korean(self):
+        write_game(self.folder, code(0))
+        record = self.build_first(1)
+        (self.folder / 'versions' / record['version']).unlink()  # pruned past 20, or deleted by hand
+        for decision in ('redo', 'revert'):
+            with self.subTest(decision=decision):
+                with self.assertRaises(Invalid) as caught:
+                    self.service.decide(self.pid, {'sceneId': self.scene_ids()[0], 'decision': decision})
+                self.assertEqual(str(caught.exception), '이전 게임 파일을 찾지 못했어요.')
+                self.assertEqual(self.record(0), record)  # nothing half-changed
+                self.assertEqual(read_game(self.folder), code(1))
+                self.assertEqual(summaries(self.folder), ['1단계를 만들었어요.'])
+
     def test_redo_drops_summary(self):
         self.build_first(1)
         self.assertEqual(summaries(self.folder), ['1단계를 만들었어요.'])

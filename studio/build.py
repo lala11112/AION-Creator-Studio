@@ -566,7 +566,10 @@ class BuildService:
             # Later scenes build on this one, so only the latest change can be undone cleanly.
             if change_id(folder) != record['commit']:
                 raise Invalid('뒤 장면이 이미 게임을 바꿨어요. 가장 최근 장면부터 되돌려 주세요.')
-            restore_version(folder, record.get('version'))
+            try:
+                restore_version(folder, record.get('version'))
+            except FileNotFoundError:  # the kept file was pruned or deleted: nothing has changed yet
+                raise Invalid('이전 게임 파일을 찾지 못했어요.') from None
             drop_summary(folder, f'{project_id}/{scene_id}')
         if decision == 'redo':
             return self._put(project_id, scene_id, footage='drop', status='waiting', commit=None, clip=None, note=note.strip())
