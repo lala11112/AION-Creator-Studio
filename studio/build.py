@@ -43,6 +43,8 @@ TESTS_TIMEOUT = 1200
 CAPTURE_TIMEOUT = 300
 GAME_AI_TIMEOUT = 600   # one game.py answer of a Python series
 RUN_DETAIL = 1500       # characters of the runner's detail passed back to the game AI
+OBS_RETRIES = 3         # more tries of a running OBS's websocket at the start (it answers a few seconds after launch)
+OBS_RETRY_SECONDS = 2
 
 
 def needs_build(scene):
@@ -91,6 +93,7 @@ class BuildTools:
     py_check: Callable = check_game
     py_film: Callable = film_game
     obs_running: Callable = field(default=lambda: process_running('obs64.exe'))
+    pause: Callable = time.sleep
 
 
 class BuildService:
@@ -187,14 +190,7 @@ class BuildService:
             # Recording "whatever scene is live" put another game from the screen into the dev cut (real run 11/4).
             if not obs_scene:
                 raise Invalid('개발 과정 녹화용 OBS 장면을 시리즈 설정에서 골라 주세요. 유니티 창과 게임 소리만 담긴 장면이어야 해요.')
-            try:
-                self.tools.obs('').check()
-            except ObsAuthError:
-                raise
-            except Invalid:
-                # [OBS 열기] only when no OBS runs: a running OBS with its websocket off needs a setting, not a start.
-                message = 'OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.'
-                raise (Invalid(message) if self.tools.obs_running() else ToolClosed(message, 'obs_closed')) from None
+            self._check_obs()
             if self.tools.editor_minimized(str(game)):
                 raise Invalid('유니티 창이 최소화돼 있어요. 개발 과정이 검은 화면으로 녹화되지 않게 유니티 창을 열어 두세요.')
         for scene in targets:
@@ -214,6 +210,27 @@ class BuildService:
             return {'scenes': built}
 
         return self.studio.jobs.submit('production-start', run, project_id, 'game')
+
+    def _check_obs(self):
+        """OBS's websocket answers. Its process exists a few seconds before the websocket does, so a running OBS is
+        tried again (OBS_RETRIES more times, OBS_RETRY_SECONDS apart) before the start is refused."""
+        message = 'OBS를 켜 주세요. AI가 게임을 고치는 과정을 녹화해요.'
+        running = None
+        for attempt in range(OBS_RETRIES + 1):
+            try:
+                self.tools.obs('').check()
+                return
+            except ObsAuthError:
+                raise
+            except Invalid:
+                if running is None:
+                    running = self.tools.obs_running()
+                # [OBS 열기] only when no OBS runs: a running OBS with its websocket off needs a setting, not a start.
+                if not running:
+                    raise ToolClosed(message, 'obs_closed') from None
+                if attempt == OBS_RETRIES:
+                    raise Invalid(message) from None
+            self.tools.pause(OBS_RETRY_SECONDS)
 
     def _build(self, project_id, scene_id, game, progress, cancel):
         project = self.studio.store.get(project_id)

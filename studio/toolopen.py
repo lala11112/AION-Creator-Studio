@@ -7,15 +7,17 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
-from .capture import unity_project_open, unity_root
+from .capture import _pid_image, unity_project_open, unity_root
 from .production import process_running
 from .store import Invalid
 
 TOOLS = ('unity', 'obs')
-DETACHED = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+LAUNCH_TIMEOUT = 20   # seconds the launcher may take to start the tool and answer with its id
 VERSION = re.compile(r'[0-9A-Za-z._-]{1,40}')  # an editor version is a folder name: never a path
 NO_GAME = '시리즈 설정에서 게임 프로젝트 폴더를 지정해 주세요.'
 NO_VERSION = '게임 프로젝트의 유니티 버전을 읽지 못했어요. 유니티 허브에서 프로젝트를 열어 주세요.'
@@ -98,10 +100,45 @@ def obs_exe(registry=None, env=None, exists=os.path.isfile):
     return next((path for path in candidates if exists(str(path))), None)
 
 
-def start_detached(args, cwd=None):
-    """Start a program on its own: no console window, not tied to the engine, nothing waited for."""
-    return subprocess.Popen([str(a) for a in args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, close_fds=True, creationflags=DETACHED)
+def launcher_command(args, cwd=None):
+    """The short-lived launcher (studio/toolstart.py); the packaged engine has no .py on disk and runs it through launch.py."""
+    head = [sys.executable, '--start-tool'] if getattr(sys, 'frozen', False) else [sys.executable, '-s', '-B', '-m',
+                                                                                    'studio.toolstart']
+    return [*head, cwd or '', *[str(a) for a in args]]
+
+
+def _run_launcher(command):
+    return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=LAUNCH_TIMEOUT,
+                          creationflags=NO_WINDOW)
+
+
+class Started:
+    """A tool the launcher started: alive while its process id still belongs to a program of the tool's name."""
+
+    def __init__(self, pid, image, lookup=_pid_image):
+        self.pid, self.image, self.lookup = pid, image, lookup
+
+    def poll(self):
+        found = self.lookup(self.pid)
+        return None if found and found.lower() == self.image.lower() else 0
+
+
+def start_detached(args, cwd=None, run=None, lookup=None):
+    """Start a program on its own through the launcher, so the engine is never its parent (a closing app's
+    `taskkill /T` on the engine leaves it running). Raises OSError when it could not be started, as Popen does."""
+    args = [str(a) for a in args]
+    try:
+        done = (run or _run_launcher)(launcher_command(args, cwd))
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f'{Path(args[0]).name}: no answer from the launcher') from exc
+    reason = (done.stderr or b'').decode('utf-8', 'replace').strip()
+    try:
+        pid = int((done.stdout or b'').split()[0]) if done.returncode == 0 else 0
+    except (ValueError, IndexError):
+        pid = 0
+    if pid <= 0:
+        raise OSError(reason or f'{Path(args[0]).name}: the launcher failed ({done.returncode})')
+    return Started(pid, Path(args[0]).name, lookup or _pid_image)
 
 
 def reveal_command(path):

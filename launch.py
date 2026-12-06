@@ -14,6 +14,10 @@ def main():
         from studio.agy_deny import main as deny
         deny()
         return 0
+    # The packaged engine's form of the tool launcher (python -m studio.toolstart): starts Unity or OBS and exits.
+    if sys.argv[1:2] == ['--start-tool']:
+        from studio.toolstart import main as start_tool
+        return start_tool(sys.argv[2:])
     import argparse
     from pathlib import Path
     from studio.instance import InstanceLock

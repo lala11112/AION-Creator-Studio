@@ -5,8 +5,9 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
-from studio import ai_router
+from studio import ai_router, episode as episode_module
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid
 from studio.voice import voice_lines
@@ -528,6 +529,15 @@ class SceneTimeTest(unittest.TestCase):
         self.addCleanup(self.studio.jobs.shutdown)
         self.now = [1000.0]
         self.studio.episode.clock = lambda: self.now[0]
+        # Unity readiness asks tasklist about OBS and Unity and git about the game folder: not this PC's state here.
+        for name in ('process_running', 'unity_project_open'):
+            patcher = mock.patch.object(episode_module, name, lambda *args: False)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.studio.episode.context = lambda project=None: {'game': {}, 'warnings': []}
+        patcher = mock.patch('subprocess.Popen', side_effect=AssertionError('a real process was started'))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.unity = self.studio.series.create({'name': '유니티', 'gameProjectPath': str(root / 'game')})['id']
         self.python = self.studio.series.create({'name': '점프', 'gameKind': 'python'})['id']
 

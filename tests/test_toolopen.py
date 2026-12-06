@@ -1,7 +1,9 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,11 +99,6 @@ class FindingTest(unittest.TestCase):
         self.assertIsNone(toolopen.obs_exe(lambda: str(self.root / 'obs'), env=self.env, exists=lambda p: False))
         self.assertIsNone(toolopen.obs_exe(lambda: None, env={}, exists=lambda p: True))
 
-    def test_start_detached_starts_a_process_without_waiting(self):
-        process = toolopen.start_detached([sys.executable, '-c', 'pass'])
-        self.assertIsInstance(process, subprocess.Popen)
-        self.assertEqual(process.wait(timeout=10), 0)
-
     def test_reveal_command_quotes_the_path(self):
         self.assertEqual(toolopen.reveal_command(Path(r'C:\a b\c.mp4')), r'explorer /select,"C:\a b\c.mp4"')
 
@@ -109,6 +106,116 @@ class FindingTest(unittest.TestCase):
         calls = []
         toolopen.reveal_file(Path(r'C:\a b\c.mp4'), calls.append)
         self.assertEqual(calls, [Path(r'C:\a b\c.mp4')])
+
+
+class LauncherTest(unittest.TestCase):
+    """The engine never becomes the tool's parent: a short launcher starts it and exits (final review, 12/7)."""
+
+    def runner(self, returncode=0, stdout=b'4321\r\n', stderr=b''):
+        calls = []
+
+        def run(command):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+        return run, calls
+
+    def test_launcher_command_from_source_and_packaged(self):
+        args = [r'C:\Program Files\Unity\Editor\Unity.exe', '-projectPath', r'D:\내 게임\Game']
+        with mock.patch.object(sys, 'frozen', False, create=True):
+            self.assertEqual(toolopen.launcher_command(args, r'C:\a b'),
+                             [sys.executable, '-s', '-B', '-m', 'studio.toolstart', r'C:\a b', *args])
+        with mock.patch.object(sys, 'frozen', True, create=True):
+            self.assertEqual(toolopen.launcher_command(args), [sys.executable, '--start-tool', '', *args])
+
+    def test_start_detached_runs_the_launcher_and_reads_the_id(self):
+        run, calls = self.runner()
+        exe = Path(r'C:\Program Files\obs-studio\bin\64bit\obs64.exe')
+        started = toolopen.start_detached([exe, '--arg with space'], cwd=str(exe.parent), run=run, lookup=lambda pid: None)
+        self.assertEqual(calls, [toolopen.launcher_command([str(exe), '--arg with space'], str(exe.parent))])
+        self.assertEqual(calls[0][-3:], [str(exe.parent), str(exe), '--arg with space'])
+        self.assertEqual(started.pid, 4321)
+
+    def test_start_detached_fails_as_oserror(self):
+        for returncode, stdout in ((1, b''), (0, b''), (0, b'not a number\n'), (0, b'0\n')):
+            with self.subTest(returncode=returncode, stdout=stdout):
+                run, _ = self.runner(returncode, stdout, b'[WinError 2] The system cannot find the file specified')
+                with self.assertRaises(OSError):
+                    toolopen.start_detached(['C:/nothing.exe'], run=run)
+
+        def slow(command):
+            raise subprocess.TimeoutExpired(command, toolopen.LAUNCH_TIMEOUT)
+        with self.assertRaises(OSError):
+            toolopen.start_detached(['C:/nothing.exe'], run=slow)
+
+    def test_poll_follows_the_image_of_the_id(self):
+        run, _ = self.runner()
+        images = {4321: 'Unity.exe'}
+        started = toolopen.start_detached([r'C:\Unity\Editor\Unity.exe'], run=run, lookup=images.get)
+        self.assertIsNone(started.poll())
+        images[4321] = 'notepad.exe'            # the id went to another program
+        self.assertIsNotNone(started.poll())
+        del images[4321]                        # the editor ended
+        self.assertIsNotNone(started.poll())
+
+    def test_the_tool_outlives_a_quick_launcher(self):
+        # The only real program here is this interpreter: the launcher, and a target that sleeps 4 s and ends by itself.
+        launchers = []
+
+        def run(command):
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       creationflags=toolopen.NO_WINDOW)
+            launchers.append(process.pid)
+            out, err = process.communicate(timeout=toolopen.LAUNCH_TIMEOUT)
+            return subprocess.CompletedProcess(command, process.returncode, out, err)
+
+        began = time.monotonic()
+        started = toolopen.start_detached([sys.executable, '-c', 'import time; time.sleep(4)'], run=run)
+        self.assertLess(time.monotonic() - began, 3)            # the target did not keep the launcher's pipe open
+        self.assertNotIn(started.pid, (os.getpid(), *launchers))
+        self.assertIsNone(started.poll())                        # alive, and still the interpreter it started
+
+    def test_start_tool_main_prints_the_id(self):
+        from studio import toolstart
+        printed = []
+        with mock.patch.object(toolstart, 'start', lambda cwd, args: SimpleNamespace(pid=77)) as _, \
+                mock.patch('builtins.print', lambda *a, **k: printed.append(a)):
+            self.assertEqual(toolstart.main(['', 'C:/x.exe', '-a']), 0)
+        self.assertEqual(printed, [(77,)])
+        self.assertEqual(toolstart.main([]), 2)
+
+        def broken(cwd, args):
+            raise OSError('[WinError 2] nope')
+        with mock.patch.object(toolstart, 'start', broken), mock.patch('sys.stderr'):
+            self.assertEqual(toolstart.main(['', 'C:/x.exe']), 1)
+
+    def test_start_tool_breaks_away_from_the_engine_job(self):
+        # The desktop engine runs in a kill-on-close job (lifecycle.py): a tool left in it dies when the app closes.
+        from studio import lifecycle, toolstart
+        self.assertTrue(lifecycle.JOB_LIMITS & lifecycle.BREAKAWAY_OK)
+        self.assertTrue(lifecycle.JOB_LIMITS & lifecycle.KILL_ON_JOB_CLOSE)
+        flags = []
+
+        def popen(args, creationflags=0, **options):
+            flags.append(creationflags)
+            if creationflags & toolstart.BREAKAWAY:
+                raise PermissionError(5, 'Access is denied')      # a job that does not allow breaking away
+            self.assertEqual((options['stdin'], options['stdout'], options['stderr']), (subprocess.DEVNULL,) * 3)
+            self.assertTrue(options['close_fds'])
+            return SimpleNamespace(pid=9)
+        with mock.patch.object(toolstart.subprocess, 'Popen', popen):
+            self.assertEqual(toolstart.start('', ['C:/x.exe']).pid, 9)
+        self.assertEqual(flags, [toolstart.DETACHED | toolstart.BREAKAWAY, toolstart.DETACHED])
+
+    def test_launch_hands_start_tool_over_before_the_heavy_imports(self):
+        import launch
+        from studio import toolstart
+        seen = []
+        blocked = {name: None for name in ('studio.instance', 'studio.server', 'argparse')}
+        with mock.patch.object(sys, 'argv', ['AionBackend.exe', '--start-tool', '', 'C:/x.exe', '-a']), \
+                mock.patch.object(toolstart, 'main', lambda argv: seen.append(argv) or 0), \
+                mock.patch.dict(sys.modules, blocked):
+            self.assertEqual(launch.main(), 0)
+        self.assertEqual(seen, [['', 'C:/x.exe', '-a']])
 
 
 class ToolOpenerTest(unittest.TestCase):
