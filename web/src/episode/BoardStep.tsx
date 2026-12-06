@@ -6,7 +6,7 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  TRY_LABEL, type ToolId, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, objectParticle,
+  TRY_LABEL, type ToolId, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, noticeParts, objectParticle,
   readinessProblems, recordOf, reshootChoice, rowNeedsSettings, rowTool, sceneDetails, sceneLinks, sceneListHint, showsReshootLink,
   startLabel, statusLabel, statusOf, stoppedText, toolIsReady, toolOfCode, toolOpenLabel, toolOpeningText, toolReadyText, uiNotice,
   undoLabel,
@@ -248,17 +248,20 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   const board = boardState(project, !!job && !filming, job?.view.message);
   const { scene, record } = board;
   const held = busy || filming;
-  const problem = tool?.phase === "opening"
-    ? <p className="ep-muted" role="status">{toolOpeningText(tool.id)}</p>
-    : error
-      ? (
+  const shown = noticeParts(error, tool?.phase ?? null, toolNote);
+  const problem = (
+    <>
+      {shown.error && (
         <div className="ep-error" role="alert">
           {error}
           {error === aiRefusal && <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button>}
-          {tool && <> <button className="ep-btn ghost" disabled={busy} onClick={() => openTool(tool.id)}>{toolOpenLabel(tool.id)}</button></>}
+          {shown.openButton && tool && <> <button className="ep-btn ghost" disabled={busy} onClick={() => openTool(tool.id)}>{toolOpenLabel(tool.id)}</button></>}
         </div>
-      )
-      : toolNote && <p className="ep-muted" role="status">{toolNote}</p>;
+      )}
+      {shown.opening && tool && <p className="ep-muted" role="status">{toolOpeningText(tool.id)}</p>}
+      {shown.note && <p className="ep-muted" role="status">{toolNote}</p>}
+    </>
+  );
   const noteInput = (
     <input className="ep-note" aria-label="바꿀 점 한 줄" placeholder="바꿀 점 한 줄 (비워도 돼요)" value={note} maxLength={300}
       onChange={(e) => setNote(e.target.value)} />

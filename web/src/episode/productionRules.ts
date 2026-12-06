@@ -162,6 +162,18 @@ export const toolOpenLabel = (tool: ToolId) => (tool === "unity" ? "유니티 �
 export const toolOpeningText = (tool: ToolId) => (tool === "unity" ? "유니티를 여는 중이에요. 1~2분 걸려요." : "OBS를 여는 중이에요.");
 export const toolReadyText = (tool: ToolId) => (tool === "unity" ? "✓ 유니티가 켜졌어요." : "✓ OBS가 켜졌어요.");
 
+/** What the board's notice area shows, in this order: the red error, the open button inside it, the quiet opening
+ *  line, the quiet ✓ note. phase "closed" means the error is a refusal that carried unity_closed/obs_closed; pressing
+ *  open clears that refusal, so an error while "opening" is a later press that failed and stays visible. */
+export function noticeParts(error: string, phase: "closed" | "opening" | null, note: string) {
+  return {
+    error: !!error,
+    openButton: !!error && phase === "closed",
+    opening: phase === "opening",
+    note: !error && phase !== "opening" && !!note,
+  };
+}
+
 /** What an opened row of the scene list says, each an empty string when there is nothing: what went wrong or what
  *  the AI did, the work the scene needs, and the small print (tests, the development recording, a kept attempt). */
 export function sceneDetails(record: SceneBuild | null, tasks: { label: string; code?: string }[]) {

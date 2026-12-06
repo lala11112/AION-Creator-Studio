@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
-  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, objectParticle,
+  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, noticeParts, objectParticle,
   pendingDecision, readinessProblems, reshootChoice, rowNeedsSettings, rowTool, sceneDetails, sceneLinks, sceneListHint, showsReshootLink,
   startLabel, statusLabel, statusOf, stoppedText, subjectParticle, toolIsReady, toolOfCode, toolOpenLabel, toolOpeningText, toolReadyText,
   uiNotice, undoLabel,
@@ -203,6 +203,21 @@ describe("productionRules", () => {
     expect([toolOpenLabel("unity"), toolOpenLabel("obs")]).toEqual(["유니티 열기", "OBS 열기"]);
     expect([toolOpeningText("unity"), toolOpeningText("obs")]).toEqual(["유니티를 여는 중이에요. 1~2분 걸려요.", "OBS를 여는 중이에요."]);
     expect([toolReadyText("unity"), toolReadyText("obs")]).toEqual(["✓ 유니티가 켜졌어요.", "✓ OBS가 켜졌어요."]);
+  });
+
+  it("keeps an error visible while a program is opening (final review)", () => {
+    const none = { error: false, openButton: false, opening: false, note: false };
+    // opening, nothing failed: the opening line only
+    expect(noticeParts("", "opening", "")).toEqual({ ...none, opening: true });
+    // opening, then another press failed: the error (without the open button, it is being opened) and the opening line
+    expect(noticeParts("되돌리지 못했어요.", "opening", "")).toEqual({ ...none, error: true, opening: true });
+    // closed (the refusal carried unity_closed/obs_closed): the refusal with the open button, as today
+    expect(noticeParts("유니티에서 게임 프로젝트를 열어 주세요.", "closed", "")).toEqual({ ...none, error: true, openButton: true });
+    expect(noticeParts("", "closed", "")).toEqual(none);
+    // ready (no tool): the error alone, else the ✓ note
+    expect(noticeParts("x", null, "✓ 유니티가 켜졌어요.")).toEqual({ ...none, error: true });
+    expect(noticeParts("", null, "✓ 유니티가 켜졌어요.")).toEqual({ ...none, note: true });
+    expect(noticeParts("", null, "")).toEqual(none);
   });
 
   it("picks 이/가 after a scene number", () => {
