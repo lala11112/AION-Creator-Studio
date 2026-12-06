@@ -14,6 +14,9 @@ from .store import (CUT_CAMERAS as CAMERAS, CUT_SOURCES as SOURCES, FILE_SOURCES
 WORKLOADS = ('small', 'medium', 'large')
 SPEAKER_LINE = re.compile(r'^\[[^\]\n]{1,20}\]\s*$', re.M)
 GENERAL_SOURCES = ('screen', 'manual', 'image', 'concept')
+PYTHON_SOURCES = ('demo',)
+UNITY_GAME = 'one Unity soulslike game'
+PYTHON_GAME = 'one simple 2D Python game drawn with shapes and text (no sound, no image files)'
 DEFAULT_CREATOR = '하이작'
 
 RULES = (
@@ -31,7 +34,14 @@ def game_mode(context):
     return bool((context.get('series') or {}).get('gameMode'))
 
 
+def python_mode(context):
+    """A simple Python game series: AION films every scene of the one game file, so every game cut is a demo."""
+    return (context.get('series') or {}).get('gameKind') == 'python'
+
+
 def sources_for(context):
+    if python_mode(context):
+        return PYTHON_SOURCES
     return SOURCES if game_mode(context) else GENERAL_SOURCES
 
 
@@ -71,7 +81,8 @@ def topic_prompt(context, count=4, materials=None):
     schema = (f'Return ONLY JSON {{"topics":[{{"title":string,"logline":string,"workload":"small"|"medium"|"large"}}]}} '
               f'with exactly {count} topics. ')
     if game_mode(context):
-        return ('Suggest the next episode topics for a YouTube series where the creator builds one Unity soulslike game '
+        game = PYTHON_GAME if python_mode(context) else UNITY_GAME
+        return (f'Suggest the next episode topics for a YouTube series where the creator builds {game} '
                 'with AI. ' + schema + 'Each logline says what is built and what happens on screen. Suggest only topics '
                 'an automatic demo can show; never one that only works when the creator plays by hand. ' + _rules(context)
                 + _data(_series(context)))
@@ -164,13 +175,21 @@ def draft_prompt(topic, recipe, library, context, materials=None, note='', build
     if game_mode(context):
         # AION films every scene itself (8.2): one automatic cut per scene, and no recording of the AI at work,
         # which needs OBS and comes out black today.
-        return (head + f'like "[{creator}]" for the creator and "[{builder}]" for the AI that builds the game. Each scene has '
-                'exactly one cut; its source id is demo (automatic gameplay) or camera (explanatory camera view). Never '
+        if python_mode(context):
+            # One game file filmed by AION: every cut is the automatic demo, and there is no camera to choose.
+            game, kinds, camera, camera_field = (f' The game is {PYTHON_GAME}.', 'demo (automatic gameplay)', 'camera null',
+                                                 'null')
+        else:
+            game, kinds, camera, camera_field = ('', 'demo (automatic gameplay) or camera (explanatory camera view)',
+                                                 f'a camera id ({", ".join(CAMERAS)}) or null', 'id|null')
+        return (head + f'like "[{creator}]" for the creator and "[{builder}]" for the AI that builds the game.{game} Each '
+                f'scene has exactly one cut; its source id is {kinds}. Never '
                 'use dev or any other source. What happens on screen must be showable by an automatic demo: never write '
-                'a scene that only works when the creator plays by hand. The cut says what is on screen, a camera id '
-                f'({", ".join(CAMERAS)}) or null, and short effect notes. ' + pick + size + LENGTHS
+                f'a scene that only works when the creator plays by hand. The cut says what is on screen, {camera}, '
+                'and short effect notes. ' + pick + size + LENGTHS
                 + 'Return ONLY JSON {"flow":[string],"scenes":[{"title":string,"mainFun":id,"techniques":[string],'
-                  f'"script":string,"cuts":[{{"source":id,"content":string,"camera":id|null,"effects":[string]{material_field}}}]}}]}}. '
+                  f'"script":string,"cuts":[{{"source":id,"content":string,"camera":{camera_field},'
+                  f'"effects":[string]{material_field}}}]}}]}}. '
                 + _rules(context) + data)
     return (head + f'like "[{creator}]" for the creator, who records their own lines; any other speaker (a narrator, a '
             'guest, a character) is voiced by TTS. Each scene has 1-8 cuts. The creator records every cut on another '
@@ -202,11 +221,14 @@ def _cut(cut, seen, sources):
             'effects': _labels(cut.get('effects', []), 'AI 초안의 화면 효과 형식이 맞지 않아요.')}
 
 
-def _capture_cut(scene, seen):
-    """The one cut of a new game scene: its first demo or camera cut, or a demo cut made from the title."""
+def _capture_cut(scene, seen, sources=SOURCES):
+    """The one cut of a new game scene: its first demo or camera cut, or a demo cut made from the title. A camera
+    cut where only demo is allowed (a Python series) becomes a demo cut with the same content."""
     cuts = scene.get('cuts') if isinstance(scene.get('cuts'), list) else []
     for raw in cuts:
         if isinstance(raw, dict) and raw.get('source') in ('demo', 'camera'):
+            if raw['source'] not in sources:
+                raw = {**raw, 'source': 'demo', 'camera': None}
             try:
                 return _cut(raw, seen, ('demo', 'camera'))
             except Invalid:
@@ -233,7 +255,7 @@ def validated_draft(result, sources=SOURCES, materials=None, trim=False):
             raise Invalid('AI 초안 대본에 [화자] 줄이 없어요. 다시 받아 주세요.')
         cuts = scene.get('cuts')
         if trim:
-            cuts, valid_cuts = [], [_capture_cut(scene, seen)]
+            cuts, valid_cuts = [], [_capture_cut(scene, seen, sources)]
         elif not isinstance(cuts, list) or not 1 <= len(cuts) <= 8:
             raise Invalid('AI 초안의 장면마다 컷이 1~8개 있어야 해요. 다시 받아 주세요.')
         else:

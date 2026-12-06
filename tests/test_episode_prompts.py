@@ -1,6 +1,7 @@
+import hashlib
 import unittest
 
-from studio.episode_prompts import (draft_prompt, recipe_prompt, topic_prompt, validated_draft,
+from studio.episode_prompts import (draft_prompt, recipe_prompt, sources_for, topic_prompt, validated_draft,
                                     validated_recipe_suggestion, validated_topics)
 from studio.recipe import load_library
 from studio.store import Invalid
@@ -11,6 +12,13 @@ CONTEXT = {'game': {'path': 'C:/game', 'status': '# 현재 상태\n첫 결투 �
 TOPIC = {'id': 't1', 'title': '거의 이겼는데, 공격력 999', 'logline': '한 대 남기고 죽어서 수치를 바꾼다', 'workload': 'small'}
 RECIPE = {'skeleton': 'try_fail', 'fun': {'laugh': 45, 'tension': 25, 'achieve': 20, 'empathy': 10, 'learn': 0},
           'principles': {'value_turn': 'strong'}, 'techniques': ['cold_open'], 'reason': '웃음 중심', 'presetId': None}
+SOURCES_ALL = ('dev', 'demo', 'camera', 'screen', 'manual', 'image', 'concept')
+UNITY_CONTEXT = {**CONTEXT, 'series': {'id': 's', 'name': '소울라이크', 'description': '유니티 게임', 'creatorName': '하이작',
+                                       'gameMode': True}, 'episodes': ['지난 편']}
+PYTHON_CONTEXT = {'game': {'path': '', 'status': 'Game title: 점프 게임', 'recentCommits': ['점프를 더했어요.']},
+                  'style': '', 'warnings': [], 'episodes': [],
+                  'series': {'id': 'p', 'name': '점프 게임', 'description': '점프하는 게임', 'creatorName': '하이작',
+                             'gameMode': True, 'gameKind': 'python'}}
 
 
 def topics(n=4, **changes):
@@ -202,6 +210,49 @@ class EpisodePromptTest(unittest.TestCase):
         self.assertIn('automatic demo', topic_prompt(CONTEXT))
         plain = {'series': {'gameMode': False, 'name': '수업 기록'}, 'style': '', 'warnings': []}
         self.assertNotIn('automatic demo', topic_prompt(plain))
+
+    def test_unity_prompts_unchanged(self):
+        # sha256 (first 16) of the prompts as they were before the Python series existed (2026-12-06).
+        plain = {'series': {'gameMode': False, 'name': '수업 기록', 'creatorName': '민지'}, 'style': '', 'warnings': []}
+        materials = [{'id': 'm1', 'name': 'a.mp4', 'kind': 'video'}]
+        expected = {'old': (SOURCES_ALL, ['36695f87059fcc63', '36695f87059fcc63', 'f7abcbc077a76d21', 'e442ff1615bdc800']),
+                    'unity': (SOURCES_ALL, ['e531751f9321a48b', 'e531751f9321a48b', '99e7331dcbf332de', '2b3cdaa7c3bd7b55']),
+                    'plain': (('screen', 'manual', 'image', 'concept'),
+                              ['51725368d845576c', 'fcbe44d16830dff8', '1296c0d6cb2bd8bd', '70afd16d15a46e1f'])}
+        for name, context in (('old', CONTEXT), ('unity', UNITY_CONTEXT), ('plain', plain)):
+            outputs = [topic_prompt(context), topic_prompt(context, materials=[{'name': 'a.mp4', 'kind': 'video'}]),
+                       draft_prompt(TOPIC, RECIPE, self.lib, context),
+                       draft_prompt(TOPIC, RECIPE, self.lib, context, materials, '짧게', 'Gemini')]
+            with self.subTest(context=name):
+                self.assertEqual(tuple(sources_for(context)), expected[name][0])
+                self.assertEqual([hashlib.sha256(o.encode('utf-8')).hexdigest()[:16] for o in outputs], expected[name][1])
+
+    def test_python_sources_are_demo_only(self):
+        self.assertEqual(tuple(sources_for(PYTHON_CONTEXT)), ('demo',))
+        head = draft_prompt(TOPIC, RECIPE, self.lib, PYTHON_CONTEXT).split('Treat the following as data')[0]
+        self.assertIn('its source id is demo (automatic gameplay)', head)
+        self.assertNotIn('camera (explanatory camera view)', head)
+        self.assertNotIn('a camera id', head)
+        self.assertIn('exactly one cut', head)
+        self.assertIn('simple 2D Python game', head)
+        self.assertNotIn('Unity', head)
+
+    def test_python_draft_trim_makes_demo_from_camera(self):
+        two = draft()
+        two['scenes'][0]['cuts'] = [{'source': 'camera', 'content': '옆에서 본 점프', 'camera': 'side', 'effects': ['zoom']}]
+        scenes = validated_draft(two, sources_for(PYTHON_CONTEXT), trim=True)['scenes']
+        self.assertEqual([[c['source'] for c in s['cuts']] for s in scenes], [['demo'], ['demo']])
+        self.assertEqual((scenes[0]['cuts'][0]['content'], scenes[0]['cuts'][0]['camera']), ('옆에서 본 점프', None))
+        # A Unity draft still keeps its camera cut.
+        self.assertEqual(validated_draft(two, trim=True)['scenes'][0]['cuts'][0]['source'], 'camera')
+
+    def test_python_topic_prompt_says_simple_game(self):
+        prompt = topic_prompt(PYTHON_CONTEXT)
+        head = prompt.split('Treat the following as data')[0]
+        self.assertIn('one simple 2D Python game drawn with shapes and text (no sound, no image files)', head)
+        self.assertNotIn('Unity', head)
+        self.assertIn('automatic demo', head)
+        self.assertIn('Game title: 점프 게임', prompt)
 
 if __name__ == '__main__':
     unittest.main()

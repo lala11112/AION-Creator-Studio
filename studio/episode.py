@@ -8,9 +8,11 @@ from .episode_prompts import (draft_prompt, game_mode, recipe_prompt, sources_fo
                               validated_recipe_suggestion, validated_topics)
 from .capture import unity_project_open, unity_root
 from .materials import for_prompt
-from .production import build_board, needs_game, process_running, readiness
+from .production import build_board, needs_game, process_running, python_readiness, readiness
+from .pygame_game import game_folder, game_title, read_game, summaries
 from .recipe import default_recipe, load_library, validate_recipe
 from .series import describe, series_context
+from .series_store import game_kind
 from .store import DEFAULT_EPISODE, DEFAULT_SCENE, Conflict, Invalid, now, uid
 
 JOBS = ('topic-suggest', 'recipe-suggest', 'episode-draft')
@@ -91,13 +93,24 @@ class EpisodeService:
         if series is None:
             settings = self.studio.settings
             return series_context(settings.get('gameProjectPath'), settings.get('styleDocPath'))
-        return describe(series, self.studio.materials.summary(series), self._episodes(series, (project or {}).get('id')))
+        context = describe(series, self.studio.materials.summary(series), self._episodes(series, (project or {}).get('id')))
+        if game_kind(series) == 'python':
+            # The game is one file the AI writes: its title and the changes earlier scenes made stand for the status.
+            folder = game_folder(self.studio.root, series['id'])
+            title = game_title(read_game(folder))
+            context['game'] = {'path': '', 'status': f'Game title: {title}' if title else 'No game file yet: the first scene writes it.',
+                               'recentCommits': summaries(folder)}
+        return context
 
     def production(self, project_id):
         project = self.studio.store.get(project_id)
         if not episode_of(project)['confirmedAt']:
             raise Invalid('대본·화면을 확정하면 제작 보드가 열려요.')
         series = self.studio.series.of_project(project)
+        if game_kind(series) == 'python':
+            return {'board': build_board(project, self.studio.creator_of(project)), 'readiness': python_readiness(self.studio),
+                    'gameMode': True, 'gameKind': 'python', 'materials': self.studio.materials.summary(series),
+                    'job': self.studio.build.active_job(project_id)}
         game = self.studio.series_setting(project, 'gameProjectPath')
         rows = []
         # Readiness of Unity, OBS, Claude Code and git only matters to a series built around a game.

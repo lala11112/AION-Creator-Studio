@@ -6,6 +6,8 @@ Nothing here is required: a series without a game project or a style guide simpl
 import subprocess
 from pathlib import Path
 
+from .series_store import game_kind
+
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
@@ -57,7 +59,8 @@ def describe(series, materials=None, episodes=(), limit=6000):
     """Everything the series screen and the AI prompts know about one series."""
     context = series_context(series.get('gameProjectPath'), series.get('styleDocPath'), limit)
     context['series'] = {key: series.get(key) or '' for key in ('id', 'name', 'description', 'creatorName')}
-    context['series']['gameMode'] = bool(series.get('gameProjectPath'))
+    context['series']['gameKind'] = game_kind(series)
+    context['series']['gameMode'] = bool(series.get('gameProjectPath')) or context['series']['gameKind'] == 'python'
     context['materials'] = materials or {'path': '', 'connected': False, 'available': False, 'total': 0}
     if context['materials'].get('error'):
         context['warnings'].append(context['materials']['error'])

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio.series_store import LEGACY_NAME, SeriesStore
+from studio.series_store import GAME_KINDS, LEGACY_NAME, SeriesStore, game_kind
 from studio.store import Invalid
 
 
@@ -66,6 +66,36 @@ class SeriesStoreTest(unittest.TestCase):
             with self.assertRaises(Invalid, msg=values):
                 store.create(values)
         self.assertEqual(len(store.state()['items']), 1)
+
+    def test_game_kind_reads_old_series(self):
+        self.assertEqual(game_kind({'name': '옛', 'gameProjectPath': 'C:/Haijak/Game'}), 'unity')
+        self.assertEqual(game_kind({'name': '옛', 'gameProjectPath': ''}), '')
+        self.assertEqual(game_kind({'name': '옛'}), '')
+        self.assertEqual(game_kind(None), '')
+        store = SeriesStore(self.root)
+        series = store.create({'name': '점프', 'gameKind': 'python'})
+        self.assertEqual(game_kind(store.get(series['id'])), 'python')
+        self.assertEqual(GAME_KINDS, ('', 'python', 'unity'))
+
+    def test_python_clears_unity_fields(self):
+        store = SeriesStore(self.root, {'gameProjectPath': 'C:/Haijak/Game', 'obsScene': 'AION 개발 녹화'})
+        series = store.active()
+        updated = store.update(series['id'], {'gameKind': 'python'})
+        self.assertEqual((updated['gameKind'], updated['gameProjectPath'], updated['obsScene']), ('python', '', ''))
+        self.assertEqual(updated['styleDocPath'], series['styleDocPath'])
+        self.assertEqual(game_kind(updated), 'python')
+        made = store.create({'name': '새 게임', 'gameKind': 'python', 'gameProjectPath': 'C:/g', 'obsScene': 'x'})
+        self.assertEqual((made['gameProjectPath'], made['obsScene']), ('', ''))
+        back = store.update(made['id'], {'gameKind': 'unity', 'gameProjectPath': 'C:/g'})
+        self.assertEqual(game_kind(back), 'unity')
+
+    def test_bad_game_kind_refused(self):
+        store = SeriesStore(self.root)
+        for kind in ('godot', 3, None, 'Python'):
+            with self.assertRaises(Invalid, msg=kind) as caught:
+                store.create({'name': '이상한', 'gameKind': kind})
+            self.assertEqual(str(caught.exception), '시리즈 종류를 확인해 주세요.')
+        self.assertEqual(store.state()['items'], [])
 
     def test_a_damaged_file_is_kept_aside(self):
         store = SeriesStore(self.root)

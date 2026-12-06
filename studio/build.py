@@ -20,7 +20,12 @@ from .capture import (FPS, SCENE_CLIP_SECONDS, register_capture, submit_capture,
 from .episode import episode_of, refuse_while_drafting
 from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
 from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
+from .pygame_game import (FAILED, add_summary, change_id, check_game, drop_summary, film_game, game_folder, keep_version,
+                          read_game, restore_version, summaries, write_game)
+from .pygame_prompts import game_prompt, scene_payload, validated_game
+from .pygame_safety import check_source
 from .series import series_context
+from .series_store import game_kind
 from .store import Invalid, atomic_json, now
 from .subscriptions import CLAUDE_EXE
 from .workorder import work_order
@@ -34,6 +39,8 @@ OPEN_STATES = ('waiting', 'running', 'interrupted', 'needs_check')
 AGENT_TIMEOUT = 2400
 TESTS_TIMEOUT = 1200
 CAPTURE_TIMEOUT = 300
+GAME_AI_TIMEOUT = 600   # one game.py answer of a Python series
+RUN_DETAIL = 1500       # characters of the runner's detail passed back to the game AI
 
 
 def needs_build(scene):
@@ -79,6 +86,8 @@ class BuildTools:
     editor_minimized: Callable = field(default=lambda game: unity_window_minimized(unity_root(game)))
     claude_ready: Callable = field(default=lambda: CLAUDE_EXE.is_file())
     mcp_config: Callable = field(default=lambda game: unity_mcp_config(unity_root(game)))
+    py_check: Callable = check_game
+    py_film: Callable = film_game
 
 
 class BuildService:
@@ -121,7 +130,13 @@ class BuildService:
                 (_use_clip if footage == 'use' else _drop_clip)(project, scene_id)
         return self.studio.store.mutate(project_id, apply)
 
+    def _python(self, project_id):
+        """A Python series' episode takes its own path (decision 8); every other line of this file is the Unity path."""
+        return game_kind(self.studio.series.of_project(self.studio.store.get(project_id))) == 'python'
+
     def start(self, project_id, data):
+        if self._python(project_id):
+            return self._start_python(project_id)
         project = self.studio.store.get(project_id)
         if not episode_of(project)['confirmedAt']:
             raise Invalid('대본·화면을 확정해야 제작을 시작할 수 있어요.')
@@ -305,6 +320,8 @@ class BuildService:
     def reshoot(self, project_id, data):
         """Film a scene's clip again while it waits for the answer: no AI, no tests, no commit. Only whether the
         game's own text is in the picture changes, and the clip in place stays until the new one is complete."""
+        if self._python(project_id):
+            return self._reshoot_python(project_id, data)
         data = data if isinstance(data, dict) else {}
         scene_id, show_ui = data.get('sceneId'), data.get('showUi') is True
         if self._busy():
@@ -333,6 +350,8 @@ class BuildService:
         return self.studio.jobs.submit('production-reshoot', run, project_id, 'game')
 
     def decide(self, project_id, data):
+        if self._python(project_id):
+            return self._decide_python(project_id, data)
         scene_id, decision, note = data.get('sceneId'), data.get('decision'), data.get('note') or ''
         if decision not in DECISIONS:
             raise Invalid('이대로 쓰기·다시 만들기·되돌리기 중에서 골라 주세요.')
@@ -368,3 +387,203 @@ class BuildService:
             return self._put(project_id, scene_id, footage='drop', status='waiting', commit=None, revertCommit=undo,
                              clip=None, note=note.strip())
         return self._put(project_id, scene_id, footage='drop', status='reverted', commit=None, revertCommit=undo, clip=None)
+
+    # The Python series (design 7.5): the chosen AI writes the whole game.py, the runner checks and films it. Kept
+    # versions take the place of git: 'version' is the file kept before the scene, 'commit' the file's change id.
+
+    def _game_folder(self, project):
+        return game_folder(self.studio.root, self.studio.series.of_project(project)['id'])
+
+    def _start_python(self, project_id):
+        project = self.studio.store.get(project_id)
+        if not episode_of(project)['confirmedAt']:
+            raise Invalid('대본·화면을 확정해야 제작을 시작할 수 있어요.')
+        if self._busy():
+            raise Invalid('제작이 이미 진행 중이에요. 다른 편의 제작이라도 끝난 뒤에 시작해 주세요.')
+        refuse_while_drafting(self.studio.jobs, project_id)
+        folder = self._game_folder(project)
+        current = {s['id'] for s in project['scenes']}
+        records = {sid: r for sid, r in production_of(project)['scenes'].items() if sid in current}
+        for scene_id, record in records.items():
+            if record.get('status') != 'running':
+                continue
+            # The app closed mid-scene: the game goes back to the file kept before the scene, unless a change made
+            # after this scene's own (another id) is in the file now. An unchecked file (no id yet) also goes back.
+            if 'version' in record and record.get('commit') in (None, change_id(folder)):
+                try:
+                    restore_version(folder, record['version'])
+                    drop_summary(folder, f'{project_id}/{scene_id}')
+                except (Invalid, OSError):
+                    pass  # the kept file is gone: the scene is still shown as interrupted and built again
+            self._put(project_id, scene_id, status='interrupted')
+            record['status'] = 'interrupted'
+        if any(r.get('status') == 'preview' for r in records.values()):
+            raise Invalid('장면 영상을 먼저 확인해 주세요. [이대로 쓰고 다음 장면]·[다시 만들기]·[되돌리기] 중 하나를 골라요.')
+        ids = [s['id'] for s in project['scenes']
+               if needs_build(s) and records.get(s['id'], {}).get('status', 'waiting') in OPEN_STATES]
+        if not ids:
+            raise Invalid('AI가 고칠 장면이 남아 있지 않아요.')
+        chosen = ai_router.choose(self.studio, 'game')  # no AI, or one found logged out: refused (AIError)
+
+        def run(progress, cancel):
+            built = 0
+            for scene_id in ids:
+                self.studio.check_cancel(cancel)
+                built += 1
+                if self._build_python(project_id, scene_id, folder, chosen, progress, cancel) != 'done':
+                    break
+            return {'scenes': built}
+
+        return self.studio.jobs.submit('production-start', run, project_id, 'game')
+
+    def _build_python(self, project_id, scene_id, folder, chosen, progress, cancel):
+        project = self.studio.store.get(project_id)
+        index, scene = next((i, s) for i, s in enumerate(project['scenes']) if s['id'] == scene_id)
+        label = f'장면 {index + 1}'
+        note = production_of(project)['scenes'].get(scene_id, {}).get('note') or ''
+        seconds = self.studio.assembly.capture_seconds(project, scene_id)
+        version = keep_version(folder)
+        self._put(project_id, scene_id, status='running', version=version, commit=None, attempts=0, error=None, detail=None,
+                  summary=None, previewAssetId=None, previewError=None, clip=None, startedAt=now(), finishedAt=None)
+        series = self.studio.series.of_project(project) or {}
+        payload = scene_payload(project, scene_id, seconds)
+        asked = {**payload, 'creatorWish': note} if note else payload
+        code, failure, game = read_game(folder), '', None
+        try:
+            for attempt in (1, 2):
+                self._put(project_id, scene_id, attempts=attempt)
+                progress(.3, f'{label} · {chosen["label"]}가 게임을 만드는 중…')
+                prompt = game_prompt(series=series, scene=asked, seconds=seconds, code=code, summaries=summaries(folder),
+                                     failure=failure)
+                text = ai_router.run(self.studio, 'game', prompt, output='text', cancel=cancel, timeout=GAME_AI_TIMEOUT,
+                                     progress=lambda _, message: progress(.3, f'{label} · {message}'))
+                try:
+                    game = validated_game(text, f'{label}: {scene.get("title", "")}')
+                except Invalid as exc:
+                    failure, game = str(exc), None
+                    continue
+                code = game['code']  # a failed file is what the second try starts from
+                reasons = check_source(code)
+                if reasons:  # never written: the refused code does not reach the game folder
+                    failure, game = 'The safety check refused the code, so it was not run:\n' + '\n'.join(reasons), None
+                    continue
+                write_game(folder, code)
+                progress(.6, '게임을 돌려 보는 중…')
+                result = self.tools.py_check(folder, payload, seconds, seed=index + 1, cancel=cancel)
+                self.studio.check_cancel(cancel)
+                if result.get('ok'):
+                    break
+                failure, game = run_failure(result), None
+            if game is None:
+                raise RuntimeError(failure)
+        except Exception as exc:  # an AI error, two failed tries, a cancel: the file kept before the scene comes back
+            detail = str(exc)
+            try:
+                restore_version(folder, version)
+            except (Invalid, OSError) as restore_error:
+                detail += f'\n(The game file kept before this scene could not be put back: {restore_error})'
+            self._put(project_id, scene_id, status='needs_check', error=FAILED, detail=detail, finishedAt=now())
+            return 'needs_check'
+        commit = change_id(folder)
+        add_summary(folder, f'{project_id}/{scene_id}', game['summary'])
+        # Saved before the clip, so an app closed while filming still knows what to undo.
+        self._put(project_id, scene_id, commit=commit, summary=game['summary'])
+        stop = self.settings.get('previewCheck', True)
+        fields = {'commit': commit, 'summary': game['summary'], 'demoSeconds': seconds, 'note': None,
+                  'status': 'preview' if stop else 'done'}
+        progress(.8, '찍는 중…')
+        try:
+            fields.update(self._film_python(project_id, project, folder, index, payload, seconds, cancel))
+        except (Invalid, RuntimeError, OSError) as exc:
+            fields.update(previewError=FAILED, detail=str(exc))  # the scene stands; it can still be accepted or undone
+        self._put(project_id, scene_id, footage=None if stop else 'use', **fields, finishedAt=now())
+        return fields['status']
+
+    def _film_python(self, project_id, project, folder, index, payload, seconds, cancel):
+        """The scene clip: the runner films the game's demo frame by frame, so it is the same on any PC."""
+        out = self._media_root(project) / 'Sources' / f'{datetime.now():%Y-%m-%d}-aion-{project_id[:8]}'
+        output = out / f'scene-{index + 1}-preview-{datetime.now():%H%M%S}.mp4'
+        result = self.tools.py_film(folder, output, self.studio.media.ffmpeg, scene=payload, seconds=seconds, seed=index + 1,
+                                    cancel=cancel)
+        if not result.get('ok'):
+            raise RuntimeError(run_failure(result))
+        asset = register_capture(self.studio.store, project_id, result)
+        # The result's seconds is the runner's wall-clock time; the clip's length is its frame count.
+        return {'previewAssetId': asset['id'], 'previewError': None, 'showUi': True,
+                'clip': {'path': result['output'], 'seconds': (result.get('frames') or 0) / FPS or float(seconds),
+                         'demoRan': True, 'uiHidden': False, 'demoMenu': ''}}
+
+    def _reshoot_python(self, project_id, data):
+        """Film a waiting scene's clip again: no AI, the same file and scene give the same clip."""
+        data = data if isinstance(data, dict) else {}
+        scene_id = data.get('sceneId')
+        if self._busy():
+            raise Invalid('제작이나 촬영이 진행 중이에요. 끝난 뒤에 다시 찍어 주세요.')
+        refuse_while_drafting(self.studio.jobs, project_id)
+        project = self.studio.store.get(project_id)
+        index = next((i for i, s in enumerate(project['scenes']) if s['id'] == scene_id), None)
+        record = production_of(project)['scenes'].get(scene_id) if index is not None else None
+        if not record:
+            raise Invalid('장면을 찾지 못했어요.')
+        if record.get('status') != 'preview':
+            raise Invalid('확인을 기다리는 장면만 다시 찍을 수 있어요.')
+        folder = self._game_folder(project)
+        seconds = record.get('demoSeconds') or SCENE_CLIP_SECONDS
+        payload = scene_payload(project, scene_id, seconds)
+
+        def run(progress, cancel):
+            progress(.2, f'장면 {index + 1} · 장면 영상을 다시 찍어요')
+            self._put(project_id, scene_id, **self._film_python(project_id, project, folder, index, payload, seconds, cancel))
+            return {'sceneId': scene_id}
+
+        return self.studio.jobs.submit('production-reshoot', run, project_id, 'game')
+
+    def _decide_python(self, project_id, data):
+        scene_id, decision, note = data.get('sceneId'), data.get('decision'), data.get('note') or ''
+        if decision not in DECISIONS:
+            raise Invalid('이대로 쓰기·다시 만들기·되돌리기 중에서 골라 주세요.')
+        if not isinstance(note, str) or len(note) > 300:
+            raise Invalid('다시 만들기 요청은 300자 안으로 써 주세요.')
+        if self._busy():
+            raise Invalid('제작이 진행 중이에요. 끝난 뒤에 정해 주세요.')
+        project = self.studio.store.get(project_id)
+        record = production_of(project)['scenes'].get(scene_id)
+        if not record:
+            raise Invalid('장면을 찾지 못했어요.')
+        if decision == 'accept':
+            if record.get('status') != 'preview':
+                raise Invalid('확인을 기다리는 장면만 받아들일 수 있어요.')
+            accepted = self._put(project_id, scene_id, footage='use', status='done')
+            # A Python game has no text layer to hide, so every accepted clip goes up on the home TV (a copy).
+            clip, series = record.get('clip') or {}, self.studio.series.of_project(project)
+            if series and clip.get('path'):
+                self.studio.home.adopt(series['id'], clip['path'], '')
+            return accepted
+        if record.get('status') not in ('preview', 'done', 'needs_check'):
+            raise Invalid('이 장면은 지금 되돌릴 수 없어요.')
+        if record.get('commit'):
+            folder = self._game_folder(project)
+            # Later scenes build on this one, so only the latest change can be undone cleanly.
+            if change_id(folder) != record['commit']:
+                raise Invalid('뒤 장면이 이미 게임을 바꿨어요. 가장 최근 장면부터 되돌려 주세요.')
+            restore_version(folder, record.get('version'))
+            drop_summary(folder, f'{project_id}/{scene_id}')
+        if decision == 'redo':
+            return self._put(project_id, scene_id, footage='drop', status='waiting', commit=None, clip=None, note=note.strip())
+        return self._put(project_id, scene_id, footage='drop', status='reverted', commit=None, clip=None)
+
+
+RUN_ERRORS = {'crashed': 'The game raised an error while it ran.', 'still': 'The picture stood still.',
+              'contract': 'The game does not keep the shape of game.py.', 'refused': 'The safety check refused the code.',
+              'timeout': 'The run did not finish in time; look for an endless loop.',
+              'cancelled': 'The run was cancelled.', 'ffmpeg': 'The video could not be written.'}
+
+
+def run_failure(result):
+    """The runner's failure in English for the game AI (and the scene's detail): kind, still seconds, the detail."""
+    error = result.get('error') or 'failed'
+    text = RUN_ERRORS.get(error, f'The run failed ({error}).')
+    if result.get('still'):
+        text += ' Still seconds: ' + ', '.join(str(s) for s in result['still']) + '.'
+    detail = (result.get('detail') or '').strip()
+    return text + ('\n' + detail[-RUN_DETAIL:] if detail else '')

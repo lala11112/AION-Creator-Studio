@@ -6,6 +6,8 @@ the creator's to record on any computer; each gets a shot-list code (S2-C1) to n
 import re
 import subprocess
 
+from . import ai_router
+from .ai import AIError
 from .materials import cut_code
 from .store import GAME_SOURCES
 
@@ -72,6 +74,15 @@ def process_running(name):
     except (OSError, subprocess.TimeoutExpired):
         return False
     return name.lower().encode('ascii') in (done.stdout or b'').lower()
+
+
+def python_readiness(studio):
+    """A Python series needs only its game AI: no Unity, OBS or git."""
+    try:
+        label = ai_router.choose(studio, 'game')['label']
+    except AIError as exc:
+        return [{'id': 'ai', 'ok': False, 'message': str(exc)}]
+    return [{'id': 'ai', 'ok': True, 'message': f'{label}가 준비돼 있어요. 게임은 {label}가 만들어요.'}]
 
 
 def readiness(ai_row, unity_running, obs_running, context):

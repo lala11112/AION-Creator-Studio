@@ -23,6 +23,16 @@ DEFAULT_CREATOR = '하이작'
 LEGACY_NAME = '소울라이크 시리즈'
 LEGACY_DESCRIPTION = '하이작이 AI와 함께 유니티 소울라이크 게임 하나를 만들어 가는 과정을 담는 시리즈예요.'
 LEGACY_KEYS = ('gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene')
+# '' no game, 'python' a simple game the AI writes as one file, 'unity' a connected Unity project.
+GAME_KINDS = ('', 'python', 'unity')
+
+
+def game_kind(series):
+    """A series with a game folder is a Unity series (also one from before gameKind existed)."""
+    series = series or {}
+    if series.get('gameProjectPath'):
+        return 'unity'
+    return 'python' if series.get('gameKind') == 'python' else ''
 
 
 def clean_series(values, base=None):
@@ -37,6 +47,13 @@ def clean_series(values, base=None):
         if not isinstance(value, str) or len(value.strip()) > limit:
             raise Invalid(f'{LABELS[key]}은(는) {limit}자 안으로 써 주세요.')
         series[key] = value.strip()
+    if 'gameKind' in values:
+        if not isinstance(values['gameKind'], str) or values['gameKind'] not in GAME_KINDS:
+            raise Invalid('시리즈 종류를 확인해 주세요.')
+        series['gameKind'] = values['gameKind']
+    if series.get('gameKind') == 'python':
+        # As when the Unity box is unticked: no folder, no OBS scene. The game files and episodes stay.
+        series.update(gameProjectPath='', obsScene='')
     if not series.get('name'):
         raise Invalid('시리즈 이름을 써 주세요.')
     series['creatorName'] = series.get('creatorName') or DEFAULT_CREATOR
