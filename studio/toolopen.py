@@ -18,6 +18,7 @@ from .store import Invalid
 TOOLS = ('unity', 'obs')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 LAUNCH_TIMEOUT = 20   # seconds the launcher may take to start the tool and answer with its id
+APP = Path(__file__).resolve().parents[1]   # the folder that holds the studio package (as pygame_game.APP)
 VERSION = re.compile(r'[0-9A-Za-z._-]{1,40}')  # an editor version is a folder name: never a path
 NO_GAME = '시리즈 설정에서 게임 프로젝트 폴더를 지정해 주세요.'
 NO_VERSION = '게임 프로젝트의 유니티 버전을 읽지 못했어요. 유니티 허브에서 프로젝트를 열어 주세요.'
@@ -107,8 +108,14 @@ def launcher_command(args, cwd=None):
     return [*head, cwd or '', *[str(a) for a in args]]
 
 
-def _run_launcher(command):
-    return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=LAUNCH_TIMEOUT,
+def launcher_folder():
+    """The launcher's own working folder: from source `-m studio.toolstart` finds the package only in the app folder
+    (the unpackaged desktop app starts the engine in .venv\\Scripts). The packaged launcher is the exe: no folder needed."""
+    return None if getattr(sys, 'frozen', False) else str(APP)
+
+
+def _run_launcher(command, cwd=None):
+    return subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=LAUNCH_TIMEOUT,
                           creationflags=NO_WINDOW)
 
 
@@ -128,7 +135,7 @@ def start_detached(args, cwd=None, run=None, lookup=None):
     `taskkill /T` on the engine leaves it running). Raises OSError when it could not be started, as Popen does."""
     args = [str(a) for a in args]
     try:
-        done = (run or _run_launcher)(launcher_command(args, cwd))
+        done = (run or _run_launcher)(launcher_command(args, cwd), launcher_folder())  # cwd stays the tool's own
     except subprocess.TimeoutExpired as exc:
         raise OSError(f'{Path(args[0]).name}: no answer from the launcher') from exc
     reason = (done.stderr or b'').decode('utf-8', 'replace').strip()

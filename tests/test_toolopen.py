@@ -114,8 +114,8 @@ class LauncherTest(unittest.TestCase):
     def runner(self, returncode=0, stdout=b'4321\r\n', stderr=b''):
         calls = []
 
-        def run(command):
-            calls.append(command)
+        def run(command, cwd=None):
+            calls.append((command, cwd))
             return subprocess.CompletedProcess(command, returncode, stdout, stderr)
         return run, calls
 
@@ -130,10 +130,20 @@ class LauncherTest(unittest.TestCase):
     def test_start_detached_runs_the_launcher_and_reads_the_id(self):
         run, calls = self.runner()
         exe = Path(r'C:\Program Files\obs-studio\bin\64bit\obs64.exe')
-        started = toolopen.start_detached([exe, '--arg with space'], cwd=str(exe.parent), run=run, lookup=lambda pid: None)
-        self.assertEqual(calls, [toolopen.launcher_command([str(exe), '--arg with space'], str(exe.parent))])
-        self.assertEqual(calls[0][-3:], [str(exe.parent), str(exe), '--arg with space'])
+        with mock.patch.object(sys, 'frozen', False, create=True):
+            started = toolopen.start_detached([exe, '--arg with space'], cwd=str(exe.parent), run=run, lookup=lambda pid: None)
+        command, folder = calls[0]
+        self.assertEqual(command, toolopen.launcher_command([str(exe), '--arg with space'], str(exe.parent)))
+        self.assertEqual(command[-3:], [str(exe.parent), str(exe), '--arg with space'])   # the tool's own folder, untouched
         self.assertEqual(started.pid, 4321)
+        # From source, `-m studio.toolstart` must find the studio package: the launcher itself runs in the app folder
+        # (the unpackaged desktop app starts the engine in .venv\Scripts).
+        app = Path(toolopen.__file__).resolve().parents[1]
+        self.assertTrue((app / 'studio' / 'toolstart.py').is_file())
+        self.assertEqual(folder, str(app))
+        with mock.patch.object(sys, 'frozen', True, create=True):
+            toolopen.start_detached([exe], run=run, lookup=lambda pid: None)
+        self.assertIsNone(calls[1][1])          # the packaged launcher is the exe itself: any folder works
 
     def test_start_detached_fails_as_oserror(self):
         for returncode, stdout in ((1, b''), (0, b''), (0, b'not a number\n'), (0, b'0\n')):
@@ -142,7 +152,7 @@ class LauncherTest(unittest.TestCase):
                 with self.assertRaises(OSError):
                     toolopen.start_detached(['C:/nothing.exe'], run=run)
 
-        def slow(command):
+        def slow(command, cwd=None):
             raise subprocess.TimeoutExpired(command, toolopen.LAUNCH_TIMEOUT)
         with self.assertRaises(OSError):
             toolopen.start_detached(['C:/nothing.exe'], run=slow)
@@ -161,13 +171,18 @@ class LauncherTest(unittest.TestCase):
         # The only real program here is this interpreter: the launcher, and a target that sleeps 4 s and ends by itself.
         launchers = []
 
-        def run(command):
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       creationflags=toolopen.NO_WINDOW)
+        def run(command, cwd=None):
+            process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, creationflags=toolopen.NO_WINDOW)
             launchers.append(process.pid)
             out, err = process.communicate(timeout=toolopen.LAUNCH_TIMEOUT)
             return subprocess.CompletedProcess(command, process.returncode, out, err)
 
+        # Run from a folder without the studio package, as the unpackaged desktop engine does (.venv\Scripts).
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(elsewhere.name)
         began = time.monotonic()
         started = toolopen.start_detached([sys.executable, '-c', 'import time; time.sleep(4)'], run=run)
         self.assertLess(time.monotonic() - began, 3)            # the target did not keep the launcher's pipe open
