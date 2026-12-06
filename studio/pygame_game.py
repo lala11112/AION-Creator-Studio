@@ -224,9 +224,14 @@ def film_game(folder, output, ffmpeg, scene=None, seconds=8, seed=0, cancel=None
     return result
 
 
+_last_play = None  # the last play's scene file: nothing waits for a play window to close
+
+
 def play_game(folder, scene=None, seed=0, headless_frames=None):
-    # The scene file stays: nothing waits for the play window to close (it is a small file in the game's .runner).
-    args, _ = _args('play', folder, scene, PLAY_LIMIT, seed)
+    # Only one play window runs at a time (home.play's lock), so the last play's scene file can go now.
+    global _last_play
+    _drop_scene(_last_play)
+    args, _last_play = _args('play', folder, scene, PLAY_LIMIT, seed)
     if headless_frames is not None:
         args += ['--frames', str(int(headless_frames))]
         return _start(args, True, subprocess.DEVNULL)  # the caller reads the result line on stdout

@@ -478,19 +478,21 @@ class BuildService:
             if game is None:
                 raise RuntimeError(failure)
         except Exception as exc:  # an AI error, two failed tries, a cancel: the file kept before the scene comes back
-            detail = str(exc)
+            restore_note = None  # kept in detail whatever stopped the scene: the file may not be the one kept before it
             try:
                 restore_version(folder, version)
             except (Invalid, OSError) as restore_error:
-                detail += f'\n(The game file kept before this scene could not be put back: {restore_error})'
+                restore_note = f'(The game file kept before this scene could not be put back: {restore_error})'
+            detail = str(exc) + (f'\n{restore_note}' if restore_note else '')
             if cancel.is_set() or (isinstance(exc, AIError) and exc.code == 'cancelled'):
                 # The user's ■ 멈추기: no error to show; the job runner records the job as cancelled.
-                self._put(project_id, scene_id, status='interrupted', error=None, detail=None, errorCode=None, finishedAt=now())
+                self._put(project_id, scene_id, status='interrupted', error=None, detail=restore_note, errorCode=None,
+                          finishedAt=now())
                 raise
             if isinstance(exc, AIError):  # logged out, a usage limit, a rejected model...: the AI's own sentence
                 error = f'게임이 길어져서 {chosen["label"]}로는 더 만들 수 없어요. 설정에서 게임 만들기 AI를 바꿔 주세요.' \
                     if exc.code == 'too_long' else str(exc)
-                self._put(project_id, scene_id, status='needs_check', error=error, errorCode=exc.code, detail=None,
+                self._put(project_id, scene_id, status='needs_check', error=error, errorCode=exc.code, detail=restore_note,
                           finishedAt=now())
                 return 'needs_check'
             self._put(project_id, scene_id, status='needs_check', error=FAILED, detail=detail, errorCode=None, finishedAt=now())

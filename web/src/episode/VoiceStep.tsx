@@ -259,7 +259,6 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                   <>
                     <span className="ep-muted">TTS를 만들려면 fal.ai 키가 필요해요.</span>
                     <button className="ep-link" onClick={() => context.openSettings(reloadQuote)}>설정에서 키 넣기</button>
-                    {offerPcVoice(quote) && <button className="ep-link" onClick={() => void switchToPcVoice()}>무료 PC 목소리로 바꾸기</button>}
                   </>
                 ) : askedAt !== null ? (
                   <>
@@ -268,6 +267,9 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
                   </>
                 ) : (
                   <button key="ask" className="ep-btn big cta" disabled={!!job.busy} onClick={() => setAskedAt(Date.now())}>{job.busy ? "만드는 중…" : "TTS 만들기"}</button>
+                )}
+                {offerPcVoice(quote, { busy: !!job.busy, confirming: askedAt !== null }) && (
+                  <button className="ep-link" onClick={() => void switchToPcVoice()}>무료 PC 목소리로 바꾸기</button>
                 )}
               </div>
             </>

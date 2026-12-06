@@ -336,6 +336,17 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(result['ok'], result)
         self.assertEqual(list((game / '.runner').glob('scene*.json')), [])
 
+    def test_a_new_play_removes_the_last_play_scene_file(self):
+        # F6 follow-up: one play window at a time (home.play's lock), so the next play clears the last one's file.
+        with mock.patch.object(pygame_game.subprocess, 'Popen') as popen:
+            play_game(self.root, scene={'number': 1})
+            first = Path(popen.call_args.args[0][popen.call_args.args[0].index('--scene') + 1])
+            self.assertTrue(first.is_file())
+            play_game(self.root, scene={'number': 2})
+            second = Path(popen.call_args.args[0][popen.call_args.args[0].index('--scene') + 1])
+        self.assertFalse(first.exists())
+        self.assertEqual(json.loads(second.read_text(encoding='utf-8'))['number'], 2)
+
     def test_play_window_has_no_unread_pipe(self):
         # F9: nobody reads the play window's output; a game printing every frame would fill the pipe and freeze.
         with mock.patch.object(pygame_game.subprocess, 'Popen') as popen:

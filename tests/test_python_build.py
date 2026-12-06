@@ -211,6 +211,15 @@ class PythonBuildTest(unittest.TestCase):
                          ('needs_check', 'Gemini: Gemini가 연결돼 있지 않아요. 설정에서 쓸 AI를 골라 주세요.', 'ai_not_connected', None))
         self.assertEqual(read_game(self.folder), code(0))
 
+    def test_failed_restore_after_an_ai_error_is_kept_in_detail(self):
+        write_game(self.folder, code(0))
+        self.answers = [AIError('사용 한도에 닿았어요.', code='failed')]
+        with mock.patch.object(build_module, 'restore_version', side_effect=OSError('disk is locked')):
+            self.run_job(self.service.start(self.pid, {}))
+        record = self.record(0)
+        self.assertEqual((record['error'], record['errorCode']), ('Gemini: 사용 한도에 닿았어요.', 'failed'))
+        self.assertEqual(record['detail'], '(The game file kept before this scene could not be put back: disk is locked)')
+
     def test_cancel_leaves_interrupted_without_error(self):
         write_game(self.folder, code(0))
 

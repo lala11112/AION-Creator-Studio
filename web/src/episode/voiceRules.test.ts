@@ -120,11 +120,22 @@ describe("voiceRules", () => {
       .toEqual({ label: "PC 목소리로 만들기", note: problem, disabled: true });
   });
 
-  it("offers the free PC voice only to a paid model without a fal key", () => {
-    expect(offerPcVoice({ local: false, falConnected: false })).toBe(true);
-    expect(offerPcVoice({ local: false, falConnected: true })).toBe(false);
-    expect(offerPcVoice({ local: true, falConnected: false })).toBe(false);
-    expect(offerPcVoice({ falConnected: false })).toBe(true);       // a quote from before the PC voice existed
+  it("offers the free PC voice on every resting paid card (F12)", () => {
+    const paid = { local: false, falConnected: true, missingVoices: [] as string[], pending: 0, uncertain: 0, failed: 0 };
+    const rest = { busy: false, confirming: false };
+    const missing = { ...paid, missingVoices: ["Claude", "하이작"] };
+    const noFal = { ...paid, falConnected: false };
+    const failed = { ...paid, failed: 2 };
+    expect(offerPcVoice(paid, rest)).toBe(true);                                        // quote ready
+    expect(offerPcVoice(missing, rest)).toBe(true);                                     // voice names missing
+    expect(offerPcVoice(noFal, rest)).toBe(true);                                       // fal not connected
+    expect(offerPcVoice(failed, rest)).toBe(true);                                      // after a paid failure
+    expect(offerPcVoice({ ...paid, local: undefined }, rest)).toBe(true);                // a quote from before the PC voice
+    expect(offerPcVoice(paid, { ...rest, busy: true })).toBe(false);                     // a job is running
+    expect(offerPcVoice({ ...paid, local: true }, rest)).toBe(false);                    // the PC voice is chosen already
+    expect(offerPcVoice(paid, { ...rest, confirming: true })).toBe(false);               // the pay button is armed
+    expect(offerPcVoice({ ...paid, pending: 1 }, rest)).toBe(false);                     // paid results still owed
+    expect(offerPcVoice({ ...paid, uncertain: 1 }, rest)).toBe(false);
     expect(PC_VOICE).toBe("pc-voice");
   });
 

@@ -65,5 +65,9 @@ export function ttsAction(quote: Pick<TtsQuote, "local" | "localReady" | "localP
 /** Settings show the per-speaker voice names only for a paid model; with the PC voice they stay saved, unseen. */
 export const asksVoiceNames = (ttsModel: string) => ttsModel !== PC_VOICE;
 
-/** A paid model without a fal key: the quiet way to switch to the free PC voice instead. */
-export const offerPcVoice = (quote: Pick<TtsQuote, "local" | "falConnected">) => !quote.local && !quote.falConnected;
+/** The quiet way to switch to the free PC voice: on every resting paid card (ready, voice names missing, no fal key,
+ *  after a failure). Not while a job runs or the pay button is armed, not while paid results are still owed or
+ *  uncertain, and not when the PC voice is chosen already. Whether Windows has a Korean voice is said by the card the
+ *  switch lands on. */
+export const offerPcVoice = (quote: Pick<TtsQuote, "local" | "pending" | "uncertain">, state: { busy: boolean; confirming: boolean }) =>
+  !quote.local && !state.busy && !state.confirming && !quote.pending && !quote.uncertain;
