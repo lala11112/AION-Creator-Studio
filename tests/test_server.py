@@ -226,6 +226,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(headers['Content-Type'].startswith('text/javascript'), headers['Content-Type'])
 
+    def manual_web_root(self, with_pdf):
+        web = Path(self.temp.name) / 'web'
+        (web / 'guide').mkdir(parents=True)
+        if with_pdf:
+            (web / 'guide' / 'guide.pdf').write_bytes(b'%PDF-1.7\n')
+        self.server.web_root = web.resolve()
+        calls = []
+        self.server.manual_opener = calls.append
+        return web.resolve(), calls
+
+    def test_manual_open_opens_the_bundled_pdf_only(self):
+        web, calls = self.manual_web_root(with_pdf=True)
+        self.assertEqual(self.request('POST', '/api/manual/open', {'path': 'C:/Windows/win.ini'})[0], 401)
+        self.login()
+        self.assertEqual(self.request('POST', '/api/manual/open', {}, extra={'Origin': 'https://evil.example'})[0], 403)
+        self.assertEqual(calls, [])
+        status, _, body = self.request('POST', '/api/manual/open', {'path': 'C:/Windows/win.ini'})
+        self.assertEqual((status, json.loads(body)), (200, {'ok': True}))
+        self.assertEqual(calls, [str(web / 'guide' / 'guide.pdf')])
+
+    def test_manual_open_without_pdf(self):
+        _, calls = self.manual_web_root(with_pdf=False)
+        self.login()
+        status, _, body = self.request('POST', '/api/manual/open', {})
+        self.assertEqual((status, json.loads(body)['error']), (400, '설명서 파일을 찾지 못했어요.'))
+        self.assertEqual(calls, [])
+
     def test_rejected_request_with_a_body_still_receives_its_403(self):
         # Regression for C-15: the 403 was sent before the body was read, so Windows reset the socket.
         self.login()

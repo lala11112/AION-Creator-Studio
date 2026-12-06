@@ -13,7 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from . import ai_router
+from . import ai_router, manual
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -719,6 +719,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method == 'POST' and parts == ['api', 'ai', 'check']:
                 # Reads login states only; no AI is called.
                 return self.json(ai_router.check(app, self.data().get('ai')))
+            if method == 'POST' and parts == ['api', 'manual', 'open']:
+                # Only the bundled guide; the body is dropped unread, so no path from the screen can reach the opener.
+                self.discard_body()
+                manual.open_pdf(self.server.web_root, self.server.manual_opener)
+                return self.json({'ok': True})
             if method == 'GET' and parts == ['api', 'codex', 'models']:
                 if app.ai.provider != 'codex':
                     raise Invalid('Codex 구독 모드를 선택해 주세요. API 모드에서는 모델 목록을 보지 않습니다.')
@@ -987,4 +992,5 @@ def make_server(studio, port=0, web_root=None):
     server.launch_token = secrets.token_urlsafe(32)
     server.session_token = secrets.token_urlsafe(32)
     server.web_root = Path(web_root or Path(__file__).resolve().parents[1] / 'web' / 'dist').resolve()
+    server.manual_opener = None
     return server
