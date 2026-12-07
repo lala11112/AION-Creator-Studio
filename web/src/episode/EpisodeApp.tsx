@@ -1,23 +1,31 @@
+import "./theme.css";
+import "../stage/stage.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { mountCut, type Cut } from "../stage/cut";
+import { startKit } from "../stage/kit";
+import Lobby from "../stage/Lobby";
+import type { LobbyApi, LobbyState } from "../stage/lobbyScene";
+import WorkStage, { type Scene } from "../stage/WorkStage";
 import type { Bootstrap } from "../types";
 import AdvancedSettings, { type EpisodeSettings } from "./AdvancedSettings";
-import { canEnter, episodeOf, firstOpenStep } from "./episodeSteps";
-import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step } from "./episodeTypes";
-import { HOME_COPY } from "./homeRules";
-import HomeStep, { GamePathForm } from "./HomeStep";
+import EpisodeShelf from "./EpisodeShelf";
+import { STEPS, canEnter, episodeOf, firstOpenStep, litStep, stepLabel } from "./episodeSteps";
+import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step, TvPhase } from "./episodeTypes";
+import GamePathForm from "./GamePathForm";
+import { HOME_COPY, lobbyAction, lobbyPrimary, tvView, type LobbyAction } from "./homeRules";
 import ManualSheet from "./ManualSheet";
-import { MANUAL_COPY } from "./manualRules";
-import Mascot, { Face } from "./Mascot";
 import SeriesSection from "./SeriesSection";
 import SeriesSettings from "./SeriesSettings";
-import { activeSeries, isGameSeries, seriesIcon, seriesOf } from "./seriesRules";
+import { activeSeries, episodesOf, isGameSeries, seriesOf } from "./seriesRules";
 import SetupWizard from "./SetupWizard";
-import Stepper from "./Stepper";
 import StepView from "./StepView";
-import Backdrop from "./ui/Backdrop";
 import Confetti, { celebrate } from "./ui/Confetti";
+import Dialog from "./ui/Dialog";
+import { Mini } from "./ui/StepHero";
 import { useHome } from "./useHome";
+
+startKit();
 
 export type EpisodeContext = {
   project: EpisodeProject | null;
@@ -48,15 +56,35 @@ export type EpisodeContext = {
   seriesVersion: number;
   /** Detail folds start open (advanced settings › 세부 조정 항상 펼치기). */
   expert: boolean;
-  /** What the mascot says on the home screen right after something good happened (a new series). */
+  /** What 별바람 says in the lobby right after something good happened (a new series, a connected game). */
   flash: string | null;
   /** [이대로 만들기] arms it and the production screen takes it once: only that press starts the build by itself. */
   autoBuild: { arm: () => void; take: () => boolean };
 };
 
 const NO_SERIES: SeriesState = { activeId: null, defaultId: null, items: [] };
-/** The colour of each step: its hero, the blobs behind it and its sparkles. */
+const IDLE: TvPhase = { kind: "idle" };
+/** The colour of each step: its headline marks and its sparkles. */
 const TONE: Record<Step, string> = { series: "sun", topic: "teal", outline: "mint", recipe: "pink", script: "mint", lines: "mint", board: "sky", voice: "violet", final: "sun" };
+/** The screens opened from the outline, named after it on the paper. */
+const UNDER: Partial<Record<Step, string>> = { recipe: "분위기", script: "대본", lines: "대사" };
+/** The one line along the bottom of each work screen. */
+const TIPS: Record<Scene, string> = {
+  wizard: "시리즈는 설정에서 언제든 바꿀 수 있어요.",
+  topic: "한 줄만 쓰면 나머지는 AI와 별바람이 도와줘요.",
+  outline: "줄거리가 마음에 안 들면 몇 번이든 다시 받을 수 있어요.",
+  recipe: "어떤 분위기든 좋아요. 마음 가는 대로 골라 봐요.",
+  script: "대본은 한 장면씩 편하게 고칠 수 있어요.",
+  lines: "대사는 한 줄씩 넘기면서 볼 수 있어요.",
+  board: "AI가 게임을 만드는 과정이 그대로 영상 소재가 돼요.",
+  voice: "녹음이 부담스러우면 TTS 목소리로 채워도 돼요.",
+  final: "한 편씩 쌓인 영상이 그대로 개발 포트폴리오가 돼요.",
+};
+const BOARD_TIP_PLAIN = "찍은 파일은 자료 폴더에 넣기만 하면 돼요.";
+
+/** What is on screen: the questions that make a series, a step of an episode, or (step "series") the lobby. */
+type Seen = { wizard: "" | "plain" | "python"; step: Step };
+const sideOf = (v: Seen) => (v.wizard || v.step !== "series" ? "work" : "lobby");
 
 export default function EpisodeApp() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
@@ -71,6 +99,10 @@ export default function EpisodeApp() {
   const [flash, setFlash] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [manual, setManual] = useState(false);
+  /** The lobby's strong button is at work. */
+  const [working, setWorking] = useState(false);
+  /** "지난 편", opened from the lobby. */
+  const [past, setPast] = useState(false);
 
   const open = useCallback(async (id: string) => {
     const loaded = await api<EpisodeProject>(`/api/projects/${encodeURIComponent(id)}`);
@@ -89,14 +121,15 @@ export default function EpisodeApp() {
       keep(await api<SeriesOverview>(`/api/series/${encodeURIComponent(own.id)}/activate`, "POST", {}));
   }, []);
 
-  // The home screen comes first and alone (GET /api/home). It is read again when a series changed and on every
-  // return to it, and each answer carries the series as the engine has them now.
+  // The lobby comes first and alone (GET /api/home). Home is read again when a series changed and on every return to
+  // the lobby, and each answer carries the series as the engine has them now.
   const onHome = !wizard && step === "series";
   const { h, error: homeError } = useHome(`${seriesVersion}:${onHome}`, (next) => {
     keep(next.series);
     // The connected game's series is the one in use: an episode of another series is put away.
     if (project && seriesOf(next.series, project.seriesId)?.id !== next.series.activeId) setProject(null);
-    setFlash(null);
+    const name = activeSeries(next.series)?.name;
+    setFlash(name ? `«${name}» 게임이 연결됐어요! 이제 첫 편을 만들어 볼까요?` : null);
     setStep("series");
   });
   const snapshot = h?.home.series ?? null;
@@ -106,7 +139,7 @@ export default function EpisodeApp() {
     setSeriesState(snapshot);
   }
 
-  // Settings and the AI's status take seconds (GET /api/bootstrap), so they arrive behind the home screen.
+  // Settings and the AI's status take seconds (GET /api/bootstrap), so they arrive behind the lobby.
   // What needs them waits in `ready`; no button is locked meanwhile.
   const bootNow = useRef<Bootstrap | null>(null);
   const booting = useRef<Promise<Bootstrap> | null>(null);
@@ -123,18 +156,6 @@ export default function EpisodeApp() {
     booting.current = loading;
     loading.then(keepBoot).catch((e) => setError((e as Error).message));
   }, []);
-  // The app always starts on home. The episode worked on last is opened behind it, once, while its series is the
-  // one in use: the home of a series without a game continues it.
-  const reopened = useRef(false);
-  useEffect(() => {
-    if (reopened.current || !boot || !snapshot) return;
-    reopened.current = true;
-    const last = boot.projects.find((p) => p.id === boot.settings.lastProjectId);
-    if (!last || seriesOf(snapshot, last.seriesId)?.id !== activeSeries(snapshot)?.id) return;
-    api<EpisodeProject>(`/api/projects/${encodeURIComponent(last.id)}`)
-      .then((loaded) => setProject((now) => now ?? loaded))
-      .catch(() => undefined);
-  }, [boot, snapshot]);
 
   const leaveGuard = useRef<(() => Promise<boolean>) | null>(null);
   const armed = useRef(false);
@@ -190,20 +211,54 @@ export default function EpisodeApp() {
     }
   }
 
-  if (!h) {
-    return (
-      <div className="ep-splash">
-        <Mascot mood={homeError ? "sorry" : "run"} size={130} />
-        <div className="ep-logo">딸깍 PD</div>
-        {homeError ? <div className="ep-error" role="alert">{homeError}</div> : <span className="ep-dots3" aria-hidden><i /><i /><i /></span>}
-        {!homeError && <p className="ep-muted">작업실을 여는 중이에요…</p>}
-      </div>
-    );
-  }
-  // Until bootstrap arrives only the home screen is up, and it reads no settings.
+  // ---- what is on screen ----
+  // `wizard` and `step` say where the user is going; `seen` is what is drawn. Between the lobby and the work screen the
+  // "딸깍!" cut passes first, and the screen is swapped while it covers the window.
+  const [seen, setSeen] = useState<Seen>({ wizard: "", step: "series" });
+  const fitEl = useRef<HTMLDivElement>(null);
+  const clackEl = useRef<HTMLDivElement>(null);
+  const cut = useRef<Cut | null>(null);
+  const getCut = useCallback(() => cut.current, []);
+  useEffect(() => {
+    const made = mountCut(clackEl.current!, fitEl.current!);
+    cut.current = made;
+    return () => {
+      cut.current = null;
+      made.destroy();
+    };
+  }, []);
+  const want = useRef<Seen>(seen);
+  want.current = { wizard, step };
+  const have = useRef<Seen>(seen);
+  const slate = useRef("");
+  const moving = useRef(false);
+  const settle = useCallback(() => {
+    if (moving.current) return;
+    const to = want.current, from = have.current;
+    if (to.wizard === from.wizard && to.step === from.step) return;
+    const show = () => {
+      have.current = want.current;
+      setSeen(want.current);
+    };
+    const made = cut.current;
+    if (sideOf(to) === sideOf(from) || !made) return show();
+    if (made.busy) return void window.setTimeout(settle, 200);
+    moving.current = true;
+    const done = () => {
+      moving.current = false;
+      settle();
+    };
+    // A new episode opens with the long "딸깍!"; going back, reopening and the series questions take the short one.
+    if (sideOf(to) === "work" && to.step === "topic") made.long({ at: "work", title: slate.current, mid: show, done });
+    else made.quick(show, done);
+  }, []);
+  useEffect(settle, [wizard, step, settle]);
+
+  // Until bootstrap arrives only the lobby is up, and it reads no settings.
   const settings = (boot?.settings ?? {}) as EpisodeSettings;
   const currentSeries = project ? seriesOf(seriesState, project.seriesId) : activeSeries(seriesState);
   const gameMode = isGameSeries(currentSeries);
+  slate.current = currentSeries?.name ?? "나의 게임 개발 기록";
   const go = (s: Step, latest?: EpisodeProject | null) => {
     if (!canEnter(s, latest === undefined ? project : latest)) return;
     const guard = leaveGuard.current;
@@ -239,11 +294,11 @@ export default function EpisodeApp() {
     closeSettings();
     void (leaveGuard.current ? leaveGuard.current() : Promise.resolve(true)).then((ok) => ok && work());
   };
-  // A game is connected from home, where the answer shows: the TV, or why it failed.
+  // A game is connected from the lobby, where the answer shows: the monitor, or why it failed.
   const connectGame = () => leaving(() => {
     setWizard("");
     enter("series");
-    void h.connect();
+    void h?.connect();
   });
   // The old screens are a full page load: unsaved edits get the same question first.
   const openLegacy = () => {
@@ -253,76 +308,153 @@ export default function EpisodeApp() {
     });
   };
   const hasSeries = seriesState.items.length > 0;
-  const inEpisode = !wizard && step !== "series" && !!project;
-  const topic = episodeOf(project).topic;
-  // Which home it is follows the series in use: one without a game keeps the earlier home screen, at once. The TV
-  // home is drawn from an answer of GET /api/home, so right after another series was chosen it waits for the answer
-  // about that series instead of showing the one before.
-  const inUse = activeSeries(seriesState);
-  const plainHome = onHome && !!inUse && !isGameSeries(inUse);
-  const tvHome = onHome && !plainHome && activeSeries(h.home.series)?.id === inUse?.id;
-  // On the earlier home nothing else shows why connecting a game failed.
-  const notice = error || homeError || (plainHome ? h.connectError : "");
-  const home = () => {
+  const toLobby = () => {
     if (wizard) return setWizard("");
     go("series");
   };
+
+  // ---- the lobby: what its strong button does and what the monitor shows ----
+  // Right after another series was chosen the answer of GET /api/home is still about the one before: the button waits.
+  const inUse = activeSeries(seriesState);
+  const home = h && activeSeries(h.home.series)?.id === inUse?.id ? h.home : null;
+  const own = home && inUse ? episodesOf(home.projects, home.series, inUse.id) : [];
+  const action: LobbyAction = home ? lobbyAction(home.series, home.projects) : inUse ? { kind: "new" } : { kind: "connect" };
+  const game = home?.game ?? null;
+  const shooting = h?.phase.kind === "shooting";
+  const tv = tvView(action, game, h?.phase ?? IDLE);
+  async function run(work: () => Promise<void>) {
+    setWorking(true);
+    setError("");
+    try {
+      await work();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+  const lobbyState: LobbyState = {
+    ready: !!h,
+    error: error || homeError || h?.connectError || "",
+    note: game && !game.folderOk ? { text: HOME_COPY.folder, button: "설정 열기" } : null,
+    primary: { kind: action.kind === "connect" || action.kind === "resume" ? action.kind : "new", ...lobbyPrimary(action, inUse?.name ?? null, own.length) },
+    busy: working || (!!h && !home),
+    series: inUse?.name ?? null,
+    warn: !!h?.warnings.length,
+    flash,
+    game: game && {
+      clip: game.clip?.url ?? null, fresh: !!h?.fresh, text: tv.text, shooting, shoot: shooting ? null : tv.button,
+      again: !!game.clip && game.kind !== "python" && game.folderOk && !shooting, play: tv.play,
+    },
+  };
+  const lobbyApi: LobbyApi = {
+    primary: () => void run(async () => {
+      if (action.kind === "connect") await h?.connect();
+      else if (action.kind === "new") await createProject();
+      else await openProject(action.id);
+    }),
+    simple: () => setWizard("python"),
+    past: () => setPast(true),
+    settings: () => openSettings(),
+    book: () => setManual(true),
+    play: async () => {
+      await h?.play();
+    },
+    shoot: (next) => void h?.shoot(next),
+  };
+  function another() {
+    const title = action.kind === "resume" ? action.title : "";
+    if (title && !window.confirm(`새 편을 만들어요. 지금 편 «${title}»은 '지난 편'에서 언제든 다시 열 수 있어요.`)) return;
+    setPast(false);
+    void run(createProject);
+  }
+
+  // ---- the work screen: the paper holds the step, the stage around it says which one ----
+  const inLobby = sideOf(seen) === "lobby";
+  const scene: Scene = seen.wizard ? "wizard" : seen.step === "series" ? "topic" : seen.step;
+  const lit = litStep(seen.step);
+  const frames = seen.wizard ? null : STEPS.filter((s) => s.id !== "series").map((s) => ({ id: s.id, label: stepLabel(s, gameMode), enabled: canEnter(s.id, project) }));
+  const at = frames?.findIndex((f) => f.id === lit) ?? -1;
+  const under = UNDER[seen.step];
+  const kicker = frames ? `${at + 1} ${frames[at]?.label ?? ""}${under ? ` · ${under}` : ""}` : "새 시리즈";
+  const topic = episodeOf(project).topic;
+  const title = seen.wizard ? (seen.wizard === "python" ? "간단한 게임 시리즈 만들기" : "새 시리즈 만들기")
+    : [currentSeries?.name, topic?.title ?? project?.title].filter(Boolean).join(" · ");
+  const rec = seen.wizard || !gameMode ? null : seen.step === "voice" || seen.step === "final" ? "촬영 끝" : "자동 촬영 대기";
   return (
-    <div className="ep-app" data-tone={wizard ? "sun" : TONE[step]}>
-      <Backdrop calm={inEpisode} />
-      <Confetti />
-      <header className="ep-header">
-        <button className="ep-logo" aria-label="딸깍 PD 홈" title="홈으로" onClick={home}><Face size={26} />딸깍 PD</button>
-        {tvHome && <span className="ep-tagline">{HOME_COPY.tagline}</span>}
-        {inEpisode && (
-          <div className="ep-title">
-            <small>{currentSeries ? `${seriesIcon(currentSeries)} ${currentSeries.name}` : ""}</small>
-            <strong>{topic?.title ?? project?.title}</strong>
-          </div>
+    <div className="ep-app" data-tone={seen.wizard ? "sun" : TONE[seen.step]}>
+      <div className="fit" ref={fitEl}>
+        {inLobby ? <Lobby state={lobbyState} api={lobbyApi} cut={getCut} /> : (
+          <WorkStage scene={scene} at={lit} frames={frames} title={title} kicker={kicker} wide={seen.step === "script" || seen.step === "recipe"} rec={rec}
+            tip={scene === "board" && !gameMode ? BOARD_TIP_PLAIN : TIPS[scene]} warn={!!h?.warnings.length}
+            onHome={toLobby} onGo={(id) => go(id as Step)} onManual={() => setManual(true)} onSettings={() => openSettings()}>
+            {error && <div className="ep-error" role="alert">{error}</div>}
+            {seen.wizard ? (
+              <SetupWizard key={seen.wizard} first={!hasSeries} defaultCreator={currentSeries?.creatorName}
+                kind={seen.wizard === "python" ? "python" : undefined} onClose={() => setWizard("")}
+                onCreated={(overview, name) => {
+                  keep(overview);
+                  setWizard("");
+                  // A new series is the one in use: an episode of another series is put away.
+                  if (project && seriesOf(overview, project.seriesId)?.id !== overview.activeId) setProject(null);
+                  setStep("series");
+                  setFlash(`«${name}» 시리즈가 생겼어요! 첫 편을 만들어 볼까요?`);
+                  celebrate("tada");
+                }} />
+            ) : project && <StepView step={seen.step} context={context} />}
+          </WorkStage>
         )}
-        {inEpisode ? <Stepper step={step} project={project} gameMode={gameMode} go={go} /> : <span className="ep-spacer" />}
-        <button className="ep-chip quiet" onClick={() => setManual(true)}>{MANUAL_COPY.chip}</button>
-        <button className={`ep-icon-btn${h.warnings.length ? " dot" : ""}`} aria-label="설정"
-          title={h.warnings.length ? "설정 · 확인할 것이 있어요" : "설정"} onClick={() => openSettings()}>⚙</button>
-      </header>
-      <div className="ep-stage" key={wizard ? "wizard" : step}>
-        {notice && <div className="ep-page"><div className="ep-error" role="alert">{notice}</div></div>}
-        {wizard ? (
-          <SetupWizard key={wizard} first={!hasSeries} defaultCreator={currentSeries?.creatorName}
-            kind={wizard === "python" ? "python" : undefined} onClose={() => setWizard("")}
-            onCreated={(overview, name) => {
+        {manual && <ManualSheet step={seen.wizard ? "series" : seen.step} onClose={() => setManual(false)} />}
+        <div id="stage-layer" />
+        <div className="clack" ref={clackEl} aria-hidden />
+        {settingsOpen && (
+          <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
+            onSaved={(s) => { saveSettings(s); closeSettings(); }}
+            top={<SeriesSection series={seriesState} current={currentSeries} warnings={h?.warnings ?? []}
+              onSwitch={(id) => { closeSettings(); void switchSeries(id); }}
+              onEdit={(s) => { closeSettings(); setEditing(s); }}
+              onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard("plain"))}
+              onNewPython={() => leaving(() => setWizard("python"))} />} />
+        )}
+        {editing && (
+          <SeriesSettings series={editing} onClose={() => setEditing(null)}
+            onSaved={(overview) => {
               keep(overview);
-              setWizard("");
-              // A new series is the one in use: an episode of another series is put away.
-              if (project && seriesOf(overview, project.seriesId)?.id !== overview.activeId) setProject(null);
-              setStep("series");
-              setFlash(`«${name}» 시리즈가 생겼어요! 첫 편을 만들어 볼까요?`);
-              celebrate("tada");
+              setEditing(null);
             }} />
-        ) : tvHome ? <HomeStep context={context} h={h} onPython={() => setWizard("python")} /> : (!onHome || plainHome) && (
-          <>
-            {plainHome && h.askPath && <div className="ep-page"><GamePathForm h={h} /></div>}
-            <StepView step={step} context={context} />
-          </>
+        )}
+        {past && inLobby && (
+          <Dialog label="지난 편" mood="reel" wide onClose={() => setPast(false)}>
+            <div className="ep-row">
+              <h2>{inUse ? `«${inUse.name}» 지난 편` : "지난 편"}</h2>
+              <span className="ep-spacer" />
+              <button className="ep-btn ghost" onClick={() => setPast(false)}>닫기</button>
+            </div>
+            {!own.length && <p className="ep-muted">{inUse ? "아직 만든 편이 없어요. [기록 시작하기]로 첫 편을 만들어 봐요." : "아직 시리즈가 없어요. 먼저 내 게임을 연결해 봐요."}</p>}
+            <EpisodeShelf episodes={own} currentId={null} busy={working}
+              onOpen={(p) => {
+                setPast(false);
+                void run(() => openProject(p.id));
+              }}
+              lead={(
+                <button className="ep-epcard new" disabled={working} onClick={another}>
+                  <Mini mood="idea" height={72} />
+                  <span className="ep-epcard-body"><strong>새 편 만들기</strong></span>
+                </button>
+              )} />
+          </Dialog>
+        )}
+        {h?.askPath && inLobby && (
+          <Dialog label="게임 폴더 연결" mood="folder" onClose={h.closePath}>
+            <h2>게임 폴더 연결</h2>
+            <p className="ep-muted">내 게임이 들어 있는 폴더의 경로를 붙여 넣어요.</p>
+            <GamePathForm h={h} />
+            {h.connectError && <div className="ep-error" role="alert">{h.connectError}</div>}
+            <div className="ep-row"><span className="ep-spacer" /><button className="ep-btn ghost" onClick={h.closePath}>닫기</button></div>
+          </Dialog>
         )}
       </div>
-      {settingsOpen && (
-        <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
-          onSaved={(s) => { saveSettings(s); closeSettings(); }}
-          top={<SeriesSection series={seriesState} current={currentSeries} warnings={h.warnings}
-            onSwitch={(id) => { closeSettings(); void switchSeries(id); }}
-            onEdit={(s) => { closeSettings(); setEditing(s); }}
-            onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard("plain"))}
-            onNewPython={() => leaving(() => setWizard("python"))} />} />
-      )}
-      {manual && <ManualSheet step={wizard ? "series" : step} onClose={() => setManual(false)} />}
-      {editing && (
-        <SeriesSettings series={editing} onClose={() => setEditing(null)}
-          onSaved={(overview) => {
-            keep(overview);
-            setEditing(null);
-          }} />
-      )}
+      <Confetti />
     </div>
   );
 }

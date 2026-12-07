@@ -121,7 +121,7 @@ export function useHome(key: string, onConnected: (next: HomeState) => void): { 
   const warnings = seriesWarnings(overview, home?.series.activeId ?? null);
   const mine = shot && shot.seriesId === home?.game?.seriesId ? shot : null;
   return {
-    h: home ? { home, refresh, connectError, askPath, connect, warnings, phase: mine?.phase ?? IDLE, fresh: mine?.fresh ?? false, shoot, play } : null,
+    h: home ? { home, refresh, connectError, askPath, closePath: () => setAskPath(false), connect, warnings, phase: mine?.phase ?? IDLE, fresh: mine?.fresh ?? false, shoot, play } : null,
     error,
   };
 }

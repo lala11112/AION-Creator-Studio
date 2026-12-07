@@ -2,8 +2,8 @@ import { useState, type CSSProperties } from "react";
 import { api } from "../api";
 import type { SeriesOverview } from "./episodeTypes";
 import type { Mood } from "./Mascot";
-import Bubble from "./ui/Bubble";
-import { Arrow, MascotScene } from "./ui/StepHero";
+import { StageSay } from "../stage/WorkStage";
+import { Arrow } from "./ui/StepHero";
 
 /** Starting points: a name and a first description to edit, so nobody faces an empty box. */
 const KINDS = [
@@ -81,11 +81,8 @@ export default function SetupWizard({ first, defaultCreator, kind, onClose, onCr
           <button type="button" className="ep-btn soft" onClick={onClose}>{first ? "처음으로" : "닫기"}</button>
         </div>
         <div className="ep-wizard-ask" key={`ask-${step}`}>
-          <MascotScene mood={ask.mood} size={104} />
-          <div>
-            <h1>{ask.title}</h1>
-            <Bubble text={ask.say} />
-          </div>
+          <StageSay mood={ask.mood} text={ask.say} />
+          <h1>{ask.title}</h1>
         </div>
         <div className="ep-wizard-body" key={`body-${step}`}>
           {step === 0 && (

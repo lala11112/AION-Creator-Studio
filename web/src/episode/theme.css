@@ -68,29 +68,16 @@ body {
   background: var(--paper);
   -webkit-font-smoothing: antialiased;
 }
-:where(.ep-app, .ep-splash) :is(h1, h2, h3, p) { margin: 0; }
+:where(.ep-app) :is(h1, h2, h3, p) { margin: 0; }
 :where(.ep-app) :is(button, input, textarea, select) { font: inherit; color: inherit; }
 .ep-app :focus-visible { outline: 3px solid #ffb020; outline-offset: 2px; }
-.ep-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- Shell ---------- */
-.ep-app { position: relative; isolation: isolate; min-height: 100vh; display: grid; grid-template-rows: auto 1fr; padding: 0 28px 56px; }
-.ep-header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 16px; height: 76px; margin: 0 -28px; padding: 0 28px; background: rgba(255, 248, 241, .8); backdrop-filter: blur(12px); }
-.ep-logo { display: inline-flex; align-items: center; gap: 7px; font-weight: 900; font-size: 24px; letter-spacing: -0.04em; background: #ffe08a; border: var(--line); padding: 2px 12px; border-radius: 12px; transform: rotate(-3deg); box-shadow: var(--shadow-sm); cursor: pointer; transition: transform .25s var(--spring); }
-.ep-logo:hover { transform: rotate(2deg) scale(1.05); }
-.ep-title { min-width: 0; display: grid; }
-.ep-title small { color: var(--muted); font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ep-title strong { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30ch; }
-.ep-tagline { font-size: 14.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
-.ep-stage { animation: ep-rise .45s var(--ease) both; }
+/* The app is one stage scaled to the window (stage/stage.css): the lobby, or a step on the work screen's paper.
+   Sizes that used to follow the window follow the stage (--sw x --sh, never under 1440 x 900). */
+.ep-app { position: relative; }
 .ep-page { width: min(1120px, 100%); margin: 0 auto; padding-top: 10px; display: grid; gap: 20px; align-content: start; }
 .ep-page.wide { width: min(1360px, 100%); }
-.ep-splash { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 18px; }
-.ep-splash .ep-logo { font-size: 30px; cursor: default; }
-.ep-dots3 { display: inline-flex; gap: 6px; }
-.ep-dots3 i { width: 9px; height: 9px; border-radius: 50%; background: var(--violet); animation: ep-hop .9s ease-in-out infinite; }
-.ep-dots3 i:nth-child(2) { animation-delay: .12s; }
-.ep-dots3 i:nth-child(3) { animation-delay: .24s; }
 
 /* ---------- Backdrop: paper dots, two slow colour blobs, floating doodles ---------- */
 .ep-backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background-image: radial-gradient(#f0dfcb 1.2px, transparent 1.2px); background-size: 22px 22px; }
@@ -104,11 +91,9 @@ body {
 /* ---------- Primitives ---------- */
 .ep-card { background: var(--surface); border: var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 26px; }
 .ep-panel { background: var(--surface); border: 1.5px solid var(--hair); border-radius: 20px; box-shadow: var(--shadow-soft); padding: 18px 20px; }
-.ep-hero { background: linear-gradient(120deg, var(--tone-soft) 0%, #fff 135%); }
 .ep-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ep-spacer { flex: 1; }
 .ep-muted { color: var(--muted); font-weight: 600; }
-.ep-eyebrow { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800; letter-spacing: .02em; color: var(--ink-2); background: #fff; border: 2px solid var(--ink); border-radius: 999px; padding: 3px 10px; }
 .ep-link { font-weight: 800; color: var(--violet-deep); background: none; border: none; padding: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .ep-link:hover { color: var(--violet); }
 
@@ -129,12 +114,7 @@ body {
 .ep-btn.cta:not(:disabled)::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 36%, rgba(255, 255, 255, .5) 50%, transparent 64%); transform: translateX(-120%); animation: ep-sheen 3.4s ease-in-out infinite; }
 .ep-arrow { display: inline-block; transition: transform .25s var(--spring); }
 .ep-btn:hover:not(:disabled) .ep-arrow { transform: translateX(4px); }
-.ep-icon-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; border: 2px solid var(--ink); background: #fff; font-size: 17px; cursor: pointer; transition: transform .2s var(--spring), background .2s; }
-.ep-icon-btn:hover:not(:disabled) { transform: rotate(-8deg) scale(1.08); background: var(--sun-soft); }
-.ep-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
 /* Something in settings needs a look. */
-.ep-icon-btn.dot { position: relative; }
-.ep-icon-btn.dot::after { content: ""; position: absolute; top: -5px; right: -5px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--ink); background: var(--pink); }
 
 .ep-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; padding: 5px 11px; border-radius: 999px; border: 2px solid var(--ink); background: #fff; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ep-chip.on { background: var(--violet-soft); color: var(--violet-deep); }
@@ -153,9 +133,6 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 
 .ep-error { background: var(--danger-soft); border: 2px solid var(--ink); border-radius: 14px; padding: 10px 14px; font-weight: 700; animation: ep-shake .4s ease both; }
 .ep-warning { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: #fff; border: 2px dashed var(--ink); border-radius: 14px; padding: 6px 14px; font-weight: 700; }
-.ep-tip { display: flex; gap: 14px; align-items: center; padding: 8px 18px; }
-.ep-tip-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 13px; border: 2px solid var(--ink); background: var(--sun-soft); font-size: 20px; transform: rotate(-6deg); }
-.ep-tip p { flex: 1; font-weight: 700; }
 
 .ep-field { display: grid; gap: 6px; font-weight: 800; }
 .ep-field input, .ep-field textarea, .ep-field select, .ep-note { font-weight: 600; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; transition: box-shadow .2s; }
@@ -198,10 +175,10 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 .ep-more[open] > summary .ep-more-icon { transform: rotate(90deg); background: var(--sun-soft); }
 .ep-more-body { display: grid; gap: 14px; padding: 4px 16px 16px; animation: ep-rise .35s var(--ease) both; }
 
-.ep-dialog { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding-top: 70px; background: rgba(43, 37, 64, .38); backdrop-filter: blur(4px); animation: ep-fade .2s ease both; }
-.ep-dialog-box { position: relative; width: min(620px, 92vw); }
-.ep-dialog-box.wide { width: min(780px, 94vw); }
-.ep-dialog-box > .ep-card { position: relative; z-index: 1; max-height: calc(100vh - 130px); overflow-y: auto; display: grid; gap: 14px; animation: ep-pop .35s var(--spring) both; }
+.ep-dialog { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding-top: 70px; background: rgba(43, 37, 64, .38); backdrop-filter: blur(4px); animation: ep-fade .2s ease both; }
+.ep-dialog-box { position: relative; width: 620px; }
+.ep-dialog-box.wide { width: 780px; }
+.ep-dialog-box > .ep-card { position: relative; z-index: 1; max-height: calc(var(--sh, 100vh) - 130px); overflow-y: auto; display: grid; gap: 14px; animation: ep-pop .35s var(--spring) both; }
 /* The mascot peeks over the top edge of the card: it rises from behind it a moment after the card appears. */
 .ep-dialog-peek { position: absolute; right: 34px; top: -88px; z-index: 0; animation: ep-peek .7s var(--spring) .2s both; }
 .ep-dialog-peek .ep-mascot { animation: none; }
@@ -226,59 +203,29 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 /* Small stickers on cards and lists stand still, and lean in when their card is hovered. */
 .ep-mascot.mini { filter: drop-shadow(2px 2px 0 rgba(43, 37, 64, .18)); animation: none; transition: transform .3s var(--spring); }
 .ep-mascot.mini.hop { animation: ep-hop-big .65s var(--spring); }
-:is(.ep-epcard, .ep-how li, .ep-tip, .ep-mood, .ep-topic-card):hover .ep-mascot.mini { transform: translateY(-5px) rotate(-7deg) scale(1.1); }
+:is(.ep-epcard, .ep-mood, .ep-topic-card):hover .ep-mascot.mini { transform: translateY(-5px) rotate(-7deg) scale(1.1); }
 .ep-face { flex: none; border-radius: 50%; border: 2px solid var(--ink); background: var(--sun-soft); object-fit: cover; }
-.ep-mascot-wrap { position: relative; flex: none; display: grid; place-items: center; padding: 0 8px; }
-.ep-halo { position: absolute; left: 50%; top: 57%; height: 80%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: #fff; border: 2.5px dashed var(--ink); opacity: .45; animation: ep-spin 44s linear infinite; }
 .ep-twinkle { position: absolute; width: 18px; height: 18px; color: var(--tone); animation: ep-twinkle 2.6s ease-in-out infinite; }
 .ep-twinkle:nth-of-type(1) { top: 2%; right: 4%; }
 .ep-twinkle:nth-of-type(2) { top: 34%; left: -4%; width: 13px; height: 13px; animation-delay: .8s; color: var(--pink); }
 .ep-twinkle:nth-of-type(3) { bottom: 16%; right: -5%; width: 15px; height: 15px; animation-delay: 1.5s; color: var(--violet); }
 
 /* ---------- Header: the journey stepper ---------- */
-.ep-steps { margin-left: auto; }
-.ep-stepper { margin: 0; padding: 0; list-style: none; display: flex; align-items: center; }
-.ep-stepper li { display: flex; align-items: center; }
-.ep-stepper li + li::before { content: ""; width: 22px; height: 3px; margin: 0 2px; border-radius: 3px; background: var(--hair); transition: background .5s ease; }
-.ep-stepper li.done + li::before { background: var(--mint); }
-.ep-node { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 5px; border: 2px solid transparent; border-radius: 999px; background: none; color: var(--muted); font-size: 14px; font-weight: 700; cursor: pointer; transition: background .25s, color .25s, transform .2s var(--spring); }
-.ep-node i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--ink); background: #fff; color: var(--ink); font-style: normal; font-size: 12.5px; font-weight: 900; transition: background .3s, transform .3s var(--spring); }
-.ep-node:hover:not(:disabled) { transform: translateY(-1px); color: var(--ink); }
-.ep-node:disabled { cursor: default; opacity: .5; }
-.ep-stepper li.done .ep-node { color: var(--done-ink); }
-.ep-stepper li.done .ep-node i { background: var(--mint); }
-.ep-stepper li.now .ep-node { background: var(--violet); color: #fff; border-color: var(--ink); box-shadow: var(--shadow-sm); }
-.ep-stepper li.now .ep-node .ep-face { margin: -1px; animation: ep-ping 2.2s ease-out infinite; }
-@media (max-width: 1240px) {
-  .ep-stepper li:not(.now) .ep-node span { display: none; }
-  .ep-stepper li:not(.now) .ep-node { padding-right: 5px; }
-}
-
-/* ---------- Step hero: mascot, one headline, one sentence, one main button ---------- */
-.ep-stephero { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 26px; align-items: center; padding: 26px 30px; background: linear-gradient(120deg, var(--tone-soft) 0%, #fff 135%); }
-.ep-stephero::after { content: ""; position: absolute; right: -70px; top: -80px; width: 240px; height: 240px; border-radius: 50%; background: var(--tone); opacity: .22; pointer-events: none; }
-.ep-stephero-body { position: relative; z-index: 1; display: grid; gap: 12px; justify-items: start; min-width: 0; }
-.ep-stephero-body > .ep-progress, .ep-stephero-body > .ep-error, .ep-stephero-body > .ep-wide { justify-self: stretch; }
-.ep-stephero h1 { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; line-height: 1.22; }
-.ep-stephero.compact { padding: 18px 26px; }
-.ep-stephero.compact h1 { font-size: 24px; }
+/* ---------- Step hero: one headline and one main button (별바람 says the one sentence, on the stage) ---------- */
+.ep-stephero { display: grid; gap: 14px; justify-items: start; min-width: 0; }
+.ep-stephero > .ep-progress, .ep-stephero > .ep-error, .ep-stephero > .ep-wide { justify-self: stretch; }
+.ep-stephero h1 { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; line-height: 1.25; word-break: keep-all; overflow-wrap: anywhere; }
+.ep-stephero.compact h1 { font-size: 26px; }
 .ep-meter { height: 12px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; overflow: hidden; }
 .ep-meter span { display: block; height: 100%; border-radius: 999px; background: var(--mint); transition: width .7s var(--ease); }
 .ep-count { display: flex; align-items: center; gap: 10px; font-weight: 800; }
 .ep-count .ep-meter { width: 180px; }
 
 /* ---------- How an episode gets made (the home of a series without a game, before its first episode) ---------- */
-.ep-how { grid-column: 1 / -1; margin: 6px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-.ep-how li { display: flex; align-items: center; gap: 14px; padding: 10px 18px; background: rgba(255, 255, 255, .8); border: 1.5px solid var(--hair); border-radius: 20px; }
-.ep-how strong { display: block; font-size: 16px; font-weight: 900; }
-.ep-how small { font-size: 13.5px; font-weight: 600; color: var(--muted); }
 .ep-tile { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; border: var(--line); box-shadow: var(--shadow-sm); background: var(--sun-soft); font-size: 26px; transform: rotate(-5deg); transition: transform .3s var(--spring); }
-.ep-how li:nth-child(2) .ep-tile { background: var(--sky-soft); transform: rotate(4deg); }
-.ep-how li:nth-child(3) .ep-tile { background: var(--pink-soft); }
-.ep-how li:hover .ep-tile { transform: rotate(0) scale(1.1); }
 
 /* ---------- Setup wizard: one question per screen ---------- */
-.ep-wizard { width: min(720px, 100%); min-height: calc(100vh - 170px); display: grid; align-content: center; margin: 0 auto; }
+.ep-wizard { width: min(720px, 100%); display: grid; align-content: center; margin: 0 auto; }
 .ep-wizard-card { display: grid; gap: 20px; padding: 26px 30px 24px; background: linear-gradient(160deg, #fff 55%, var(--tone-soft) 150%); }
 .ep-wizard-top { display: flex; align-items: center; gap: 12px; }
 .ep-pips { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -303,12 +250,6 @@ textarea.ep-wizard-input { font-size: 17px; font-weight: 600; line-height: 1.6; 
 .ep-wizard-foot { display: flex; align-items: center; gap: 10px; }
 
 /* ---------- Home ---------- */
-.ep-homehero { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 30px; align-items: center; padding: 30px 34px; background: linear-gradient(120deg, var(--sun-soft) 0%, #fff 60%, var(--pink-soft) 160%); }
-.ep-homehero::after { content: ""; position: absolute; right: -90px; bottom: -120px; width: 320px; height: 320px; border-radius: 50%; background: var(--sun); opacity: .2; pointer-events: none; }
-.ep-homehero-body { position: relative; z-index: 1; display: grid; gap: 14px; justify-items: start; min-width: 0; }
-.ep-homehero h1 { font-size: 38px; font-weight: 900; letter-spacing: -0.04em; line-height: 1.15; overflow-wrap: anywhere; }
-.ep-homehero-side { position: absolute; right: 44px; bottom: 6px; z-index: 1; }
-@media (max-width: 1080px) { .ep-homehero-side { display: none; } }
 .ep-shelf { display: grid; gap: 12px; }
 .ep-shelf-head { display: flex; align-items: center; gap: 10px; }
 .ep-shelf-head h2 { font-size: 20px; font-weight: 900; }
@@ -323,27 +264,10 @@ textarea.ep-wizard-input { font-size: 17px; font-weight: 600; line-height: 1.6; 
 .ep-epcard small { font-weight: 600; color: var(--muted); }
 .ep-epcard .ep-meter { height: 9px; }
 .ep-epcard.new { border-style: dashed; }
-.ep-empty-note { display: flex; align-items: center; gap: 16px; padding: 18px 22px; }
-.ep-facts { margin: 0; padding-left: 20px; font-weight: 600; line-height: 1.7; }
 
 /* ---------- Home with a game: one line, the TV, one strong button ---------- */
 /* The TV takes the width that still leaves the button and the line under it on screen (the smallest window is 960 x 700). */
-.ep-tvhome { justify-items: center; gap: 16px; text-align: center; }
-.ep-tvhome h1 { font-size: clamp(22px, 2.5vw, 30px); font-weight: 900; letter-spacing: -0.04em; line-height: 1.25; }
-.ep-tv-wrap { position: relative; width: min(100%, 960px, calc((100vh - 330px) * 16 / 9)); }
-.ep-tv { position: relative; aspect-ratio: 16 / 9; overflow: hidden; display: grid; place-items: center; border: var(--line); border-radius: var(--radius); box-shadow: var(--shadow); background: radial-gradient(120% 100% at 50% 0%, var(--ink-2), var(--ink) 75%); color: #fff; }
-.ep-tv video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.ep-tv.fresh video { animation: ep-tv-on .8s var(--ease) both; }
-.ep-tv-note { position: relative; display: grid; justify-items: center; gap: 14px; padding: 16px; font-size: clamp(17px, 2.2vw, 24px); font-weight: 800; }
-.ep-tv.on .ep-tv-note { position: absolute; inset: auto 0 0; grid-auto-flow: column; justify-content: center; align-items: center; padding: 10px 16px; font-size: 16px; background: rgba(43, 37, 64, .8); }
-.ep-tv-again { position: absolute; top: 12px; right: 12px; color: var(--ink); opacity: 0; }
-.ep-tv:hover .ep-tv-again, .ep-tv:focus-within .ep-tv-again { opacity: 1; }
-.ep-tv-pal { position: absolute; right: -14px; bottom: -20px; line-height: 0; }
-.ep-tv-pal .ep-mascot { height: clamp(76px, 15vh, 128px); width: auto; }
-.ep-tvhome-line { max-width: min(100%, 640px); font-weight: 700; color: var(--ink-2); }
-.ep-tvhome-line.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ep-tvhome-path { display: flex; gap: 10px; width: min(100%, 640px); }
-.ep-tvhome .ep-shelf { justify-self: stretch; margin-top: 18px; text-align: left; }
 
 /* ---------- Topic ---------- */
 .ep-topic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
@@ -432,7 +356,6 @@ fieldset.ep-script-body:disabled { opacity: .65; }
 .ep-x:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); transform: scale(1.12); }
 .ep-x:disabled { opacity: .3; cursor: default; }
 .ep-check { display: grid; grid-template-columns: auto minmax(0, 260px) auto; gap: 6px 10px; align-items: center; font-size: 13px; }
-@media (max-width: 1180px) { .ep-editor-grid { grid-template-columns: 1fr; } }
 
 /* ---------- Board (game work) and shot list ---------- */
 .ep-ready { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -445,7 +368,7 @@ fieldset.ep-script-body:disabled { opacity: .65; }
 .ep-line-head { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
 .ep-line-scene { display: flex; gap: 10px; align-items: start; font-size: 15px; font-weight: 800; color: var(--ink-2); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
 .ep-line-scene .ep-num { width: 24px; height: 24px; font-size: 12.5px; }
-.ep-line-clip { width: min(100%, calc(32vh * 16 / 9)); }
+.ep-line-clip { width: min(100%, calc(var(--sh, 100vh) * .3 * 16 / 9)); }
 .ep-line-dim { color: var(--muted); font-size: 15px; font-weight: 600; line-height: 1.5; opacity: .75; overflow-wrap: anywhere; }
 .ep-line-dim b { font-weight: 800; margin-right: 8px; }
 .ep-line-now { display: grid; gap: 6px; justify-items: start; }
@@ -471,7 +394,7 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-scene-check h1 { display: flex; gap: 12px; align-items: start; font-size: 22px; font-weight: 900; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
 .ep-scene-check h1 .ep-num { margin-top: 3px; }
 /* The clip never pushes the one dark button off a 700 px tall window. */
-.ep-scene-check .ep-clip-box { position: relative; width: min(100%, calc(58vh * 16 / 9)); justify-self: center; }
+.ep-scene-check .ep-clip-box { position: relative; width: min(100%, calc((var(--sh, 100vh) - 560px) * 16 / 9)); justify-self: center; }
 .ep-clip-box .ep-preview { display: block; width: 100%; }
 /* What the camera is doing sits on the clip it will replace, so nothing on the card moves while it films. */
 .ep-clip-busy { position: absolute; left: 12px; top: 12px; display: inline-flex; gap: 9px; align-items: center; padding: 7px 14px; border-radius: 999px; background: rgba(27, 22, 48, .86); color: #fff; font-size: 14px; font-weight: 800; }
@@ -556,8 +479,7 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-result .ep-row { justify-self: stretch; }
 
 /* ---------- Materials picker ---------- */
-.ep-dialog > .ep-picker { width: min(760px, 94vw); }
-.ep-picker-list { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; padding-right: 4px; }
+.ep-picker-list { display: grid; gap: 6px; max-height: calc(var(--sh, 100vh) * .5); overflow-y: auto; padding-right: 4px; }
 .ep-picker-row { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; text-align: left; padding: 9px 12px; border: 1.5px solid var(--hair); border-radius: 12px; background: #fff; cursor: pointer; transition: background .15s, border-color .15s; }
 .ep-picker-row:hover, .ep-picker-row:focus-visible { background: var(--sun-soft); border-color: var(--ink); }
 
@@ -573,10 +495,8 @@ button.ep-line-who.pick { cursor: pointer; }
 .ep-progress-track { height: 14px; border: 2px solid var(--ink); border-radius: 999px; background: var(--soft); overflow: hidden; }
 .ep-progress-fill { height: 100%; background-color: var(--violet); background-image: repeating-linear-gradient(-45deg, rgba(255, 255, 255, .28) 0 8px, transparent 8px 16px); background-size: 22px 22px; transition: width .5s ease; animation: ep-stripes 1s linear infinite; }
 
-/* ---------- Confetti and the mascot's big cheer ---------- */
+/* ---------- Confetti (별바람 cheers on the stage) ---------- */
 .ep-confetti { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
-.ep-cheer { position: fixed; inset: 0; z-index: 59; display: grid; place-items: center; pointer-events: none; animation: ep-cheer 2.3s var(--ease) both; }
-.ep-cheer .ep-mascot { filter: drop-shadow(6px 8px 0 rgba(43, 37, 64, .25)); }
 
 /* ---------- Motion ---------- */
 @keyframes ep-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -589,7 +509,6 @@ button.ep-line-who.pick { cursor: pointer; }
 @keyframes ep-hop-big { 0%, 100% { transform: translateY(0) rotate(-3deg); } 35% { transform: translateY(-26px) rotate(6deg) scale(1.06); } 70% { transform: translateY(0) rotate(-6deg) scale(.97, 1.03); } }
 @keyframes ep-trot { from { transform: translateY(0) rotate(-5deg); } to { transform: translateY(-6px) rotate(5deg); } }
 @keyframes ep-peek { from { transform: translateY(100px); } to { transform: none; } }
-@keyframes ep-cheer { 0% { opacity: 0; transform: translateY(42vh) scale(.6) rotate(-14deg); } 16% { opacity: 1; transform: translateY(-4vh) scale(1.1) rotate(5deg); } 28% { transform: translateY(0) scale(1) rotate(0deg); } 40% { transform: translateY(-3vh) scale(1.03) rotate(-3deg); } 52%, 80% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); } 100% { opacity: 0; transform: translateY(-10vh) scale(.92); } }
 @keyframes ep-float { 0%, 100% { transform: translate(0, 0) rotate(0deg); } 50% { transform: translate(8px, -16px) rotate(12deg); } }
 @keyframes ep-drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(-60px, 50px) scale(1.12); } }
 @keyframes ep-spin { to { transform: rotate(360deg); } }
@@ -601,16 +520,6 @@ button.ep-line-who.pick { cursor: pointer; }
 @keyframes ep-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
 @keyframes ep-stripes { from { background-position: 0 0; } to { background-position: 22px 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ep-app *, .ep-app *::before, .ep-app *::after, .ep-splash * { animation: none; transition: none; }
+  .ep-app *, .ep-app *::before, .ep-app *::after { animation: none; transition: none; }
   .ep-mascot { transform: rotate(-3deg); }
-}
-
-/* ---------- Narrow windows (the app's minimum is 960 px) ---------- */
-@media (max-width: 1080px) {
-  .ep-app { padding: 0 18px 40px; }
-  .ep-header { margin: 0 -18px; padding: 0 18px; gap: 10px; }
-  .ep-how { grid-template-columns: 1fr; }
-  .ep-recipe-editor { grid-template-columns: 1fr; }
-  fieldset.ep-script-body { grid-template-columns: 200px minmax(0, 1fr); }
-  .ep-title strong { max-width: 16ch; }
 }

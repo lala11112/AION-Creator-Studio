@@ -5,7 +5,8 @@ import { episodeOf } from "./episodeSteps";
 import type { VoiceLine } from "./episodeTypes";
 import LineCard, { type CardMode } from "./LineCard";
 import { allLines, endAction, keyAction, previousInScene, type ScriptLine } from "./lineRules";
-import StepHero, { Arrow } from "./ui/StepHero";
+import { StageSay } from "../stage/WorkStage";
+import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { isGameSeries } from "./seriesRules";
 import { useLineEdits } from "./useLineEdits";
@@ -73,7 +74,8 @@ export default function LinesStep({ context }: { context: EpisodeContext }) {
     return (
       <main className="ep-page narrow">
         {back}
-        <StepHero compact mood={loadError ? "sorry" : "writing"} title={loadError ? "대본을 열지 못했어요" : "아직 대사가 없어요"}>
+        <StepHero compact mood={loadError ? "sorry" : "writing"} title={loadError ? "대본을 열지 못했어요" : "아직 대사가 없어요"}
+          say={loadError ? SORRY : "대본이 생기면 여기서 한 줄씩 볼 수 있어요."}>
           {loadError && <div className="ep-error" role="alert">{loadError}</div>}
           <div className="ep-links"><button className="ep-link" onClick={() => context.go("script")}>자세히 고치기</button></div>
         </StepHero>
@@ -85,6 +87,7 @@ export default function LinesStep({ context }: { context: EpisodeContext }) {
   return (
     <main className="ep-page narrow">
       {back}
+      {line && <StageSay mood="writing" text="대사를 한 줄씩 넘겨 봐요. 누르면 바로 고칠 수 있어요." />}
       {line ? (
         <LineCard project={project} lines={lines} line={line} dim={previousInScene(lines, index)} me={context.currentSeries?.creatorName || "하이작"}
           position={`${index + 1} / ${total}`} mode={mode} setMode={setMode} edits={edits} allowInsert
@@ -96,7 +99,7 @@ export default function LinesStep({ context }: { context: EpisodeContext }) {
             </>
           )} />
       ) : (
-        <StepHero compact mood={job.error ? "sorry" : "thumbsup"} title="끝까지 봤어요">
+        <StepHero compact mood={job.error ? "sorry" : "thumbsup"} title="끝까지 봤어요" say={job.error ? SORRY : "끝까지 봤어요! 이대로 만들러 가요."}>
           {job.error && <div className="ep-error" role="alert">{job.error}</div>}
           <div className="ep-go">
             {/* Its own element, so the focus of [다음 줄] never lands on it, and Enter does not press it. */}

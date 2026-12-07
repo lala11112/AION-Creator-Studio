@@ -1,0 +1,122 @@
+/* The work screen, "무대": each step is a set. The backdrop changes with the step, 별바람 stands on the floor and talks,
+   and the step in hand is a sheet of paper beside it. A strip of film along the top holds one frame per step.
+   The stage fills the window: what stands on the floor is placed from the bottom, the paper from the top and the right. */
+.stage.w { inset: 0; overflow: hidden; overflow: clip; }
+.w1 { background: var(--night); }
+.w1 .bg { position: absolute; inset: -30px; transform: translate(calc(var(--mx) * -10px), calc(var(--my) * -6px)); transition: transform .5s var(--ease2); }
+.w1 .bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .7s; animation: w1Drift 18s ease-in-out infinite; }
+.w1 .bg img.on { opacity: 1; }
+@keyframes w1Drift { 0%, 100% { scale: 1.04; } 50% { scale: 1.09; } }
+.w1 .veil { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 248, 241, 0) 30%, rgba(255, 248, 241, .5) 62%), radial-gradient(120% 90% at 30% 55%, transparent 55%, rgba(23, 18, 43, .34)); }
+.w1 .beam { position: absolute; left: -10%; top: -30%; width: 46%; height: 170%; pointer-events: none; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .2) 45%, transparent);
+  transform: rotate(14deg); animation: w1Beam 9s ease-in-out infinite; }
+@keyframes w1Beam { 0%, 100% { translate: 0 0; opacity: .5; } 50% { translate: 34% 0; opacity: 1; } }
+.w1 .spark { z-index: 2; }
+
+.w1 .top { z-index: 20; }
+.w1 .reel { position: absolute; z-index: 20; left: 50%; top: 100px; translate: -50% 0; display: flex; gap: 8px; padding: 13px 12px; border: var(--line3); border-radius: 16px;
+  background: var(--ink) radial-gradient(circle, #fff 2.6px, transparent 3px) 0 0 / 22px 100% ; box-shadow: 0 6px 0 rgba(23, 18, 43, .35); }
+.w1 .reel::before, .w1 .reel::after { content: ""; position: absolute; left: 10px; right: 10px; height: 6px;
+  background: radial-gradient(circle, rgba(255, 255, 255, .85) 2.4px, transparent 2.8px) 0 0 / 18px 6px; }
+.w1 .reel { background: var(--ink); }
+.w1 .reel::before { top: 3px; } .w1 .reel::after { bottom: 3px; }
+.w1 .fr { display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 16px 0 8px; border: 2.5px solid var(--ink); border-radius: 10px; background: #5d5578; color: #cfc8e8; font-weight: 900;
+  font-size: 16px; white-space: nowrap; transition: transform .3s var(--spring), background .25s, color .25s; }
+.w1 .fr b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 255, 255, .18); font-size: 15px; }
+.w1 .fr .ic { width: 18px; height: 18px; display: none; stroke-width: 3; }
+.w1 .fr:disabled { cursor: default; }
+.w1 .fr.done { background: var(--mint); color: var(--ink); }
+.w1 .fr.done b { display: none; } .w1 .fr.done .ic { display: block; }
+.w1 .fr.now { background: var(--sun); color: var(--ink); transform: translateY(-3px) scale(calc(1.08 + var(--beat) * .03)); box-shadow: 0 5px 0 rgba(0, 0, 0, .35); }
+.w1 .fr.now b { background: var(--ink); color: #fff; }
+.w1 .fr:not(:disabled):hover { transform: translateY(-3px); }
+.w1 .fr:focus-visible { outline: 4px solid var(--teal); outline-offset: 2px; }
+
+.w1 > .star { z-index: 5; left: 84px; bottom: 56px; transform-origin: 0 100%; transition: transform .5s var(--ease2); }
+.w1 .talk { left: 76px; bottom: 624px; width: 372px; --tail-x: 176px; transform-origin: 30% 100%; transition: left .5s var(--ease2), bottom .5s var(--ease2), width .5s var(--ease2); }
+.w1 .floor-tag { position: absolute; z-index: 4; left: 150px; bottom: 66px; padding: 3px 12px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--sun); font-weight: 900; font-size: 13px;
+  rotate: -3deg; }
+
+/* The paper holds the step's own screen. It grows with what it holds down to the tip bar, and scrolls inside from there:
+   the tape and the hard shadow stay outside the part that scrolls. */
+.w1 .paper { position: absolute; z-index: 6; left: 590px; right: 64px; top: 176px; min-height: 330px; max-height: calc(100% - 176px - 92px); display: flex; flex-direction: column;
+  border: var(--line3); border-radius: 30px; background: #fffdf8; box-shadow: 10px 10px 0 var(--ink); transition: left .5s var(--ease2); }
+.w1 .paper-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 28px 34px 30px; border-radius: 27px; scrollbar-width: thin; scrollbar-color: #cfc8e8 transparent; }
+.w1 .wk-kicker { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; padding: 4px 13px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--sun);
+  font-weight: 900; font-size: 14px; white-space: nowrap; }
+.w1 .paper::before { content: ""; position: absolute; left: 50%; top: -17px; width: 132px; height: 32px; translate: -50% 0; rotate: -2deg; border: 2.5px solid var(--ink); border-radius: 6px;
+  background: repeating-linear-gradient(-45deg, var(--ink) 0 14px, #fff 14px 28px); }
+.w1 .paper.turn { animation: w1Turn .5s var(--spring); }
+@keyframes w1Turn { 0% { transform: translateY(26px) rotate(1.6deg); opacity: 0; } }
+
+/* the cut between two steps: the clapper shuts over the screen and opens on the next set */
+.w1 .cut { position: absolute; inset: 0; z-index: 40; pointer-events: none; visibility: hidden; }
+.w1 .cut i { position: absolute; left: -10%; width: 120%; height: 62%; background: repeating-linear-gradient(-45deg, var(--ink) 0 46px, #3a3358 46px 92px); border: var(--line3); }
+.w1 .cut i:nth-of-type(1) { top: -62%; } .w1 .cut i:nth-of-type(2) { bottom: -62%; }
+.w1 .cut b { position: absolute; left: 50%; top: 50%; translate: -50% -50%; padding: 8px 34px 12px; border: var(--line3); border-radius: 22px; background: var(--sun); font-size: 62px; font-weight: 900;
+  letter-spacing: -.04em; white-space: nowrap; box-shadow: 8px 8px 0 var(--ink); opacity: 0; }
+.w1 .cut b small { display: block; margin-top: -4px; font-size: 20px; letter-spacing: 0; text-align: center; }
+.w1 .cut.go { visibility: visible; }
+.w1 .cut.go i:nth-of-type(1) { animation: w1ShutA .8s var(--ease2) both; }
+.w1 .cut.go i:nth-of-type(2) { animation: w1ShutB .8s var(--ease2) both; }
+.w1 .cut.go b { animation: w1Word .8s var(--spring) both; }
+@keyframes w1ShutA { 0%, 100% { translate: 0 0; } 32%, 62% { translate: 0 82%; } }
+@keyframes w1ShutB { 0%, 100% { translate: 0 0; } 32%, 62% { translate: 0 -82%; } }
+@keyframes w1Word { 0%, 22% { opacity: 0; scale: 2.2; rotate: 10deg; } 36%, 66% { opacity: 1; scale: 1; rotate: -4deg; } 100% { opacity: 0; scale: 1.2; rotate: -4deg; } }
+
+/* ---------- parts all three work-screen drafts have ---------- */
+.ep { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 10px; border: 2.5px solid var(--ink); border-radius: 999px; background: #fff; font-weight: 800; font-size: 15px;
+  white-space: nowrap; box-shadow: 3px 3px 0 var(--ink); }
+.ep .ic { width: 18px; height: 18px; color: var(--violet); }
+.ep b { font-weight: 900; }
+.rec-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--ink); color: #fff; font-weight: 800;
+  font-size: 14.5px; white-space: nowrap; opacity: .45; transition: opacity .3s; }
+.rec-chip i { width: 11px; height: 11px; border-radius: 50%; background: #8d86a8; }
+.rec-chip.on { opacity: 1; }
+.rec-chip.on i { background: #ff4d6d; animation: blink 1s infinite; }
+.talk { position: absolute; z-index: 6; max-width: 380px; padding: 13px 18px; border: var(--line3); border-radius: 22px; background: #fff; font-weight: 800; font-size: 18px; line-height: 1.45;
+  box-shadow: 4px 4px 0 var(--ink); }
+.talk::after { content: ""; position: absolute; left: var(--tail-x, 46px); bottom: -11px; width: 18px; height: 18px; background: #fff; border-right: var(--line3); border-bottom: var(--line3);
+  transform: rotate(45deg); }
+.talk.swap { animation: pop .4s var(--spring); }
+.talk .who { position: absolute; left: 14px; top: -17px; padding: 1px 10px 2px; border: 2.5px solid var(--ink); border-radius: 10px; background: var(--sun); font-size: 13.5px; font-weight: 900;
+  rotate: -4deg; }
+
+.w1 .top .ep { max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
+.w1 .top .ep b { overflow: hidden; text-overflow: ellipsis; }
+.icon-btn.dot { position: relative; }
+.icon-btn.dot::after { content: ""; position: absolute; top: -4px; right: -4px; width: 14px; height: 14px; border-radius: 50%; border: 2.5px solid var(--ink); background: var(--pink); }
+
+/* A screen that needs the width (the full script, the mood sliders): the paper widens and 별바람 steps back, smaller. */
+.w1[data-wide="yes"] .paper { left: 300px; }
+.w1[data-wide="yes"] > .star { transform: translate(-64px, 0) scale(.6); }
+.w1[data-wide="yes"] .talk { left: 24px; bottom: 420px; width: 250px; font-size: 15.5px; --tail-x: 100px; }
+.w1 .floor-tag { transition: opacity .3s; }
+.w1[data-wide="yes"] .floor-tag { opacity: 0; }
+
+/* ---------- the step screens (theme.css) on the paper ---------- */
+/* The paper is the card: a step's own top part needs no frame of its own, and its width is the paper's. */
+.paper .ep-page, .paper .ep-page.narrow, .paper .ep-page.wide { width: 100%; padding-top: 0; gap: 18px; }
+.paper .ep-wizard { width: 100%; min-height: 0; }
+.paper .ep-wizard-card { padding: 0; border: 0; box-shadow: none; background: none; }
+.paper .ep-scenes { top: 0; }
+.paper .ep-preview:not(.ep-line-clip) { width: 100%; }
+/* The line being read keeps its record button in sight: the scene's clip takes what height is left over. */
+.paper .ep-line-clip { width: min(100%, calc((var(--sh, 100vh) - 680px) * 16 / 9)); }
+/* The finished video leaves room for the row under it ([홈으로]) on the same sheet. */
+.paper .ep-result .ep-preview { width: min(100%, calc((var(--sh, 100vh) - 606px) * 16 / 9)); }
+/* The rest of a long line 별바람 said only the start of. */
+.ep-say-more { font-size: 15px; font-weight: 700; line-height: 1.6; color: var(--ink-2); word-break: keep-all; }
+/* The step screens were laid out for a window; on the paper their wide forms fold when the paper is narrow. */
+.paper-scroll { container: paper / inline-size; }
+@container paper (max-width: 900px) {
+  .ep-recipe-editor { grid-template-columns: 1fr; }
+  .ep-editor-grid { grid-template-columns: 1fr; }
+  fieldset.ep-script-body { grid-template-columns: 200px minmax(0, 1fr); }
+  .ep-ai-cards { grid-template-columns: 1fr; }
+}
+@container paper (max-width: 760px) {
+  .ep-slider { grid-template-columns: 130px 1fr 40px; }
+  .ep-moods { grid-template-columns: 1fr; }
+}

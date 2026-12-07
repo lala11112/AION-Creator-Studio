@@ -1,0 +1,250 @@
+/* The stage every screen stands on: the drafts' sticker look (design/main-page), drawn for a 1440 x 900 window and scaled
+   to the real one. Lines and easing here are the drafts' own (--line3, --ease2); the step screens keep theme.css. */
+@property --hole { syntax: '<length>'; inherits: true; initial-value: 0px; }
+:root {
+  --logo: #ffe08a; --night: #17122b;
+  --line3: 3px solid var(--ink);
+  --ease2: cubic-bezier(.22, 1, .36, 1);
+  --fit: 1; --sw: 1440px; --sh: 900px;
+}
+html, body { height: 100%; overflow: hidden; background: var(--night); }
+/* The whole window in stage pixels: at least 1440 x 900, wider or taller when the window's shape is not 16:10. */
+.fit { position: fixed; left: 0; top: 0; width: var(--sw); height: var(--sh); transform: scale(var(--fit)); transform-origin: 0 0; overflow: hidden; overflow: clip;
+  background: var(--night); --in: 0s; --beat: 0; --level: .4; --mx: 0; --my: 0; }
+:where(.fit) button { font: inherit; color: inherit; cursor: pointer; }
+:where(.fit) :is(h1, h2, p, figure) { margin: 0; }
+.stage { position: absolute; isolation: isolate; background: var(--paper); }
+#stage-layer { position: absolute; inset: 0; z-index: 70; pointer-events: none; }
+#stage-layer > * { pointer-events: auto; }
+/* ---------- pieces ---------- */
+.logo { display: inline-flex; align-items: center; font-weight: 900; font-size: 26px; letter-spacing: -.04em; color: var(--ink); text-decoration: none; background: var(--logo);
+  border: var(--line3); padding: 3px 14px; border-radius: 14px; transform: rotate(-3deg); box-shadow: 4px 4px 0 var(--ink);
+  transition: transform .25s var(--spring); white-space: nowrap; }
+.logo:hover { transform: rotate(2deg) scale(1.05); }
+.tagline { font-size: 15px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; padding: 0 26px; border: var(--line3);
+  border-radius: 18px; background: var(--surface); color: var(--ink); font-weight: 800; font-size: 19px; letter-spacing: -.02em; white-space: nowrap;
+  box-shadow: 0 6px 0 var(--ink); transition: transform .18s var(--spring), box-shadow .18s var(--spring), background .2s; }
+.btn:hover { transform: translateY(-3px) rotate(-1deg); box-shadow: 0 9px 0 var(--ink); }
+.btn:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--ink); }
+.btn.primary { background: var(--violet); color: #fff; }
+.btn.primary:hover { background: var(--violet-deep); }
+.btn.sun { background: var(--sun); }
+.btn.big { min-height: 68px; padding: 0 34px; font-size: 23px; border-radius: 22px; }
+.btn svg { width: 22px; height: 22px; flex: none; }
+.btn .arrow { transition: transform .25s var(--spring); }
+.btn:hover .arrow { transform: translateX(5px); }
+.btn:focus-visible, .icon-btn:focus-visible, .logo:focus-visible { outline: 4px solid var(--teal); outline-offset: 3px; }
+
+.icon-btn { display: inline-grid; place-items: center; width: 48px; height: 48px; border: var(--line3); border-radius: 50%; background: var(--surface);
+  box-shadow: 0 4px 0 var(--ink); transition: transform .18s var(--spring), box-shadow .18s var(--spring); }
+.icon-btn:hover { transform: translateY(-2px) rotate(-6deg); box-shadow: 0 6px 0 var(--ink); }
+.icon-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+.icon-btn svg { width: 24px; height: 24px; }
+.pill-btn { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px; border: var(--line3); border-radius: 999px; background: var(--surface);
+  font-weight: 800; font-size: 16px; box-shadow: 0 4px 0 var(--ink); transition: transform .18s var(--spring), box-shadow .18s var(--spring); white-space: nowrap; }
+.pill-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 0 var(--ink); }
+.pill-btn svg { width: 20px; height: 20px; }
+
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 13px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--sun-soft);
+  font-weight: 800; font-size: 14px; white-space: nowrap; }
+
+/* Sound switch: a speaker that turns into dancing bars while the theme plays. */
+.sound .bars { display: none; align-items: flex-end; gap: 3px; height: 20px; }
+.sound .bars i { width: 4px; border-radius: 2px; background: var(--violet); height: calc(5px + 15px * var(--level) * var(--k, 1)); transition: height .08s linear; }
+.sound .bars i:nth-child(2) { --k: .6; } .sound .bars i:nth-child(3) { --k: .85; } .sound .bars i:nth-child(4) { --k: .45; }
+.sound-on .sound .bars { display: inline-flex; }
+.sound-on .sound .off { display: none; }
+.sound-hint { position: absolute; z-index: 60; right: 22px; top: 82px; padding: 8px 14px; border: 2.5px solid var(--ink); border-radius: 14px; background: var(--sun);
+  font-weight: 800; font-size: 14px; box-shadow: 3px 3px 0 var(--ink); animation: bob 1.6s ease-in-out infinite; pointer-events: none; }
+.sound-hint::before { content: ""; position: absolute; right: 26px; top: -9px; width: 14px; height: 14px; background: var(--sun); border-left: 2.5px solid var(--ink);
+  border-top: 2.5px solid var(--ink); transform: rotate(45deg); }
+.sound-on .sound-hint, .touched .sound-hint { display: none; }
+
+.bubble { position: absolute; padding: 12px 18px; border: var(--line3); border-radius: 22px; background: var(--surface); font-weight: 800; font-size: 18px;
+  box-shadow: 4px 4px 0 var(--ink); white-space: nowrap; }
+.bubble::after { content: ""; position: absolute; left: var(--tail-x, 40px); bottom: -11px; width: 18px; height: 18px; background: var(--surface);
+  border-right: var(--line3); border-bottom: var(--line3); transform: rotate(45deg); }
+.bubble.swap { animation: pop .45s var(--spring); }
+
+/* Illustration card: white sticker frame around a looping clip. */
+.card { position: relative; flex: none; padding: 8px; border: var(--line3); border-radius: 28px; background: var(--surface); box-shadow: 7px 7px 0 var(--ink); }
+.card video, .card img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 18px; border: 2.5px solid var(--ink); background: var(--violet-soft); }
+.card .cap { position: absolute; left: 18px; bottom: 18px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border: 2.5px solid var(--ink);
+  border-radius: 999px; background: var(--surface); font-weight: 800; font-size: 16px; box-shadow: 3px 3px 0 var(--ink); white-space: nowrap; }
+.card .cap b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--violet); color: #fff; font-size: 15px; }
+
+.confetti { position: absolute; z-index: 90; width: 12px; height: 12px; border-radius: 3px; pointer-events: none;
+  animation: fly .9s var(--ease2) forwards; }
+
+/* ---------- 별바람: a stack of looping cut-outs, one per pose, all in the same frame ---------- */
+.star { position: absolute; width: 444px; height: 592px; pointer-events: none; }
+.star-shadow { position: absolute; left: 50%; bottom: 20px; width: 210px; height: 30px; margin-left: -105px; border-radius: 50%; background: rgba(43, 37, 64, .28);
+  transition: width .3s, margin .3s; translate: calc(var(--walk, 0px) + var(--gx, 0px)) 0; scale: calc(1 - var(--lift, 0) * .5); }
+.star[data-pose="laptop"] .star-shadow, .star[data-pose="popcorn"] .star-shadow, .star[data-pose="sleepy"] .star-shadow, .star[data-pose="rest"] .star-shadow { width: 300px; margin-left: -150px; }
+.star[data-pose="celebrate"] .star-shadow, .star[data-pose="held"] .star-shadow { width: 150px; margin-left: -75px; opacity: .7; }
+.star-move { position: absolute; inset: 0; transition: transform .55s var(--spring); }
+.star-body { position: absolute; inset: 0; transform-origin: 50% 94%; translate: 0 calc(var(--beat) * -6px); }
+.star-body video, .star-body img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; }
+.star-body video.on, .star-body img.on { opacity: 1; }
+.star.flip .star-body video, .star.flip .star-body img { transform: scaleX(-1); }
+/* a still stands in for the clip where see-through video does not work (Safari): it breathes a little so 별바람 is not frozen */
+.star-body img.on { transform-origin: 50% 96%; animation: stillBreath 2.8s ease-in-out infinite; }
+@keyframes stillBreath { 50% { scale: 1.014 .984; } }
+.star-body.swap { animation: starSwap .46s var(--spring); }
+@keyframes starSwap { 0% { transform: scale(1.14, .82); } 40% { transform: scale(.93, 1.09); } 70% { transform: scale(1.03, .98); } 100% { transform: none; } }
+.star-body.hop { animation: starHop .5s var(--ease2); }
+@keyframes starHop { 0%, 100% { transform: none; } 20% { transform: scale(1.08, .9); } 50% { transform: translateY(-46px) scale(.96, 1.06); } 82% { transform: scale(1.06, .94); } }
+.star-hit { position: absolute; left: 27%; right: 27%; top: 9%; bottom: 5%; border: 0; border-radius: 42%; background: none; pointer-events: auto; cursor: grab; touch-action: none; }
+.star-hit:focus-visible { outline: 4px solid var(--teal); outline-offset: -8px; }
+.star .bubble { left: 50%; top: -56px; translate: -50% 0; --tail-x: calc(50% - 9px); pointer-events: none; transition: opacity .25s, transform .3s var(--spring); }
+.star .bubble.quiet { opacity: 0; transform: scale(.7) translateY(14px); }
+.star.away .star-shadow, .star.away .bubble { opacity: 0; }
+.bubble .who { position: absolute; left: 14px; top: -17px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 10px 2px; border: 2.5px solid var(--ink); border-radius: 10px;
+  background: var(--sun); font-size: 13.5px; font-weight: 900; rotate: -4deg; }
+.bubble .who .ic { width: 13px; height: 13px; stroke-width: 0; fill: var(--ink); }
+.star .bubble.pop { animation: pop .45s var(--spring); }
+.z { position: absolute; left: 66%; top: 15%; font-weight: 900; font-size: 30px; color: var(--violet); -webkit-text-stroke: 5px #fff; paint-order: stroke fill; opacity: 0; pointer-events: none; }
+.star[data-pose="sleepy"] .z { animation: zzz 2.4s ease-in-out infinite; }
+.star[data-pose="sleepy"] .z + .z { animation-delay: .8s; font-size: 22px; }
+.star[data-pose="sleepy"] .z + .z + .z { animation-delay: 1.6s; font-size: 17px; }
+@keyframes zzz { 0% { transform: translate(0, 40px) scale(.5); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(46px, -60px) scale(1.2) rotate(14deg); opacity: 0; } }
+
+/* ---------- motion ---------- */
+@keyframes pop { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes rise { 0% { transform: translateY(26px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes slide { to { transform: translateX(-50%); } }
+@keyframes twinkle { 0%, 100% { transform: scale(.4) rotate(0); opacity: .2; } 50% { transform: scale(1) rotate(40deg); opacity: 1; } }
+@keyframes fly { 0% { transform: translate(0, 0) rotate(0); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: 0; } }
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+.spark { position: absolute; width: 26px; height: 26px; background: var(--sun); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  animation: twinkle 2.4s ease-in-out infinite; pointer-events: none; }
+.doodle { position: absolute; animation: bob 3.2s ease-in-out infinite; pointer-events: none; }
+.doodle.ring { width: 26px; height: 26px; border: 5px solid var(--pink); border-radius: 50%; }
+.doodle.tri { border-left: 22px solid var(--teal); border-top: 13px solid transparent; border-bottom: 13px solid transparent; }
+.doodle.plus { width: 24px; height: 24px; background: linear-gradient(var(--violet), var(--violet)) center / 100% 6px no-repeat,
+  linear-gradient(var(--violet), var(--violet)) center / 6px 100% no-repeat; }
+
+/* ---------- parts every draft has ---------- */
+.top { position: absolute; z-index: 50; left: 0; right: 0; top: 0; height: 96px; display: flex; align-items: center; gap: 14px; padding: 0 28px 0 32px; }
+.top .grow { flex: 1; }
+.ic { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ic.solid { fill: currentColor; }
+.hl { background: linear-gradient(transparent 56%, var(--sun) 56% 92%, transparent 92%); padding: 0 6px; margin: 0 -6px; }
+
+.toast { position: absolute; z-index: 95; left: 50%; bottom: 78px; transform: translate(-50%, 30px); opacity: 0; padding: 12px 22px; border-radius: 999px;
+  background: var(--ink); color: #fff; border: 2.5px solid var(--sun); font-weight: 700; font-size: 16px; white-space: nowrap; pointer-events: none;
+  transition: transform .35s var(--spring), opacity .25s; }
+.toast.show { transform: translate(-50%, 0); opacity: 1; }
+
+.tipbar { position: absolute; z-index: 30; left: 0; right: 0; bottom: 0; height: 54px; display: flex; align-items: center; gap: 14px; padding: 0 28px;
+  background: var(--ink); color: #fff; font-weight: 600; font-size: 17px; white-space: nowrap; }
+.a .tipbar::before { content: ""; position: absolute; z-index: -1; inset: 0 -1000px -400px; background: inherit; }
+.tipbar .badge { padding: 3px 11px; border-radius: 8px; background: var(--sun); color: var(--ink); font-weight: 900; font-size: 14px; letter-spacing: .08em; }
+.tipbar .swap { animation: rise .45s var(--ease2); }
+.tipbar .ver { margin-left: auto; font-size: 13px; color: #b9b1dc; }
+
+@keyframes hopIn { from { transform: translateY(110%); } }
+
+/* ---------- "딸깍!": the cut between screens. It covers the whole window; its pictures sit on a 1440 x 900 board in the middle.
+   The hole opens where 별바람 stands on the screen that follows (the lobby, or data-at="work"). ---------- */
+.clack { position: absolute; inset: 0; z-index: 80; overflow: hidden; pointer-events: none; visibility: hidden; --ix: calc(50% - 15px); --iy: calc(50% + 90px); --hole: 0px; }
+.clack[data-at="work"] { --ix: 306px; --iy: calc(100% - 350px); }
+.clack.go, .clack.quick { visibility: visible; }
+.ck-band { position: absolute; left: -25%; top: -10%; width: 150%; height: 120%; transform: translateX(-125%) skewX(-16deg); }
+.ck-band.b1 { background: var(--sun); } .ck-band.b2 { background: var(--ink); } .ck-band.b3 { background: var(--violet); }
+.clack.go .ck-band { animation: bandIn .44s cubic-bezier(.7, 0, .3, 1) both; }
+.clack.go .ck-band.b2 { animation-delay: .06s; } .clack.go .ck-band.b3 { animation-delay: .12s; }
+@keyframes bandIn { to { transform: translateX(0) skewX(-16deg); } }
+/* the short way, for going back and for the guide: the bands just pass */
+.clack.quick .ck-band { animation: bandPass .9s cubic-bezier(.7, 0, .3, 1) both; }
+.clack.quick .ck-band.b2 { animation-delay: .05s; } .clack.quick .ck-band.b3 { animation-delay: .1s; }
+@keyframes bandPass { 0% { transform: translateX(-125%) skewX(-16deg); } 40%, 58% { transform: translateX(0) skewX(-16deg); } 100% { transform: translateX(125%) skewX(-16deg); } }
+.clack.quick .ck-stage { display: none; }
+/* a hole opens on the new scene, with a yellow rim */
+.clack.go { -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-image: radial-gradient(circle at var(--ix) var(--iy), transparent var(--hole), #000 calc(var(--hole) + 1.5px));
+  mask-image: radial-gradient(circle at var(--ix) var(--iy), transparent var(--hole), #000 calc(var(--hole) + 1.5px)); animation: hole .72s cubic-bezier(.55, 0, .35, 1) both 1.7s; }
+@keyframes hole { from { --hole: 0px; } to { --hole: 1900px; } }
+.ck-rim { position: absolute; inset: 0; background: radial-gradient(circle at var(--ix) var(--iy), transparent var(--hole), var(--sun) calc(var(--hole) + 1px), var(--sun) calc(var(--hole) + 16px),
+  var(--ink) calc(var(--hole) + 17px), var(--ink) calc(var(--hole) + 22px), transparent calc(var(--hole) + 23px)); opacity: 0; }
+.clack.go .ck-rim { animation: show .01s both 1.7s; }
+@keyframes show { to { opacity: 1; } }
+
+.ck-stage { position: absolute; left: 50%; top: 50%; width: 1440px; height: 900px; margin: -450px 0 0 -720px; opacity: 0; }
+.clack.go .ck-stage { animation: show .2s both .36s, shake .38s linear 1s; }
+@keyframes shake { 0%, 100% { translate: 0 0; } 15% { translate: -14px 9px; } 30% { translate: 12px -8px; } 45% { translate: -9px -6px; } 60% { translate: 7px 6px; } 80% { translate: -4px 2px; } }
+.ck-burst { position: absolute; left: 660px; top: 400px; width: 2600px; height: 2600px; margin: -1300px 0 0 -1300px; border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255, 255, 255, .1) 0 8deg, transparent 8deg 16deg); animation: spin 18s linear infinite; }
+.ck-dots { position: absolute; inset: 0; background-image: radial-gradient(rgba(255, 255, 255, .2) 3.4px, transparent 4px); background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse at 46% 45%, transparent 38%, #000 86%); mask-image: radial-gradient(ellipse at 46% 45%, transparent 38%, #000 86%); }
+.ck-film { position: absolute; left: -700px; width: 2840px; height: 70px; background: var(--ink); rotate: -3deg;
+  background-image: repeating-linear-gradient(90deg, transparent 0 22px, rgba(255, 255, 255, .9) 22px 46px, transparent 46px 68px); background-size: 68px 26px; background-repeat: repeat-x;
+  background-position: 0 center; }
+.ck-film.top { top: -8px; } .ck-film.bottom { bottom: -8px; }
+.clack.go .ck-film.top { animation: filmA 2.4s linear both; } .clack.go .ck-film.bottom { animation: filmB 2.4s linear both; }
+@keyframes filmA { from { background-position: 0 center; translate: 0 -90px; } 18% { translate: 0 -90px; } 30% { translate: 0 0; } to { background-position: -272px center; } }
+@keyframes filmB { from { background-position: 0 center; translate: 0 90px; } 18% { translate: 0 90px; } 30% { translate: 0 0; } to { background-position: 272px center; } }
+
+/* the clapperboard */
+.ck-board { position: absolute; left: 150px; top: 318px; width: 540px; height: 410px; rotate: -6deg; filter: drop-shadow(14px 16px 0 rgba(23, 18, 43, .35)); }
+.clack.go .ck-board { animation: boardIn .56s var(--spring) both .32s, boardHit .5s var(--spring) 1s; }
+@keyframes boardIn { from { transform: translateY(-860px) rotate(-22deg); } }
+@keyframes boardHit { 0% { transform: scale(1.07, .9) translateY(14px); } 45% { transform: scale(.97, 1.04); } 100% { transform: none; } }
+.ck-arm, .ck-base { position: absolute; left: 0; width: 540px; height: 62px; border: 6px solid var(--ink); border-radius: 13px; }
+.ck-arm { top: 0; transform-origin: 30px 54px; rotate: -24deg; background: repeating-linear-gradient(-58deg, #fff 0 40px, var(--ink) 40px 80px); }
+.ck-arm::after { content: ""; position: absolute; left: 12px; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; background: var(--sun); border: 5px solid var(--ink); }
+.clack.go .ck-arm { animation: arm 2.4s both; }
+@keyframes arm { 0%, 35.8% { rotate: -24deg; animation-timing-function: ease-out; } 39.4% { rotate: -36deg; animation-timing-function: cubic-bezier(.8, 0, 1, .7); } 41.7% { rotate: 0deg; }
+  44.6% { rotate: -6deg; } 47.5%, 100% { rotate: 0deg; } }
+.ck-base { top: 56px; background: repeating-linear-gradient(58deg, #fff 0 40px, var(--ink) 40px 80px); }
+.ck-slate { position: absolute; left: 0; top: 112px; width: 540px; height: 298px; padding: 14px 22px; border: 6px solid var(--ink); border-radius: 13px 13px 24px 24px; background: #3a3357;
+  color: #fff; display: grid; grid-template-rows: 1fr 1fr 1fr; }
+.ck-slate p { display: flex; align-items: center; gap: 16px; margin: 0; border-bottom: 3px solid rgba(255, 255, 255, .55); }
+.ck-slate p:last-child { border-bottom: 0; }
+.ck-slate small { font-size: 17px; font-weight: 800; color: var(--sun); letter-spacing: .04em; }
+.ck-slate b { font-size: 32px; font-weight: 900; letter-spacing: -.03em; }
+.ck-slate .tri { gap: 0; }
+.ck-slate .tri span { flex: 1; display: flex; align-items: center; gap: 12px; height: 100%; padding-left: 16px; border-left: 3px solid rgba(255, 255, 255, .55); }
+.ck-slate .tri span:first-child { padding-left: 0; border-left: 0; }
+
+/* what bursts out when it snaps */
+.ck-zap { position: absolute; left: 660px; top: 334px; width: 900px; height: 900px; margin: -450px 0 0 -450px; border-radius: 50%; opacity: 0;
+  background: repeating-conic-gradient(var(--sun) 0 3deg, transparent 3deg 24deg);
+  -webkit-mask-image: radial-gradient(circle, transparent 26%, #000 27%, #000 44%, transparent 45%); mask-image: radial-gradient(circle, transparent 26%, #000 27%, #000 44%, transparent 45%); }
+.clack.go .ck-zap { animation: zap .5s ease-out forwards 1s; }
+@keyframes zap { from { transform: scale(.35) rotate(0); opacity: 1; } to { transform: scale(1.35) rotate(14deg); opacity: 0; } }
+.ck-ring { position: absolute; left: 660px; top: 334px; width: 80px; height: 80px; margin: -40px 0 0 -40px; border-radius: 50%; border: 12px solid #fff; opacity: 0; }
+.ck-ring.r2 { border-color: var(--sun); }
+.clack.go .ck-ring { animation: ckRing .62s ease-out forwards 1s; } .clack.go .ck-ring.r2 { animation-delay: 1.12s; }
+@keyframes ckRing { from { transform: scale(.4); opacity: 1; } to { transform: scale(15); opacity: 0; border-width: 2px; } }
+.ck-word { position: absolute; left: 330px; top: 36px; rotate: -8deg; font-size: 224px; font-weight: 900; letter-spacing: -.05em; line-height: 1; color: var(--sun);
+  -webkit-text-stroke: 18px var(--ink); paint-order: stroke fill; text-shadow: 13px 13px 0 var(--ink); white-space: nowrap; scale: calc(1 + var(--beat) * .035); }
+.ck-word b { display: inline-block; font-weight: 900; opacity: 0; }
+.ck-word b:nth-child(3) { color: var(--pink); margin-left: .04em; }
+.clack.go .ck-word b { animation: slam .36s var(--spring) both 1s; }
+.clack.go .ck-word b:nth-child(2) { animation-delay: 1.07s; } .clack.go .ck-word b:nth-child(3) { animation-delay: 1.15s; }
+@keyframes slam { from { transform: scale(3.4) rotate(20deg); opacity: 0; } 55% { opacity: 1; } to { transform: none; opacity: 1; } }
+.ck-tag { position: absolute; left: 196px; top: 764px; padding: 9px 22px; border: var(--line3); border-radius: 999px; background: var(--surface); font-weight: 900; font-size: 25px; rotate: -5deg;
+  box-shadow: 5px 5px 0 var(--ink); opacity: 0; white-space: nowrap; }
+.clack.go .ck-tag { animation: tagIn .4s var(--spring) both 1.22s; }
+@keyframes tagIn { from { transform: translateX(-120px) scale(.6); opacity: 0; } to { opacity: 1; } }
+.ck-star { left: 792px; top: 136px; width: 558px; height: 744px; }
+.ck-star .star-shadow { display: none; }
+.clack.go .ck-star .star-move { animation: starPop .62s var(--spring) both 1.02s; }
+@keyframes starPop { from { transform: translateY(820px) rotate(14deg); } }
+.ck-spark { position: absolute; width: 46px; height: 46px; background: #fff; opacity: 0;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+.clack.go .ck-spark { animation: sparkOut .7s var(--ease2) forwards 1s; }
+@keyframes sparkOut { 0% { transform: translate(0, 0) scale(.2) rotate(0); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) scale(1.3) rotate(200deg); opacity: 0; } }
+.ck-flash { position: absolute; inset: -300px -900px; background: #fff; opacity: 0; }
+.clack.go .ck-flash { animation: flash .34s ease-out forwards 1s; }
+@keyframes flash { from { opacity: .95; } to { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .fit *, .fit *::before, .fit *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

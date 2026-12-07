@@ -102,7 +102,8 @@ async function stopBackend() {
 async function createWindow() {
   await startBackend();
   const origin = new URL(launch.url).origin;
-  window = new BrowserWindow({width:1440,height:960,minWidth:960,minHeight:700,
+  // The screens are a stage drawn at 1440 x 900 and scaled to the window: open at that size, and stop before the text gets too small.
+  window = new BrowserWindow({width:1440,height:900,useContentSize:true,minWidth:1180,minHeight:760,
     title:'딸깍 PD',backgroundColor:'#10141b',show:false,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,
       partition:'persist:aion',spellcheck:false}});

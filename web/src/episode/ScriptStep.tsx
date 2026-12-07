@@ -10,7 +10,8 @@ import { actualMix, mixGap } from "./recipeRules";
 import { addsGameCut, gameCuts, redraftLoss, redraftQuestion, speakerLines } from "./scriptRules";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
-import { Arrow, Mini } from "./ui/StepHero";
+import { StageSay } from "../stage/WorkStage";
+import { Arrow, SORRY } from "./ui/StepHero";
 import { gameKindOf, isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
@@ -142,7 +143,8 @@ export default function ScriptStep({ context }: { context: EpisodeContext }) {
         <button className="ep-btn soft" onClick={() => context.go("outline")}>← 줄거리로</button>
       </div>
       <section className="ep-card ep-scriptbar">
-        <Mini mood={job.error ? "sorry" : drafting ? "laptop" : "writing"} height={76} />
+        <StageSay mood={job.error ? "sorry" : drafting ? "laptop" : "writing"}
+          text={job.error ? SORRY : drafting ? "초안을 다시 쓰고 있어요. 금방 돼요!" : "대본을 읽고 내 말로 고쳐 봐요. 다 됐으면 확정!"} />
         <div>
           <h1>대본을 읽고, 내 말로 고쳐요</h1>
           <p className="ep-muted">장면을 하나씩 눌러 대사와 화면을 확인해요. 다 됐으면 확정!</p>

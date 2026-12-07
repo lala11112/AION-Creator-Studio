@@ -15,7 +15,8 @@ import { expectedFor } from "./progressRules";
 import { sourceLabel } from "./ScriptStep";
 import { materialsLine, shotListText } from "./seriesRules";
 import Disclosure from "./ui/Disclosure";
-import StepHero, { Arrow } from "./ui/StepHero";
+import { StageSay } from "../stage/WorkStage";
+import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { isVoiced, voiceChip } from "./voiceRules";
 
@@ -277,7 +278,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   return (
     <main className="ep-page narrow">
       {board.state === "running" && job && (
-        <StepHero compact mood="fixing" title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
+        <StepHero compact mood="filming" say="AI가 만드는 동안 저는 전부 찍고 있어요!"
+          title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
           <JobProgress job={job.view} kind={python ? "python" : "unity"} sceneTime={production.sceneTime} />
           {!python && <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>}
           <button className="ep-link" onClick={stop}>■ 멈추기</button>
@@ -287,6 +289,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
 
       {board.state === "check" && scene && record && (
         <section className="ep-card ep-scene-check">
+          <StageSay mood={filming ? "filming" : record.previewAssetId ? "thumbsup" : "sorry"}
+            text={filming ? "장면을 찍고 있어요. 잠깐만요!" : record.previewAssetId ? `장면 ${board.number} 완성! 잘 나왔는지 봐 주세요.` : "앗, 장면을 못 찍었어요. 다시 찍어 볼까요?"} />
           <h1><span className="ep-num">{board.number}</span><span>{scene.title}</span></h1>
           {record.previewAssetId
             ? (
@@ -331,7 +335,7 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       )}
 
       {board.state === "failed" && scene && record && (
-        <StepHero compact mood="oops" title={`장면 ${board.number}에서 멈췄어요`}>
+        <StepHero compact mood="oops" title={`장면 ${board.number}에서 멈췄어요`} say="괜찮아요, 다시 하면 돼요. 왜 멈췄는지 같이 봐요.">
           <div className="ep-error">
             {stoppedText(python ? "python" : "unity", record)}
             {needsSettings(record.errorCode) && <> <button className="ep-link" onClick={() => context.openSettings()}>설정 열기</button></>}
@@ -352,7 +356,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       )}
 
       {board.state === "waiting" && (
-        <StepHero compact mood={error ? "sorry" : "thumbsup"} title={`만들 장면이 ${board.left}개 남았어요`}>
+        <StepHero compact mood={error ? "sorry" : "thumbsup"} title={`만들 장면이 ${board.left}개 남았어요`}
+          say={error ? SORRY : "준비됐어요! 버튼을 누르면 만들기 시작해요."}>
           {problem}
           <div className="ep-go">
             <button className="ep-btn big cta" disabled={busy} onClick={start}>{startLabel(project)} <Arrow /></button>
@@ -361,7 +366,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       )}
 
       {board.state === "done" && (
-        <StepHero compact mood="celebrate" title={board.total ? "다 만들었어요" : "이 편에는 AI가 만들 장면이 없어요"}>
+        <StepHero compact mood="celebrate" title={board.total ? "다 만들었어요" : "이 편에는 AI가 만들 장면이 없어요"}
+          say={board.total ? "장면을 다 만들었어요! 이제 목소리를 입혀요." : "이번 편은 바로 목소리로 넘어가면 돼요."}>
           {problem}
           <div className="ep-go">
             <button className="ep-btn big cta" onClick={() => context.go("voice")}>목소리 넣기 <Arrow /></button>

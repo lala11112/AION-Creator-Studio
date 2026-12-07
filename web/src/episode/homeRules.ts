@@ -2,10 +2,10 @@ import type { Job, Summary } from "../types";
 import type { HomeGame, SeriesOverview, SeriesState, TvPhase } from "./episodeTypes";
 import { activeSeries, episodesOf, isGameSeries } from "./seriesRules";
 
-/** Every word the home screen shows above "지난 편". Five chunks at most are on screen at once. */
+/** The words of the lobby that the rules here choose: the headline and what the monitor says. */
 export const HOME_COPY = {
-  line: "기능 하나 만들 때마다 영상 한 편",
-  tagline: "게임 개발 영상 메이커",
+  line: "클릭 한번으로 당신의 모든 과정을 영상으로 기록하세요!",
+  tagline: "인디게임 개발 과정을 포트폴리오 영상으로",
   empty: "내 게임이 여기에 나와요",
   shooting: "내 게임을 찍고 있어요…",
   noTool: "이 게임에는 아직 촬영 도구가 없어요",
@@ -25,8 +25,14 @@ export type HomeAction =
 
 export function homeAction(state: SeriesState, projects: Summary[]): HomeAction {
   const series = activeSeries(state);
+  return series && !isGameSeries(series) ? { kind: "plain" } : lobbyAction(state, projects);
+}
+
+/** What the lobby's strong button does, for a series with a game or without one. */
+export type LobbyAction = Exclude<HomeAction, { kind: "plain" }>;
+export function lobbyAction(state: SeriesState, projects: Summary[]): LobbyAction {
+  const series = activeSeries(state);
   if (!series) return { kind: "connect" };
-  if (!isGameSeries(series)) return { kind: "plain" };
   // The episode touched last, whatever order the list came in.
   let latest: Summary | null = null;
   for (const p of episodesOf(projects, state, series.id)) {
@@ -38,9 +44,17 @@ export function homeAction(state: SeriesState, projects: Summary[]): HomeAction 
   return { kind: "resume", id: latest.id, title: latest.episode.topic };
 }
 
+/** The two lines of the lobby's strong button. `count` is how many episodes the series has. */
+export function lobbyPrimary(action: LobbyAction, seriesName: string | null, count: number): { title: string; sub: string } {
+  if (action.kind === "connect") return { title: "기록 시작하기", sub: "내 게임을 연결하고 첫 편을 만들어요" };
+  if (action.kind === "resume") return { title: "이어서 기록하기", sub: `«${action.title}» 만들던 편이에요` };
+  const first = count === 0 || (count === 1 && action.kind === "reuse");
+  return { title: first ? "기록 시작하기" : "새 편 기록하기", sub: `«${seriesName ?? ""}»의 ${first ? "첫" : "다음"} 편을 만들어요` };
+}
+
 /** The TV's one line and its button. A playing clip shows neither, except [▶ 해보기] (`play`) for a Python game; the
  *  strong button below never depends on this. */
-export function tvView(action: HomeAction, game: HomeGame | null, phase: TvPhase):
+export function tvView(action: Pick<HomeAction, "kind">, game: HomeGame | null, phase: TvPhase):
   { text: string | null; button: "내 게임 찍기" | "다시 찍기" | null; play: boolean } {
   const python = game?.kind === "python";
   const view = ((): { text: string | null; button: "내 게임 찍기" | "다시 찍기" | null } => {

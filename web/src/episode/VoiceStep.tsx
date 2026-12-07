@@ -7,7 +7,8 @@ import LineCard, { type CardMode } from "./LineCard";
 import { allLines } from "./lineRules";
 import MaterialPicker from "./MaterialPicker";
 import Disclosure from "./ui/Disclosure";
-import StepHero, { Arrow } from "./ui/StepHero";
+import { StageSay } from "../stage/WorkStage";
+import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
 import { useLineEdits } from "./useLineEdits";
 import {
@@ -216,7 +217,8 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
           {failed && <div className="ep-error" role="alert">{failed}</div>}
         </LineCard>
       ) : stage === "others" ? (
-        <StepHero compact mood={failed ? "sorry" : "recording"} title={mineToo ? "목소리를 TTS로 만들어요" : "다른 목소리를 만들어요"}>
+        <StepHero compact mood={failed ? "sorry" : "recording"} title={mineToo ? "목소리를 TTS로 만들어요" : "다른 목소리를 만들어요"}
+          say={failed ? SORRY : "목소리를 만들고 있어요. 잠깐만요!"}>
           {job.view && <JobProgress job={job.view} />}
           {failed && <div className="ep-error" role="alert">{failed}</div>}
           {undo}
@@ -281,7 +283,8 @@ export default function VoiceStep({ context }: { context: EpisodeContext }) {
         </StepHero>
       ) : (
         <StepHero compact mood={failed ? "sorry" : "listening"}
-          title={!lines.length ? "대사가 없어요" : missing ? `녹음 안 한 줄이 ${missing}개 있어요` : "목소리가 다 들어갔어요"}>
+          title={!lines.length ? "대사가 없어요" : missing ? `녹음 안 한 줄이 ${missing}개 있어요` : "목소리가 다 들어갔어요"}
+          say={failed ? SORRY : !lines.length ? "이번 편에는 읽을 대사가 없어요." : missing ? "아직 비어 있는 줄이 있어요. 지금 채워도, 이대로 가도 돼요." : "목소리가 다 들어갔어요! 마지막 단계로 가요."}>
           {failed && <div className="ep-error" role="alert">{failed}</div>}
           {undo}
           <div className="ep-go">

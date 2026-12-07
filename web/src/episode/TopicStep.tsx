@@ -4,7 +4,7 @@ import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import JobProgress from "./JobProgress";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
-import StepHero, { Arrow } from "./ui/StepHero";
+import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
@@ -35,7 +35,8 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
   const typed = custom.trim();
   return (
     <main className="ep-page">
-      <StepHero mood={job.error ? "sorry" : thinking ? "thinking" : "idea"} title="이번 편에 뭘 만들까요?">
+      <StepHero mood={job.error ? "sorry" : thinking ? "thinking" : "idea"} title="이번 편에 뭘 만들까요?"
+        say={job.error ? SORRY : thinking ? "주제를 고르고 있어요. 금방 돼요!" : cards.length ? "마음에 드는 카드를 누르면 바로 시작해요!" : "이번 편엔 뭘 만들까요? 한 줄이면 충분해요!"}>
         <div className="ep-ask ep-wide">
           <input className="ep-note" aria-label="이번 편 주제" autoFocus value={custom} maxLength={120}
             placeholder={gameMode ? "예: 구르기로 적 공격 피하기" : "예: 노트북으로 녹화한 엑셀 수업을 5분으로 정리하기"}

@@ -1,33 +1,25 @@
 import type { ReactNode } from "react";
+import { useStageSay } from "../../stage/WorkStage";
+import { firstSentence } from "../homeRules";
 import Mascot, { type Mood } from "../Mascot";
-import { Twinkles } from "./Art";
-import Bubble from "./Bubble";
 
-/** The top of every step: the mascot in the step's mood, one headline, one sentence it says, then the main button.
- *  Everything else on the screen sits below it. */
-export default function StepHero({ mood, title, say, children, compact = false, size, flip = false }: {
-  mood: Mood; title: ReactNode; say?: string; children?: ReactNode; compact?: boolean; size?: number; flip?: boolean;
+/** What 별바람 says when something went wrong; the screen shows what it was. */
+export const SORRY = "앗, 잘 안 됐어요. 아래 안내를 같이 봐요.";
+
+/** The top of every step: one headline, then the main button. The mood and the one sentence go to 별바람, who stands on
+ *  the stage beside the paper and says it; of a long explanation 별바람 says the first sentence and the paper keeps it
+ *  whole. Everything else on the screen sits below. */
+export default function StepHero({ mood, title, say, children, compact = false }: {
+  mood: Mood; title: ReactNode; say?: string; children?: ReactNode; compact?: boolean;
 }) {
+  const short = say && say.length > 60 ? firstSentence(say) : say;
+  useStageSay(mood, short);
   return (
-    <section className={`ep-card ep-stephero${compact ? " compact" : ""}`}>
-      <MascotScene mood={mood} size={size ?? (compact ? 116 : 160)} flip={flip} />
-      <div className="ep-stephero-body">
-        <h1>{title}</h1>
-        {say && <Bubble text={say} />}
-        {children}
-      </div>
+    <section className={`ep-stephero${compact ? " compact" : ""}`}>
+      <h1>{title}</h1>
+      {say && short !== say && <p className="ep-say-more">{say}</p>}
+      {children}
     </section>
-  );
-}
-
-/** The mascot on a slowly turning dashed ring with sparkles; it pops in again whenever its mood changes. */
-export function MascotScene({ mood, size = 150, flip = false }: { mood: Mood; size?: number; flip?: boolean }) {
-  return (
-    <div className="ep-mascot-wrap">
-      <span className="ep-halo" aria-hidden />
-      <Twinkles />
-      <Mascot key={mood} mood={mood} size={size} flip={flip} />
-    </div>
   );
 }
 

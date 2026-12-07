@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Summary } from "../types";
 import type { Series, SeriesOverview, SeriesState } from "./episodeTypes";
-import { BUTTON, HOME_COPY, PY_COPY, extraLine, firstSentence, homeAction, seriesWarnings, shotEnd, tvView } from "./homeRules";
+import { BUTTON, HOME_COPY, PY_COPY, extraLine, firstSentence, homeAction, lobbyAction, lobbyPrimary, seriesWarnings, shotEnd, tvView } from "./homeRules";
 
 const series = (id: string, game = ""): Series => ({
   id, name: id, description: "", creatorName: "하이작", gameProjectPath: game, styleDocPath: "", materialsPath: "", mediaRoot: "", obsScene: "",
@@ -78,8 +78,19 @@ describe("home screen rules", () => {
     expect(seriesWarnings(overview, "p")).toEqual([]);
     expect(seriesWarnings(null, "g")).toEqual([]);
   });
+  it("로비의 큰 버튼", () => {
+    const p = state("p", series("p"));
+    expect(lobbyAction(state(null), [])).toEqual({ kind: "connect" });
+    expect(lobbyAction(p, [])).toEqual({ kind: "new" });
+    expect(lobbyAction(p, [ep("wip", "2026-12-03T00:00:00Z", "기둥", 0, "p")])).toEqual({ kind: "resume", id: "wip", title: "기둥" });
+    expect(lobbyPrimary({ kind: "connect" }, null, 0)).toEqual({ title: "기록 시작하기", sub: "내 게임을 연결하고 첫 편을 만들어요" });
+    expect(lobbyPrimary({ kind: "new" }, "내 게임", 0)).toEqual({ title: "기록 시작하기", sub: "«내 게임»의 첫 편을 만들어요" });
+    expect(lobbyPrimary({ kind: "reuse", id: "a" }, "내 게임", 1).title).toBe("기록 시작하기");
+    expect(lobbyPrimary({ kind: "new" }, "내 게임", 2)).toEqual({ title: "새 편 기록하기", sub: "«내 게임»의 다음 편을 만들어요" });
+    expect(lobbyPrimary({ kind: "resume", id: "a", title: "기둥" }, "내 게임", 2)).toEqual({ title: "이어서 기록하기", sub: "«기둥» 만들던 편이에요" });
+  });
   it("정해 둔 글", () => {
-    expect([HOME_COPY.line, HOME_COPY.tagline]).toEqual(["기능 하나 만들 때마다 영상 한 편", "게임 개발 영상 메이커"]);
+    expect([HOME_COPY.line, HOME_COPY.tagline]).toEqual(["클릭 한번으로 당신의 모든 과정을 영상으로 기록하세요!", "인디게임 개발 과정을 포트폴리오 영상으로"]);
     expect(BUTTON).toEqual({ connect: "내 게임 연결하기", new: "이번 편 만들기", reuse: "이번 편 만들기", resume: "만들던 편 이어서" });
   });
 });

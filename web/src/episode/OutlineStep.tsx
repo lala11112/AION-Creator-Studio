@@ -7,7 +7,7 @@ import { episodeOf } from "./episodeSteps";
 import JobProgress from "./JobProgress";
 import { firstSentence, outlineRows, outlineState, primaryAction } from "./outlineRules";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
-import StepHero, { Arrow } from "./ui/StepHero";
+import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { gameKindOf, isGameSeries } from "./seriesRules";
 import { useEpisodeJob } from "./useEpisodeJob";
 
@@ -70,7 +70,9 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
     : state === "confirmed" ? "이 줄거리로 정했어요" : gameMode ? "이 줄거리로 만들까요?" : "이 줄거리로 갈까요?";
   return (
     <main className="ep-page narrow">
-      <StepHero compact mood={job.error ? "sorry" : state === "receiving" ? "laptop" : state === "confirmed" ? "thumbsup" : "writing"} title={title}>
+      <StepHero compact mood={job.error ? "sorry" : state === "receiving" ? "laptop" : state === "confirmed" ? "thumbsup" : "writing"} title={title}
+        say={job.error ? SORRY : state === "receiving" ? "AI랑 줄거리를 짜고 있어요. 금방 돼요!" : state === "empty" ? "줄거리부터 받아 볼까요?"
+          : state === "confirmed" ? "줄거리가 정해졌어요. 이제 만들러 가요!" : "이렇게 짜 봤어요. 마음에 들면 바로 만들어요!"}>
         {state === "receiving" && job.view && <JobProgress job={job.view} heroTitle={title} />}
         {state === "receiving" && <button className="ep-link" onClick={job.cancel}>그만두기</button>}
         {(state === "ready" || state === "confirmed") && (
