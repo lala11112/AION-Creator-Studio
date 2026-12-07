@@ -1,11 +1,11 @@
 {
   "name": "aion-creator-studio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "AION Creator Studio Windows desktop",
   "author": "AION",
   "license": "UNLICENSED",
   "private": true,
   "main": "main.cjs",
-  "scripts": {"start": "electron .", "package": "node package.cjs", "test": "node --test notify.test.cjs cli.test.cjs"},
+  "scripts": {"start": "electron .", "package": "node package.cjs", "test": "node --test notify.test.cjs cli.test.cjs engine.test.cjs"},
   "devDependencies": {"electron": "45.0.0", "@electron/packager": "20.3.0"}
 }

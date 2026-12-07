@@ -63,17 +63,18 @@ class FrozenRunnerTest(unittest.TestCase):
         # studio.pygame_runner: the same module; the dev path runs it as __main__ instead of importing it by name.
         self.assertEqual(extra - {'studio.pygame_runner'}, set())
 
-    def test_build_script_keeps_the_runner_flags(self):
-        # Without pygame the packaged runner cannot start; without hash_seed=0 (PyInstaller ignores PYTHONHASHSEED) the
-        # packaged form films a different video for the same game and scene.
-        lines = (APP / 'build-desktop.ps1').read_text(encoding='utf-8').splitlines()
-        index = next(i for i, line in enumerate(lines) if '-m PyInstaller' in line)
-        build = lines[index].split()
-        for name in ('pygame', 'studio.pygame_runner', 'studio.pygame_safety', 'math', 'random', 'collections', 'itertools',
-                     'functools', 'heapq', 'bisect', 'colorsys'):
-            self.assertIn(name, [build[i + 1] for i, word in enumerate(build) if word == '--hidden-import'])
-        self.assertIn(['--python-option', 'hash_seed=0'], [build[i:i + 2] for i in range(len(build))])
-        self.assertTrue(lines[index - 1].strip().startswith('#'), 'the build line needs its comment')
+    def test_build_script_ships_python_and_the_source_not_a_frozen_exe(self):
+        # The shipped engine is the official python.exe running launch.py (tools/build_engine.py): an exe frozen by us
+        # is unsigned, and Windows security on another PC refused to start it ("spawn UNKNOWN", 2026-12-07).
+        script = (APP / 'build-desktop.ps1').read_text(encoding='utf-8')
+        self.assertIn('tools\\build_engine.py', script)
+        self.assertNotIn('PyInstaller', script)
+
+    def test_the_shipped_runner_gets_its_fixed_hash_seed_from_the_environment(self):
+        # The shipped engine starts the runner in the dev form, where PYTHONHASHSEED decides the seed; without 0 the
+        # same game and scene would film a different video.
+        self.assertEqual(pygame_game._environment(True)['PYTHONHASHSEED'], '0')
+        self.assertEqual(pygame_game._environment(False)['PYTHONHASHSEED'], '0')
 
     def test_requirements_pin_pygame(self):
         for name in ('requirements.txt', 'requirements-desktop-build.txt'):

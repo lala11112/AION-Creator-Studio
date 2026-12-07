@@ -511,7 +511,8 @@ def prepare_agy_folder(work):
 
 
 def agy_deny_command():
-    """The packaged engine has no agy_deny.py on disk: it runs the hook as `AionBackend.exe --agy-deny` (see launch.py)."""
+    """An engine frozen into one exe has no agy_deny.py on disk: it runs the hook as `<exe> --agy-deny` (see launch.py).
+    The shipped engine is Python with this source beside it (tools/build_engine.py) and runs the file."""
     if getattr(sys, 'frozen', False):
         return subprocess.list2cmdline([sys.executable, '--agy-deny'])
     return subprocess.list2cmdline([sys.executable, str(Path(__file__).with_name('agy_deny.py'))])

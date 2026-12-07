@@ -1,4 +1,4 @@
-// Packaged smoke for 2026-10-30: runs the PACKAGED AionBackend.exe (which serves the packaged web build)
+// Packaged smoke for 2026-10-30: runs the PACKAGED engine (which serves the packaged web build)
 // against QA data folders only, and drives it with Playwright.
 // Real AI calls allowed here: exactly one Codex model/list (free) and one short planning message.
 // Never: fal.ai key save/check/generation, YouTube connect/analytics/search/upload, Claude or Antigravity calls.
@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 
 const app = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const root = resolve(app, '..');
-const backendExe = resolve(app, 'desktop', 'dist', 'AION Creator Studio-win32-x64', 'resources', 'backend', 'AionBackend.exe');
+// Since 0.3.1 the packaged engine is Python with the app's source beside it (tools/build_engine.py).
+const engine = resolve(app, 'desktop', 'dist', 'AION Creator Studio-win32-x64', 'resources', 'backend');
+const backendExe = resolve(engine, 'python', 'python.exe');
 const emptyData = resolve(app, '.runtime', 'qa-20261030-empty');
 const smokeData = resolve(app, '.runtime', 'qa-20261030-smoke');
 const run = resolve(app, '.runtime', `aion-2026-10-30-smoke-${Date.now()}`);
@@ -28,7 +30,7 @@ const fail = (name, error) => { evidence.failures.push({ name, error: String(err
 async function startBackend(dataDir, label) {
   const sessionFile = resolve(run, `session-${label}.json`);
   const log = openSync(resolve(run, `backend-${label}.log`), 'w');
-  const child = spawn(backendExe, ['--no-browser', '--data-dir', dataDir, '--session-file', sessionFile], { cwd: resolve(backendExe, '..'), windowsHide: true, stdio: ['ignore', log, log] });
+  const child = spawn(backendExe, ['-s', '-B', resolve(engine, 'app', 'launch.py'), '--no-browser', '--data-dir', dataDir, '--session-file', sessionFile], { cwd: resolve(backendExe, '..'), windowsHide: true, stdio: ['ignore', log, log] });
   const deadline = Date.now() + 60000;
   while (!existsSync(sessionFile)) {
     if (Date.now() > deadline || child.exitCode !== null) throw Error('packaged backend did not start');

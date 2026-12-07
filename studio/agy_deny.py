@@ -2,7 +2,7 @@
 
 The AI choice asks Gemini for text only. The work folder's agent has no tools; this hook is the second lock.
 Standard library only: it runs as `python agy_deny.py` with the tool call as JSON on stdin.
-The packaged engine runs it as `AionBackend.exe --agy-deny` (launch.py).
+An engine frozen into one exe runs it as `<exe> --agy-deny` (launch.py); the shipped engine is not frozen since 0.3.1.
 """
 import json
 import sys

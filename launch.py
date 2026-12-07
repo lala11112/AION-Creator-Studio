@@ -3,6 +3,9 @@ import sys
 
 
 def main():
+    # The three forms below are for an engine frozen into one exe (sys.frozen), written here as "the packaged engine".
+    # The shipped engine is not frozen since 0.3.1: it is Python with this source beside it (tools/build_engine.py),
+    # and starts these helpers the way a source checkout does.
     # The packaged engine runs a simple game as its own child: no lock, no server, and nothing the dev runner
     # (-m studio.pygame_runner) does not load either (the runner's guard lets a game import only what is already loaded;
     # its environment has no home folder). So every other import of this file comes after this branch.

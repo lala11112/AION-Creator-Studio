@@ -4,7 +4,8 @@ The desktop app ends a stuck engine with `taskkill /T` (the engine and everythin
 kill-on-close job (lifecycle.py). A Unity editor or OBS the user asked for must survive both: this launcher starts it
 outside the job when the job allows it, prints its process id and exits, which leaves the program without a living parent.
 
-Run as `python -m studio.toolstart <cwd or ''> <exe> [args...]`, or `AionBackend.exe --start-tool ...` (launch.py).
+Run as `python -m studio.toolstart <cwd or ''> <exe> [args...]`; an engine frozen into one exe runs it as
+`<exe> --start-tool ...` (launch.py).
 Standard library only.
 """
 import subprocess

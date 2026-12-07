@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } = requi
 const { spawn } = require('node:child_process');
 const { createNotifier } = require('./notify.cjs');
 const { loginProgram } = require('./cli.cjs');
+const { engineCommand, engineEnv, windowsReason, refusedMessage, keepTail, endedMessage } = require('./engine.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -40,14 +41,18 @@ function ownsSender(event) {
 }
 
 async function startBackend() {
-  const executable = app.isPackaged
-    ? path.join(process.resourcesPath, 'backend', 'AionBackend.exe')
-    : path.resolve(__dirname, '..', '.venv', 'Scripts', 'python.exe');
-  const args = app.isPackaged ? [] : [path.resolve(__dirname, '..', 'launch.py')];
+  const { executable, args } = engineCommand(app.isPackaged, process.resourcesPath, __dirname);
   args.push('--no-browser', '--data-dir', dataRoot, '--session-file', sessionPath, '--owner-token',ownerToken,'--watch-stdin','--parent-pid',String(process.pid));
-  backend = spawn(executable, args, { cwd: path.dirname(executable), windowsHide:true,detached:true, stdio:['pipe','ignore','ignore'] });
-  let failed = false;
-  backend.on('error', () => { failed = true; });
+  try {
+    backend = spawn(executable, args, { cwd: path.dirname(executable), env: engineEnv(), windowsHide:true,detached:true, stdio:['pipe','ignore','pipe'] });
+  } catch (error) {
+    throw Error(refusedMessage(error, executable, windowsReason(executable)));
+  }
+  // The engine's error output is read for as long as it runs (a pipe nobody reads would stop the engine) and only its
+  // end is kept: when the engine ends before it is ready, those lines are the only word on why.
+  let failed = false, refused = null, said = Buffer.alloc(0);
+  backend.stderr.on('data', chunk => { said = keepTail(said, chunk); });
+  backend.on('error', error => { failed = true; refused = error; });
   backend.on('exit', () => {
     failed = true;
     if (window && !closing) {
@@ -65,7 +70,11 @@ async function startBackend() {
         throw Error('잘못된 로컬 실행 정보입니다.');
       return;
     }
-    if (failed) throw Error('편집 엔진을 시작하지 못했습니다. 이미 열린 딸깍 PD 창이 있는지 확인해 주세요.');
+    if (failed) {
+      if (refused) throw Error(refusedMessage(refused, executable));
+      await new Promise(resolve => setTimeout(resolve, 300));   // its last lines may still be on their way
+      throw Error(endedMessage(said));
+    }
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   throw Error('편집 엔진 시작 시간이 초과되었습니다.');

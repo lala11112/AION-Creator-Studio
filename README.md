@@ -14,6 +14,7 @@ $f = "$env:TEMP\install-ddalkkak-pd.ps1"; iwr -useb https://github.com/lala11112
 - 같은 줄을 다시 실행하면 최신 버전으로 바뀝니다. 프로젝트와 설정은 `%APPDATA%\AION Creator Studio`에 따로 있어서 그대로 남습니다.
 - 직접 하려면 릴리스의 `AION-Creator-Studio-win-x64.zip`을 받아 풀고 폴더 안의 `AION Creator Studio.exe`를 엽니다. exe만 따로 꺼내면 열리지 않으니 폴더째 두세요.
 - 지우려면 설치 폴더와 바로가기를 지웁니다. 만든 프로젝트까지 지우려면 `%APPDATA%\AION Creator Studio`도 지웁니다.
+- 열 때 **편집 엔진을 시작하지 못했습니다**가 나오면 창에 적힌 이유와 파일을 보고, 백신이나 Windows 보안의 보호 기록에서 그 파일이 막혔는지 확인합니다. 0.3.0은 서명 없는 엔진 exe 때문에 일부 PC에서 `spawn UNKNOWN`으로 열리지 않았습니다. 0.3.1부터 엔진은 서명된 공식 Python으로 돕니다. 설치 줄을 다시 실행하면 바뀝니다.
 
 ### 함께 있어야 하는 것
 
@@ -22,7 +23,7 @@ $f = "$env:TEMP\install-ddalkkak-pd.ps1"; iwr -useb https://github.com/lala11112
 
 ## 소스에서 빌드
 
-Python 3.11 이상, Node.js 20.19 이상, Git, FFmpeg가 필요합니다. 지금 개발 브랜치는 `feat/ai-choice-python-manual`입니다.
+Python 3.11 이상(python.org 설치판), Node.js 20.19 이상, Git, FFmpeg가 필요합니다. 지금 개발 브랜치는 `feat/ai-choice-python-manual`입니다. 앱에 넣는 엔진은 빌드한 PC의 Python과 이 저장소의 소스 그대로입니다(`tools/build_engine.py`). Microsoft Store의 Python은 폴더 구성이 달라 엔진으로 넣을 수 없습니다.
 
 ```powershell
 git clone -b feat/ai-choice-python-manual https://github.com/lala11112/AION-Creator-Studio.git
