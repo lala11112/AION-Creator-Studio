@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { createNotifier } = require('./notify.cjs');
+const { loginProgram } = require('./cli.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -167,10 +168,7 @@ async function createWindow() {
       if (executable) {spawn(executable, [], {detached:true,stdio:'ignore'}).unref(); return 'Antigravity 앱에서 계정 로그인을 확인한 뒤 연결 확인을 눌러 주세요.';}
       return 'Antigravity 앱의 계정 메뉴에서 로그인한 뒤 연결 확인을 눌러 주세요.';
     }
-    const candidates = provider === 'claude'
-      ? [path.join(home,'AppData','Roaming','npm','node_modules','@anthropic-ai','claude-code','bin','claude.exe')]
-      : [path.join(home,'AppData','Local','Programs','OpenAI','Codex','bin','codex.exe')];
-    const executable = candidates.find(p => fs.existsSync(p));
+    const executable = loginProgram(provider, home);
     if (!executable) return '공식 CLI를 찾지 못했습니다. 기존 앱에서 로그인한 뒤 연결 확인을 눌러 주세요.';
     const command = `& '${executable.replaceAll("'", "''")}' ${provider === 'claude' ? 'auth login' : 'login'}; Read-Host 'Enter to close'`;
     spawn('powershell.exe', ['-NoProfile','-NoExit','-Command',command], {detached:true,windowsHide:false,stdio:'ignore'}).unref();

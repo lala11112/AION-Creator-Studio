@@ -325,6 +325,26 @@ class RouterTest(unittest.TestCase):
             ai_router.read_claude_stream(lines[:3])
         self.assertEqual(caught.exception.code, 'failed')
 
+    def test_a_refused_claude_job_reads_as_korean_sentences(self):
+        def refused(result):
+            with self.assertRaises(AIError) as caught:
+                ai_router.read_claude_stream([json.dumps({'type': 'result', 'is_error': True, **result})])
+            self.assertEqual(caught.exception.code, 'failed')
+            return str(caught.exception)
+        # Real run 2026-12-07: this English ran straight into "자동으로 다시 보내지 않았어요." with no full stop.
+        ended = ('Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` '
+                 'to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs')
+        self.assertEqual(refused({'subtype': 'success', 'result': ended}), ai_router.CLAUDE_LOGIN_AGAIN)
+        self.assertEqual(refused({'subtype': 'success', 'result': 'Not logged in · Please run /login'}),
+                         ai_router.CLAUDE_LOGIN_AGAIN)
+        self.assertNotIn('authenticate', ai_router.CLAUDE_LOGIN_AGAIN)
+        # Anything else keeps Claude Code's words, after ours and marked as its own.
+        self.assertEqual(refused({'subtype': 'success', 'result': 'Claude AI usage  limit\nreached'}),
+                         '답하지 못했어요. 자동으로 다시 보내지 않았어요. (알려 준 이유: Claude AI usage limit reached)')
+        self.assertEqual(refused({'subtype': 'error_max_turns'}),
+                         '답하지 못했어요. 자동으로 다시 보내지 않았어요. (알려 준 이유: error_max_turns)')
+        self.assertEqual(refused({'subtype': 'success', 'result': ''}), '답하지 못했어요. 자동으로 다시 보내지 않았어요.')
+
     def test_read_claude_stream_refuses_tool_use(self):
         lines = [json.dumps({'type': 'assistant', 'message': {'content': [
                      {'type': 'tool_use', 'name': 'Read', 'input': {'file_path': 'C:/secret'}}]}}),
@@ -497,6 +517,30 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), 'Gemini: ' + ai_router.TIMED_OUT)
         self.assertIsNone(caught.exception.__cause__.__cause__)
         self.assertNotIn('SECRET', str(caught.exception))
+
+    def test_check_refuses_a_claude_login_that_has_ended(self):
+        # Real run 2026-12-07: `auth status` said loggedIn: true for a login that had ended on 11-19, the check said
+        # "확인했어요", and the first job failed with "this login reached its time limit and cannot be renewed".
+        ai_router.FAKE = None
+        studio = self.studio(block('claude'))
+        claude = self.root / 'claude.exe'
+        claude.write_text('', encoding='utf-8')
+        answer = {'loggedIn': True, 'authMethod': 'claude.ai', 'apiProvider': 'firstParty', 'subscriptionType': 'max'}
+
+        def checked(ends):
+            reply = json.dumps({**answer, **({'loginExpiresAt': ends} if ends is not None else {})})
+            with patch('studio.ai_router.run_cli', return_value=(0, reply)), patch('studio.ai_router.CLAUDE_EXE', claude):
+                return ai_router.check(studio, 'claude')['connections']['claude']
+
+        over = checked('2026-11-19T19:49:43.818Z')
+        self.assertEqual((over['status'], over['message']), ('login', ai_router.CLAUDE_LOGIN_OVER))
+        with self.assertRaises(AIError) as caught:  # so a job stops before it starts, with the settings to open
+            ai_router.choose(studio, 'draft')
+        self.assertEqual(caught.exception.code, 'ai_not_connected')
+        # A later end, or no end that can be read, is not an ended login.
+        for ends in ('2999-01-04T18:45:16.380Z', None, 'soon', 12, '2026-11-19T19:49:43'):
+            self.assertEqual(checked(ends)['status'], 'ready', ends)
+        self.assertEqual(ai_router.choose(studio, 'draft')['ai'], 'claude')
 
     def test_check_reads_login_only(self):
         ai_router.FAKE = None

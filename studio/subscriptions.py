@@ -1,7 +1,9 @@
 """Existing subscription CLIs, no credential-file access and no provider fallback."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import threading
@@ -13,10 +15,53 @@ from .planning import PROVIDERS
 
 HOME = Path.home()
 CLAUDE_HELPER = HOME / 'mcp-servers/claude-review/consult_claude.ts'
-# Native installer location first; older npm installs remain supported.
-CLAUDE_EXE = next((p for p in (HOME / '.local/bin/claude.exe',
-    HOME / 'AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe') if p.is_file()),
-    HOME / '.local/bin/claude.exe')
+def desktop_claude(root):
+    """The Claude Code inside the Claude desktop app, newest version first, or None. Layout seen on a Windows Store
+    install (2026-12-07): <root>/<package>/claude-code/<version>/<build>/claude.exe, root = %LOCALAPPDATA%/Claude-Data."""
+    def version(path):
+        return tuple(int(part) if part.isdigit() else -1 for part in path.parent.parent.name.split('.'))
+    try:
+        found = sorted(Path(root).glob('*/claude-code/*/*/claude.exe'), key=lambda path: (version(path), path.parent.name))
+    except OSError:
+        return None
+    return found[-1] if found else None
+
+
+def find_claude(home=HOME, which=shutil.which):
+    """Claude Code's program on this PC: the native installer's place first, then an older npm install, then a real
+    .exe on PATH (never a .cmd: see ai_router._real_exe), and last the one inside the Claude desktop app. A PC with
+    only that app used to read as "Claude Code가 이 PC에 없어요" (real run 2026-12-07). With none, the native
+    installer's path, so every caller still has one path to name and to test."""
+    home = Path(home)
+    on_path = which('claude')
+    places = [home / '.local/bin/claude.exe',
+              home / 'AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe',
+              Path(on_path) if on_path and Path(on_path).suffix.lower() == '.exe' else None,
+              desktop_claude(home / 'AppData/Local/Claude-Data')]
+    return next((place for place in places if place and place.is_file()), places[0])
+
+
+CLAUDE_EXE = find_claude()
+# Claude Code's login. Real run 2026-12-07: a login that had ended on 11-19 still read as loggedIn: true, every check
+# said it was fine, and the job then failed with Claude Code's English sentence.
+CLAUDE_LOGIN_WORDS = re.compile(r'failed to authenticate|auth login|/login|not logged in', re.IGNORECASE)
+
+
+def claude_login_over(status):
+    """True when the login's own end (auth status' loginExpiresAt) has passed: Claude Code cannot renew it and
+    refuses every job, yet still reports loggedIn: true. A missing or unreadable time is not an end."""
+    try:
+        end = datetime.fromisoformat(status.get('loginExpiresAt'))
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return end.tzinfo is not None and end <= datetime.now(timezone.utc)
+
+
+def claude_login_refused(said):
+    """True when the sentence Claude Code failed with is about its login (not logged in, or a login that ended)."""
+    return bool(CLAUDE_LOGIN_WORDS.search(str(said or '')))
+
+
 GEMINI_ROOT = HOME / 'mcp-servers/gemini-consult'
 AGY_EXE = HOME / 'AppData/Local/agy/bin/agy.exe'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -115,8 +160,10 @@ class Subscriptions:
                 code, raw = run_cli([CLAUDE_EXE,'auth','status','--json'], cwd=CLAUDE_HELPER.parent, timeout=20)
                 status = json.loads(raw)
                 ready = code == 0 and status.get('loggedIn') is True and status.get('authMethod') == 'claude.ai' and status.get('apiProvider') == 'firstParty' and bool(status.get('subscriptionType'))
-                result.update(status='ready' if ready else 'login_required',
-                    message='Claude 구독 로그인을 확인했습니다.' if ready else 'Claude 구독 계정으로 로그인해 주세요.')
+                over = ready and claude_login_over(status)
+                result.update(status='ready' if ready and not over else 'login_required',
+                    message='Claude 로그인 기간이 끝났습니다. 다시 로그인해 주세요.' if over else
+                    'Claude 구독 로그인을 확인했습니다.' if ready else 'Claude 구독 계정으로 로그인해 주세요.')
             else:
                 code, raw = run_cli([GEMINI_ROOT/'.venv/Scripts/python.exe', GEMINI_ROOT/'gemini_bridge.py','status'], cwd=GEMINI_ROOT, timeout=75)
                 status = json.loads(raw)

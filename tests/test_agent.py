@@ -28,7 +28,10 @@ out({'type': 'assistant', 'message': {'content': [
     {'type': 'text', 'text': '기둥을 배치할게요.'},
     {'type': 'tool_use', 'name': 'mcp__unityMCP__manage_scene', 'input': {'action': 'get_active'}},
     {'type': 'tool_use', 'name': 'Edit', 'input': {'file_path': 'C:/game/Game/Assets/FirstDuel/Runtime/DuelArena.cs'}}]}})
-if 'MODE=error' in prompt:
+if 'MODE=login' in prompt:
+    out({'type': 'result', 'subtype': 'success', 'is_error': True, 'num_turns': 1, 'result':
+         'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`'})
+elif 'MODE=error' in prompt:
     out({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'Claude AI usage limit reached', 'num_turns': 2})
 else:
     final = '다 했어요.\n{"summary": "기둥 두 개를 세웠어요", "changed": true, "demoMenu": "하이작/첫 결투/자동 시연/기둥"}'
@@ -82,6 +85,11 @@ class AgentTest(unittest.TestCase):
         with self.assertRaises(AIError) as caught:
             self.run_fake('MODE=error')
         self.assertIn('usage limit', str(caught.exception))
+
+    def test_an_ended_login_is_said_in_korean(self):
+        with self.assertRaises(AIError) as caught:
+            self.run_fake('MODE=login')
+        self.assertEqual(str(caught.exception), 'Claude Code 로그인이 안 돼 있거나 로그인 기간이 끝났어요. 다시 로그인한 뒤 눌러 주세요.')
 
     def test_crash_without_result_raises(self):
         with self.assertRaises(AIError):

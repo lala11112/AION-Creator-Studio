@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .ai import AIError
 from .store import Invalid
-from .subscriptions import CLAUDE_EXE, NO_WINDOW, _stop_tree, clean_env
+from .subscriptions import CLAUDE_EXE, NO_WINDOW, _stop_tree, claude_login_refused, clean_env
 
 # No shell at all: even read-only git can write any file (`git log --output=...`). AION gives the agent the recent
 # commits in the work order and does all git itself.
@@ -133,5 +133,8 @@ def run_claude(prompt, cwd, *, mcp_config_path, command=None, timeout=2400, canc
         tail = ''.join(errors).strip()[-300:]
         raise AIError('Claude가 결과 없이 끝났어요. ' + (tail or f'종료 코드 {process.returncode}'))
     if result.get('is_error') or result.get('subtype') != 'success':
-        raise AIError('Claude 작업이 실패했어요: ' + str(result.get('result') or result.get('subtype'))[:300])
+        said = str(result.get('result') or result.get('subtype'))[:300]
+        if claude_login_refused(said):  # Claude Code's own sentence is English; a beginner reads this one
+            raise AIError('Claude Code 로그인이 안 돼 있거나 로그인 기간이 끝났어요. 다시 로그인한 뒤 눌러 주세요.')
+        raise AIError('Claude 작업이 실패했어요: ' + said)
     return {'ok': True, **parse_summary(result.get('result')), 'model': model, 'turns': result.get('num_turns')}

@@ -18,7 +18,8 @@ from pathlib import Path
 
 from .ai import AIError
 from .store import Invalid, atomic_json, now
-from .subscriptions import AGY_EXE, CLAUDE_EXE, NO_WINDOW, _stop_tree, clean_env, run_cli
+from .subscriptions import (AGY_EXE, CLAUDE_EXE, NO_WINDOW, _stop_tree, claude_login_over, claude_login_refused, clean_env,
+                            run_cli)
 
 AIS = ('claude', 'codex', 'gemini')
 LABELS = {'claude': 'Claude Code', 'codex': 'Codex', 'gemini': 'Gemini'}
@@ -44,6 +45,9 @@ TIMED_OUT = '정해진 시간 안에 답하지 못했어요. ' + NO_RETRY
 FAILED = '답을 받지 못했어요. 로그인·사용 한도를 확인해 주세요. ' + NO_RETRY
 TOOL_USED = '허용되지 않은 도구를 쓰려고 해서 멈췄어요. 그 답은 쓰지 않았어요.'
 WRONG_SHAPE = '답의 형식이 맞지 않아요. 다시 받아 주세요.'
+# Claude Code's login (see subscriptions.claude_login_over): what the check and a refused job say.
+CLAUDE_LOGIN_OVER = 'Claude Code 로그인 기간이 끝났어요. 다시 로그인해 주세요.'
+CLAUDE_LOGIN_AGAIN = '로그인이 안 돼 있거나 로그인 기간이 끝났어요. 다시 로그인한 뒤 눌러 주세요. ' + NO_RETRY
 
 # Tests and the practice server: when set, run() and check() start no process and only call this (see FakeAI in
 # the plan: text(ai, part, prompt, *, model, effort, output, progress, cancel) and check(ai)). Module-wide, so it
@@ -184,6 +188,8 @@ def _check_claude(folder):
     ready = code == 0 and isinstance(status, dict) and status.get('loggedIn') is True \
         and status.get('authMethod') == 'claude.ai' and status.get('apiProvider') == 'firstParty' \
         and bool(status.get('subscriptionType'))
+    if ready and claude_login_over(status):
+        return {'status': 'login', 'message': CLAUDE_LOGIN_OVER}
     return {'status': 'ready', 'message': 'Claude Code 구독 로그인을 확인했어요.'} if ready else \
         {'status': 'login', 'message': 'Claude Code에 구독 계정으로 로그인해 주세요.'}
 
@@ -464,10 +470,20 @@ def read_claude_stream(lines):
         raise AIError(FAILED, code='failed')
     text = result.get('result')
     if result.get('is_error') or result.get('subtype') != 'success':
-        raise AIError('답하지 못했어요: ' + str(text or result.get('subtype'))[:300] + ' ' + NO_RETRY, code='failed')
+        subtype = result.get('subtype')
+        raise AIError(_claude_failure(text or (subtype if subtype != 'success' else '')), code='failed')
     if not isinstance(text, str) or not text.strip():
         raise AIError(FAILED, code='failed')
     return text
+
+
+def _claude_failure(said):
+    """The sentence for a job Claude Code refused. A login problem gets our own sentence; anything else keeps
+    Claude Code's words (English), after ours and marked as its own, for whoever helps fix it."""
+    said = ' '.join(str(said or '').split())[:300]
+    if claude_login_refused(said):
+        return CLAUDE_LOGIN_AGAIN
+    return f'답하지 못했어요. {NO_RETRY}' + (f' (알려 준 이유: {said})' if said else '')
 
 
 def _claude(studio, prompt, model, effort, progress, cancel, timeout):

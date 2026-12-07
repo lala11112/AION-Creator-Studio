@@ -10,7 +10,7 @@ const { packager } = require('@electron/packager');
   const destinations=await packager({dir:__dirname,name:'AION Creator Studio',platform:'win32',arch:'x64',
     out:path.join(__dirname,'dist'),overwrite:true,asar:true,prune:true,
     executableName:'AION Creator Studio',appBundleId:'kr.aion.creatorstudio',
-    extraResource:[backend],ignore:[/^\/dist($|\/)/,/^\/package\.cjs$/, /^\/node_modules($|\/)/, /^\/notify\.test\.cjs$/],
+    extraResource:[backend],ignore:[/^\/dist($|\/)/,/^\/package\.cjs$/, /^\/node_modules($|\/)/, /^\/(notify|cli)\.test\.cjs$/],
     win32metadata:{CompanyName:'AION',FileDescription:'AION Creator Studio',ProductName:'AION Creator Studio'}});
   // The resource directory is kept under a stable sidecar name.
   for(const dest of destinations){
