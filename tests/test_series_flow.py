@@ -225,6 +225,7 @@ class GeneralSeriesMediaTest(Base):
         self.studio.footage.attach(self.pid, {'cutId': 'c1', 'path': str(self.clip)})
         project = self.studio.footage.attach(self.pid, {'cutId': 'c2', 'path': str(self.photo)})
         self.assertEqual((project['footage']['cuts']['c2']['media'], project['footage']['cuts']['c2']['duration']), ('image', None))
+        self.studio.set_settings({'videoFinish': False})  # the plain video (the YouTube finish: tests/test_finish.py)
         state = self.wait(self.studio.assembly.start(self.pid, {}))
         info = self.studio.media.probe(self.studio.store.resolve_export(self.pid, state['result']['export']['id']))
         self.assertEqual((info['width'], info['height']), (1920, 1080))

@@ -468,13 +468,29 @@ async function partB() {
   await done.waitFor({ timeout: 300000 });
   await sleep(5200); // the confetti of a finished video
   const film = page.locator('.ep-result video');
-  const doneMarks = () => ({ video: film, save: page.getByRole('link', { name: '⬇ 파일로 저장' }), folder: button('📁 폴더 열기'), again: button('↻ 다시 만들기'),
-    home: button('홈으로'), cuts: fold('화면 소재 보기') });
+  const doneMarks = () => ({ video: film, save: page.getByRole('link', { name: '⬇ 파일로 저장' }), shorts: page.getByRole('link', { name: '📱 쇼츠 저장' }),
+    folder: button('📁 폴더 열기'), again: button('↻ 다시 만들기'), got: page.getByText('유튜브 소리 크기에 맞췄어요'), tabs: page.locator('.ep-view-switch'),
+    home: button('홈으로') });
   await freeze(film, 9.2);
   await shot('final-done', doneMarks());
   await see(button('홈으로'), 'end');
   await freeze(film, 9.2);
   await shot('final-video', doneMarks());
+  // 유튜브용 다듬기: the vertical video for Shorts, then the thumbnail and the words to upload with
+  await page.getByRole('tab', { name: '📱 쇼츠' }).click();
+  await sleep(700);
+  await see(button('홈으로'), 'end');
+  await freeze(film, 9.2);
+  await shot('final-shorts', { tabs: page.locator('.ep-view-switch'), tab: page.getByRole('tab', { name: '📱 쇼츠' }), video: film, home: button('홈으로') });
+  await page.getByRole('tab', { name: '🖥 가로 영상' }).click();
+  const publish = page.locator('.ep-publish');
+  const copies = publish.locator('.ep-publish-line');
+  await see(publish.locator('.ep-publish-words'));
+  await shot('final-publish', { thumb: publish.locator('.ep-publish-thumb img'), save: page.getByRole('link', { name: '⬇ 썸네일 저장' }),
+    words: publish.locator('.ep-publish-words'), change: publish.getByRole('button', { name: '바꾸기', exact: true }) });
+  await see(button('✨ AI에게 새로 추천받기'), 'end');
+  await shot('final-copy', { titles: [copies.nth(0), copies.nth(2)], copy: copies.nth(0).getByRole('button'), about: copies.nth(3),
+    ask: button('✨ AI에게 새로 추천받기') });
   await top();
   // AI 꾸미기: both switches on, then the video made again
   await openSettings(button('설정'));
@@ -485,6 +501,12 @@ async function partB() {
   await see(set3.locator('.ep-fx-panel'));
   await shot('settings-fx', { panel: set3.locator('.ep-fx-panel'), sound: switches.nth(0), screen: switches.nth(1), expert: set3.locator('.ep-toggle').first(),
     save: set3.getByRole('button', { name: '저장', exact: true }) });
+  // 영상 다듬기: on from the start, so there is nothing to press for the picture
+  const finishPanel = set3.locator('.ep-fx-panel.mint');
+  const finishSwitches = finishPanel.locator('.ep-switch');
+  await see(finishPanel);
+  await shot('settings-finish', { panel: finishPanel, all: finishSwitches.nth(0), music: finishSwitches.nth(1), opening: finishSwitches.nth(2),
+    shorts: finishSwitches.nth(3), save: set3.getByRole('button', { name: '저장', exact: true }) });
   await see(set3.getByRole('button', { name: '저장', exact: true }), 'end');
   await set3.getByRole('button', { name: '저장', exact: true }).click();
   await set3.waitFor({ state: 'detached' });

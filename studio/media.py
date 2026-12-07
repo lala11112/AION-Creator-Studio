@@ -86,7 +86,7 @@ def _scene_effects(scene, seconds):
         if end - start >= _FRAME:
             effects["zooms"].append((start, end))
     for item in fx.get("texts") or []:
-        if item.get("kind") not in ("title", "keyword"):
+        if item.get("kind") not in ("title", "keyword", "hook"):
             raise ValueError("Invalid effect text kind")
         start = _number(item.get("start"), "effect text start", 0, seconds)
         end = _number(item.get("end"), "effect text end", 0, seconds)
@@ -118,28 +118,110 @@ def _fade_out(seconds, duration):
 _POP = r"{\fscx60\fscy60\t(0,120,\fscx115\fscy115)\t(120,220,\fscx100\fscy100)\fad(0,200)}"
 
 
-def _write_ass(path, scenes, style, width, height):
-    color = style.get("captionColor", "#ffffff")
-    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-        raise ValueError("Invalid caption color")
-    primary = "&H00" + color[5:7] + color[3:5] + color[1:3]
-    font = str(style.get("fontFamily", "Malgun Gothic"))
+def _bgr(value, name):
+    """'#rrggbb' as the 'bbggrr' an ASS colour is written with (the letters keep their case)."""
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ValueError(f"Invalid {name}")
+    return value[5:7] + value[3:5] + value[1:3]
+
+
+def _font_name(value, name):
+    font = str(value)
     if any(c in font for c in ",\r\n") or len(font) > 128:
-        raise ValueError("Invalid caption font")
+        raise ValueError(f"Invalid {name}")
+    return font
+
+
+def _layout(value, width, height):
+    """A checked copy of project["layout"] (output pixels), or None: the picture fills the frame as it always did.
+
+    picture {x, y, width, height, border?, borderColor?}: where each scene's picture goes, over `background` ("blur":
+    the picture itself, enlarged and blurred; or "#rrggbb"). captionTop: captions hang down from this line instead of
+    standing on the bottom margin. headline / tag {text, bottom, size, color?}: words that stay for the whole video,
+    standing on `bottom`. progress {y, height, color}: a bar that fills from left to right as the video plays.
+    effectText {title: [x, y], keyword: [x, y]}: where the effect words pop up."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("picture"), dict):
+        raise ValueError("Invalid layout")
+    box = value["picture"]
+    picture = {"width": int(_number(box.get("width"), "picture width", 16, width)) // 2 * 2,
+               "height": int(_number(box.get("height"), "picture height", 16, height)) // 2 * 2,
+               "border": int(_number(box.get("border", 0), "picture border", 0, 40)),
+               "borderColor": _bgr(box.get("borderColor", "#ffffff"), "picture border colour")}
+    picture["x"] = int(_number(box.get("x", 0), "picture x", 0, width - picture["width"]))
+    picture["y"] = int(_number(box.get("y", 0), "picture y", 0, height - picture["height"]))
+    background = value.get("background", "blur")
+    if background != "blur":
+        background = _bgr(background, "layout background")
+    out = {"picture": picture, "background": background, "words": [], "progress": None, "effectText": {},
+           "captionTop": None, "captionSide": None}
+    if value.get("captionTop") is not None:
+        out["captionTop"] = int(_number(value["captionTop"], "caption top", 0, height))
+        out["captionSide"] = int(_number(value.get("captionSide", round(width * .06)), "caption side", 0, width / 2))
+    for key in ("tag", "headline"):
+        words = value.get(key)
+        if not words or not str(words.get("text") or "").strip():
+            continue
+        out["words"].append({"kind": key, "text": str(words["text"]).strip(),
+                             "bottom": int(_number(words.get("bottom"), key + " bottom", 0, height)),
+                             "size": _number(words.get("size"), key + " size", 8, 400),
+                             "color": _bgr(words.get("color", "#ffffff"), key + " colour")})
+    bar = value.get("progress")
+    if bar:
+        out["progress"] = {"y": int(_number(bar.get("y"), "progress y", 0, height - 2)),
+                           "height": int(_number(bar.get("height", 8), "progress height", 2, 64)) // 2 * 2,
+                           "color": _bgr(bar.get("color", "#ffffff"), "progress colour")}
+    for kind in ("title", "keyword"):
+        spot = (value.get("effectText") or {}).get(kind)
+        if spot is not None:
+            out["effectText"][kind] = (int(_number(spot[0], "effect text x", 0, width)),
+                                       int(_number(spot[1], "effect text y", 0, height)))
+    return out
+
+
+def _write_ass(path, scenes, style, width, height, layout=None):
+    primary = "&H00" + _bgr(style.get("captionColor", "#ffffff"), "caption color")
+    font = _font_name(style.get("fontFamily", "Malgun Gothic"), "caption font")
+    heavy = _font_name(style.get("headlineFont", font), "headline font")
     font_size = _number(style.get("fontSize", 48), "font size", 8, 240)
     stroke = _number(style.get("stroke", 3), "caption stroke", 0, 20)
     alignment = {"bottom": 2, "center": 5, "middle": 5, "top": 8}.get(style.get("captionPosition", "bottom"))
     if alignment is None:
         raise ValueError("Invalid caption position")
     margin = max(10, round(height * .063))
+    side = below = margin
+    if layout and layout["captionTop"] is not None:
+        alignment, side, below = 8, layout["captionSide"], layout["captionTop"]
+    bold = -1 if style.get("captionBold") is True else 0
     text = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: caption,{font},{font_size},{primary},{primary},&H00110C08,&H98110C08,0,0,0,0,100,100,0,0,1,{stroke},0,{alignment},{margin},{margin},{margin},1\n")
-    if any(_scene_effects(scene, scene["seconds"])["texts"] for scene in scenes):
+            f"Style: caption,{font},{font_size},{primary},{primary},&H00110C08,&H98110C08,{bold},0,0,0,100,100,0,0,1,{stroke},0,{alignment},{side},{side},{below},1\n")
+    kinds = {kind for scene in scenes for kind, *_ in _scene_effects(scene, scene["seconds"])["texts"]}
+    if kinds - {"hook"}:
         keyword = 2 if alignment == 8 else 8
         text += (f"Style: fxTitle,{font},72,&H00FFFFFF,&H00FFFFFF,&H00110C08,&H64110C08,-1,0,0,0,100,100,0,4,1,7,3,7,{margin},{margin},{margin},1\n"
                  f"Style: fxKeyword,{font},96,&H0033D7FF,&H0033D7FF,&H00110C08,&H64110C08,-1,0,0,0,100,100,0,0,1,8,3,{keyword},{margin},{margin},{margin},1\n")
+    if "hook" in kinds:
+        # The opening words: big, in the middle, yellow on a dark outline.
+        size = round(height * .12)
+        text += (f"Style: fxHook,{heavy},{size},&H004DD8FF,&H004DD8FF,&H003A1B1B,&H96000000,-1,0,0,0,100,100,0,0,1,"
+                 f"{max(4, round(size * .09))},{max(2, round(size * .05))},5,{margin},{margin},{margin},1\n")
+    total = sum(scene["seconds"] for scene in scenes)
+    for words in (layout["words"] if layout else []):
+        name = "vHeadline" if words["kind"] == "headline" else "vTag"
+        colour, lift = "&H00" + words["color"], height - words["bottom"]
+        if words["kind"] == "headline":
+            text += (f"Style: {name},{heavy},{words['size']},{colour},{colour},&H003A1B1B,&H96000000,-1,0,0,0,100,100,0,0,1,"
+                     f"{max(3, round(words['size'] * .09))},{max(2, round(words['size'] * .05))},2,{side},{side},{lift},1\n")
+        else:  # a label: its words on a dark box
+            text += (f"Style: {name},{font},{words['size']},{colour},{colour},&H003A1B1B,&H003A1B1B,-1,0,0,0,100,100,0,0,3,"
+                     f"{max(4, round(words['size'] * .3))},0,2,{side},{side},{lift},1\n")
     text += "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    for words in (layout["words"] if layout else []):
+        name = "vHeadline" if words["kind"] == "headline" else "vTag"
+        text += f"Dialogue: 2,{_timecode(0)},{_timecode(total)},{name},,0,0,0,,{_caption_text(words['text'])}\n"
+    spots = layout["effectText"] if layout else {}
     cursor = 0
     for scene in scenes:
         for caption in scene.get("captions", []):
@@ -147,10 +229,16 @@ def _write_ass(path, scenes, style, width, height):
             end = _number(caption.get("end"), "caption end", 0, scene["seconds"])
             if end <= start:
                 raise ValueError("Invalid caption range")
-            text += f"Dialogue: 0,{_timecode(cursor + start)},{_timecode(cursor + end)},caption,,0,0,0,,{_caption_text(caption.get('text', ''))}\n"
+            said = _caption_text(caption.get('text', ''))
+            if caption.get("speaker"):
+                # Who speaks, in that speaker's colour, before the words (never libass code from the name itself).
+                accent = _bgr(caption.get("accent", "#ffffff"), "caption accent")
+                said = f"{{\\c&H{accent}&}}{_caption_text(caption['speaker'])}{{\\c{primary[:2]}{primary[4:]}&}}  {said}"
+            text += f"Dialogue: 0,{_timecode(cursor + start)},{_timecode(cursor + end)},caption,,0,0,0,,{said}\n"
         for kind, start, end, words in _scene_effects(scene, scene["seconds"])["texts"]:
-            name = "fxTitle" if kind == "title" else "fxKeyword"
-            text += f"Dialogue: 1,{_timecode(cursor + start)},{_timecode(cursor + end)},{name},,0,0,0,,{_POP}{_caption_text(words)}\n"
+            name = {"title": "fxTitle", "hook": "fxHook"}.get(kind, "fxKeyword")
+            place = f"{{\\an{7 if kind == 'title' else 5}\\pos({spots[kind][0]},{spots[kind][1]})}}" if kind in spots else ""
+            text += f"Dialogue: 1,{_timecode(cursor + start)},{_timecode(cursor + end)},{name},,0,0,0,,{place}{_POP}{_caption_text(words)}\n"
         cursor += scene["seconds"]
     with path.open("x", encoding="utf-8-sig", newline="\n") as handle:
         handle.write(text)
@@ -248,6 +336,20 @@ class MediaEngine:
         return {"duration": _number(duration or 0, "media duration", 0, 864000),
                 "width": video.get("width"), "height": video.get("height"), "videoCodec": video.get("codec_name"),
                 "audioStreams": audio, "frameRate": frame_rate, "size": path.stat().st_size}
+
+    def _loudness(self, path, cwd, cancel=None):
+        """Integrated loudness (LUFS) of a file's first audio track; None when it cannot be measured."""
+        _cancelled(cancel)
+        try:
+            done = subprocess.run([self.ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0",
+                                   "-af", "ebur128=framelog=quiet", "-f", "null", "-"], cwd=cwd, capture_output=True,
+                                  encoding="utf-8", errors="replace", timeout=900,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        _cancelled(cancel)
+        found = re.findall(r"\bI:\s+(-?\d+(?:\.\d+)?) LUFS", done.stderr or "")
+        return float(found[-1]) if done.returncode == 0 and found else None
 
     def _video_encoder(self, cancel=None):
         if self._encoder is None:
@@ -405,6 +507,13 @@ class MediaEngine:
             _track(project.get("bgmAudioStream", 0), bgm["probe"]["audioStreams"])
             if bgm["probe"]["duration"] <= 0:
                 raise ValueError("BGM duration is empty")
+        layout = _layout(project.get("layout"), width, height)
+        # Asked for only by the episode flow; a project without these keys renders exactly as before.
+        loudness = project.get("loudness")
+        target = _number(loudness.get("target", -14), "loudness target", -40, -5) if loudness else None
+        duck = {name: _number((style.get("bgmDuck") or {}).get(name, default), "music ducking " + name, low, high)
+                for name, default, low, high in [("threshold", .015, .001, 1), ("ratio", 6, 1, 20),
+                                                 ("attack", 15, .01, 2000), ("release", 300, .01, 9000)]}
         _cancelled(cancel)
         output_dir = Path(output_dir).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -413,9 +522,9 @@ class MediaEngine:
         final = work / "video.mp4"
         partial = work / "video.partial.mp4"
         try:
-            _write_ass(work / "captions.ass", selected, style, width, height)
-            from .fonts import prepare_render_font
-            prepare_render_font(style.get('fontFamily', 'Pretendard'), work / 'fonts')
+            _write_ass(work / "captions.ass", selected, style, width, height, layout)
+            from .fonts import prepare_render_fonts
+            prepare_render_fonts(style.get('fontFamily', 'Pretendard'), work / 'fonts')
             encoder = self._video_encoder(cancel)
             clips = []
             for index, scene in enumerate(selected):
@@ -433,15 +542,34 @@ class MediaEngine:
                 if scene.get("voice"):
                     command += ["-i", scene["voice"]["path"]]
                 effects = scene["effects"]
-                picture_fx = ""
+                box = layout["picture"] if layout else {"width": width, "height": height}
+                picture_fx = dims = ""
                 if effects["zooms"]:
-                    picture_fx += "," + _zoom_filter(effects["zooms"], width, height)
+                    picture_fx += "," + _zoom_filter(effects["zooms"], box["width"], box["height"])
                 if effects["fadeIn"]:
-                    picture_fx += f",fade=t=in:d={_fixed(effects['fadeIn'])}"
+                    dims += f",fade=t=in:d={_fixed(effects['fadeIn'])}"
                 if effects["fadeOut"]:
-                    picture_fx += "," + _fade_out(seconds, effects["fadeOut"])
-                filters = [f"[0:v:0]setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                           f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,trim=duration={seconds}{picture_fx}[v]"]
+                    dims += "," + _fade_out(seconds, effects["fadeOut"])
+                fitted = (f"[0:v:0]setpts=PTS-STARTPTS,scale={box['width']}:{box['height']}:force_original_aspect_ratio=decrease,"
+                          f"pad={box['width']}:{box['height']}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,trim=duration={seconds}{picture_fx}")
+                if not layout:
+                    filters = [fitted + dims + "[v]"]
+                else:
+                    # The picture sits in its box over a background; a zoom moves only the picture, a fade the whole frame.
+                    edge = box["border"]
+                    frame = f",pad={box['width'] + 2 * edge}:{box['height'] + 2 * edge}:{edge}:{edge}:color=0x{box['borderColor'][4:6]}{box['borderColor'][2:4]}{box['borderColor'][0:2]}" if edge else ""
+                    spot = f"overlay={box['x'] - edge}:{box['y'] - edge}{dims}[v]"
+                    if layout["background"] == "blur":
+                        small = (width // 8 * 2, height // 8 * 2)
+                        filters = [fitted + ",split[fg0][far]",
+                                   f"[far]scale={small[0]}:{small[1]}:force_original_aspect_ratio=increase,crop={small[0]}:{small[1]},"
+                                   f"gblur=sigma=7,eq=brightness=-0.16:saturation=1.25,scale={width}:{height},setsar=1[bg]",
+                                   f"[fg0]null{frame}[fg]", "[bg][fg]" + spot]
+                    else:
+                        tone = layout["background"]
+                        filters = [fitted + frame + "[fg]",
+                                   f"color=c=0x{tone[4:6]}{tone[2:4]}{tone[0:2]}:s={width}x{height}:r=30,trim=duration={seconds}[bg]",
+                                   "[bg][fg]" + spot]
                 audio_format = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
                 if scene["isVideo"] and "track" in scene:
                     filters += [f"[0:a:{scene['track']}]asetpts=PTS-STARTPTS,{audio_format},"
@@ -476,16 +604,37 @@ class MediaEngine:
                 video_fx += f",fade=t=in:d={_fixed(fades['fadeIn'])}"
             if fades["fadeOut"]:
                 video_fx += "," + _fade_out(total, fades["fadeOut"])
+            # Loudness: the voice track (voice, game sound, effect sounds) is measured, then brought to the target with
+            # one fixed gain, so the music keeps the same place under any voice; the limiter takes the peaks.
+            measured = gain = None
+            program, key, lift, limit = "[0:a:0]", "[0:a:1]", "", "0.95"
+            if target is not None:
+                measured = self._loudness(picture, work, cancel)
+                gain = 0.0 if measured is None or measured < -55 else round(max(-20.0, min(24.0, target - measured)), 2)
+                if gain:
+                    lift = f"[0:a:0]volume={_fixed(gain)}dB[prog];[0:a:1]volume={_fixed(gain)}dB[key];"
+                    program, key = "[prog]", "[key]"
+                limit = "0.89"
             if bgm:
                 command += ["-stream_loop", "-1", "-i", bgm["path"]]
                 fade = min(1, total / 2)
-                graph = (f"[1:a:{project.get('bgmAudioStream', 0)}]{audio_format},volume={volumes['bgmVolume']},"
-                         f"atrim=duration={total},afade=t=in:d={fade},afade=t=out:st={total-fade}:d={fade}[bg];"
-                         "[bg][0:a:1]sidechaincompress=threshold=0.015:ratio=6:attack=15:release=300[ducked];"
-                         f"[0:a:0][ducked]amix=inputs=2:duration=first:normalize=0,{sound_fx}alimiter=limit=0.95:level=0[a]")
+                fade_in = min(fade, _number(style["bgmFadeIn"], "music fade in", .01, 10)) if style.get("bgmFadeIn") is not None else fade
+                graph = (f"{lift}[1:a:{project.get('bgmAudioStream', 0)}]{audio_format},volume={volumes['bgmVolume']},"
+                         f"atrim=duration={total},afade=t=in:d={fade_in},afade=t=out:st={total-fade}:d={fade}[bg];"
+                         f"[bg]{key}sidechaincompress=threshold={_fixed(duck['threshold'])}:ratio={_fixed(duck['ratio'])}"
+                         f":attack={_fixed(duck['attack'])}:release={_fixed(duck['release'])}[ducked];"
+                         f"{program}[ducked]amix=inputs=2:duration=first:normalize=0,{sound_fx}alimiter=limit={limit}:level=0[a]")
             else:
-                graph = f"[0:a:0]{sound_fx}alimiter=limit=0.95:level=0[a]"
-            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", "subtitles=captions.ass:fontsdir=fonts" + video_fx,
+                graph = f"{lift.split(';')[0] + ';' if lift else ''}{program}{sound_fx}alimiter=limit={limit}:level=0[a]"
+            picture_filter = "subtitles=captions.ass:fontsdir=fonts" + video_fx
+            if layout and layout["progress"]:
+                # A bar as wide as the frame slides in from the left, so its right end marks how far the video is.
+                bar = layout["progress"]
+                colour = f"0x{bar['color'][4:6]}{bar['color'][2:4]}{bar['color'][0:2]}"
+                picture_filter = (f"[in]drawbox=x=0:y={bar['y']}:w=iw:h={bar['height']}:color=white@0.28:t=fill[base];"
+                                  f"color=c={colour}:s={width}x{bar['height']}:r=30[bar];"
+                                  f"[base][bar]overlay=x='-w+w*t/{_fixed(total)}':y={bar['y']}:shortest=1," + picture_filter)
+            command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", picture_filter,
                         *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-t", str(total), "-movflags", "+faststart", partial]
             if progress:
@@ -508,7 +657,8 @@ class MediaEngine:
             partial.rename(final)
             result = {"path": str(final), "duration": info["duration"], "sha256": _sha(final),
                       "validation": {"fullDecode": "passed", "inputHashesPreserved": True},
-                      "encoder": self._encoder, "metadataPath": str(work / "render.json")}
+                      "encoder": self._encoder, "metadataPath": str(work / "render.json"),
+                      **({"loudness": {"target": target, "measured": measured, "gain": gain}} if target is not None else {})}
             metadata = {**result, "createdAt": datetime.now(timezone.utc).isoformat(), "projectId": project.get("id"),
                         "width": width, "height": height, "fps": 30, "sceneCount": len(selected),
                         "sources": [{"assetId": s["assetId"], "sha256": s["sha256"], "size": s["probe"]["size"]}

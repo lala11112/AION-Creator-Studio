@@ -137,6 +137,7 @@ class EpisodeRenderTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.studio = Studio(self.root / 'data', ai=FakeAI(), media=MediaEngine(ffmpeg=FFMPEG), youtube=FakeYouTube())
         self.addCleanup(self.studio.jobs.shutdown)
+        self.studio.set_settings({'videoFinish': False})  # the plain video; the YouTube finish has tests/test_finish.py
 
     def make(self, name, args):
         path = self.root / name
@@ -283,7 +284,8 @@ class EffectsRenderTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.studio = Studio(self.root / 'data', ai=FakeAI(), media=MediaEngine(ffmpeg=FFMPEG), youtube=FakeYouTube())
         self.addCleanup(self.studio.jobs.shutdown)
-        self.studio.set_settings({'ai': ai_block('gemini')})
+        # The YouTube finish is off here: these tests count the AI's calls and the renders of the effects alone.
+        self.studio.set_settings({'ai': ai_block('gemini'), 'videoFinish': False})
         self.fake = RouterFake(answer={'cues': []})
         previous = ai_router.FAKE
         ai_router.FAKE = self.fake

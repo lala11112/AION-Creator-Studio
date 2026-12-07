@@ -14,6 +14,7 @@ export const EXPECTED: Record<string, Expected> = {
   "footage-capture": { seconds: 30, label: "컷마다 20초 안팎", title: "유니티에서 촬영하는 중이에요" },
   "materials-match": { seconds: 8, label: "몇 초", title: "자료 폴더에서 번호가 맞는 파일을 붙이는 중이에요" },
   "episode-render": { seconds: 60, label: "1분 안팎", title: "MP4를 만드는 중이에요" },
+  "episode-publish": { seconds: 30, label: "30초 안팎", title: "제목과 첫 화면 글자를 쓰는 중이에요" },
   // A Unity scene, measured in the two real runs of 2026-12-06.
   "production-start": { seconds: 660, label: "장면마다 8~16분", title: "AI가 게임을 고치는 중이에요" },
   "production-reshoot": { seconds: 30, label: "20초 안팎", title: "장면 영상을 다시 찍는 중이에요" }, // one clip, as footage-capture
@@ -32,6 +33,11 @@ let renderFx = false;
 export const setRenderFx = (on: boolean) => {
   renderFx = on;
 };
+// The vertical video for Shorts is made after the first one (settings › 영상 다듬기), set the same way.
+let renderShorts = false;
+export const setRenderShorts = (on: boolean) => {
+  renderShorts = on;
+};
 
 /** Whole minutes for a time range: "8~16분", or "2분쯤" when both ends round to the same minute. */
 export function minuteRange(low: number, high: number) {
@@ -44,7 +50,10 @@ export function minuteRange(low: number, high: number) {
 // sceneTime: how long scenes took on this PC (the engine's production answer); it replaces the measured default.
 export function expectedFor(action: string, kind: GameKind = "", sceneTime?: SceneTime | null): Expected {
   if (action === "episode-draft" && draftAi) return { ...EXPECTED[action], title: draftWaitTitle(draftAi) };
-  if (action === "episode-render" && renderFx) return RENDER_FX;
+  if (action === "episode-render") {
+    const base = renderFx ? RENDER_FX : EXPECTED[action];
+    return renderShorts ? { ...base, seconds: base.seconds + 40, label: renderFx ? "2~3분" : "1~2분" } : base;
+  }
   if (action !== "production-start") return EXPECTED[action] ?? FALLBACK;
   const base = kind === "python" ? PYTHON_SCENE : EXPECTED[action];
   if (!sceneTime) return base;

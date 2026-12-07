@@ -37,5 +37,6 @@ export async function api<T>(
 }
 export const mediaUrl = (project: string, asset: string) =>
   `/media/${encodeURIComponent(project)}/${encodeURIComponent(asset)}`;
-export const exportUrl = (project: string, id: string, download = false) =>
-  `/api/exports/${encodeURIComponent(project)}/${encodeURIComponent(id)}${download ? "?download=1" : ""}`;
+/** The finished video; with `part`, the vertical video or the thumbnail made beside it. */
+export const exportUrl = (project: string, id: string, download = false, part?: "shorts" | "thumbnail") =>
+  `/api/exports/${encodeURIComponent(project)}/${encodeURIComponent(id)}${part ? `/${part}` : ""}${download ? "?download=1" : ""}`;

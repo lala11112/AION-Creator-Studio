@@ -321,6 +321,59 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(len(calls), 1)
 
+    def test_publish_routes_and_the_files_made_beside_an_export(self):
+        pid = self.studio.store.create('2단 점프 넣기', 'script')['id']
+        folder = self.studio.store.project_dir(pid) / 'exports' / 'made'
+        folder.mkdir(parents=True)
+        for name, data in (('video.mp4', b'wide'), ('shorts.mp4', b'tall'), ('thumbnail.jpg', b'picture')):
+            (folder / name).write_bytes(data)
+        beside = {part: {'name': name, 'relativePath': f'exports/made/{name}', 'size': 4}
+                  for part, name in (('shorts', 'shorts.mp4'), ('thumbnail', 'thumbnail.jpg'))}
+        eid = self.studio.store.register_export(pid, folder / 'video.mp4', 6, {}, 1, extra=beside)['id']
+        plain = folder / 'plain.mp4'
+        plain.write_bytes(b'old')
+        old = self.studio.store.register_export(pid, plain, 6, {}, 1)['id']
+        self.assertEqual(self.request('GET', f'/api/projects/{pid}/publish')[0], 401)
+        self.assertEqual(self.request('GET', f'/api/exports/{pid}/{eid}/shorts')[0], 401)
+        self.login()
+
+        status, _, body = self.request('GET', f'/api/projects/{pid}/publish')
+        state = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual((state['words']['hook'], state['words']['source'], state['bgm']['choice']), ('2단 점프 넣기', 'topic', 'auto'))
+        self.assertEqual(state['limits'], {'hook': 18, 'thumbnail': 12})
+        self.assertEqual([t['id'] for t in state['bgm']['tracks']], ['bright', 'chill', 'tense', 'proud'])
+        self.assertIsNone(state['changedAt'])
+
+        status, _, body = self.request('POST', f'/api/projects/{pid}/publish-apply', {'hook': '한 번 더 뛰면?', 'bgm': 'chill'})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['publish']['mine'], {'hook': '한 번 더 뛰면?'})
+        state = json.loads(self.request('GET', f'/api/projects/{pid}/publish')[2])
+        self.assertEqual((state['words']['hook'], state['words']['source'], state['bgm']['choice']), ('한 번 더 뛰면?', 'mine', 'chill'))
+        self.assertTrue(state['changedAt'])
+        for bad in ({'hook': 'x' * 19}, {'bgm': 'nobody'}, {}):
+            self.assertEqual(self.request('POST', f'/api/projects/{pid}/publish-apply', bad)[0], 400)
+        # The creator's own words go away with an empty line; a saved project never carries them off.
+        self.request('POST', f'/api/projects/{pid}/publish-apply', {'hook': ''})
+        self.assertEqual(json.loads(self.request('GET', f'/api/projects/{pid}/publish')[2])['words']['source'], 'topic')
+
+        self.assertEqual(self.request('GET', f'/api/exports/{pid}/{eid}/shorts')[2], b'tall')
+        status, headers, body = self.request('GET', f'/api/exports/{pid}/{eid}/thumbnail?download=1')
+        self.assertEqual((status, body), (200, b'picture'))
+        self.assertIn('attachment', headers.get('Content-Disposition', ''))
+        self.assertEqual(self.request('GET', f'/api/exports/{pid}/{eid}')[2], b'wide')
+        self.assertEqual(self.request('GET', f'/api/exports/{pid}/{old}/shorts')[0], 400)      # made before, or with it off
+        self.assertEqual(self.request('GET', f'/api/exports/{pid}/{eid}/other')[0], 404)
+
+    def test_finish_switches_are_saved_and_typed(self):
+        self.assertNotIn('videoFinish', self.studio.public_settings())
+        saved = self.studio.set_settings({'videoFinish': False, 'videoShorts': True})
+        self.assertEqual((saved['videoFinish'], saved['videoShorts']), (False, True))
+        self.assertNotIn('videoBgm', saved)
+        with self.assertRaisesRegex(Invalid, '영상 다듬기'):
+            self.studio.set_settings({'videoHook': 'yes'})
+        self.assertIs(self.studio.public_settings()['videoFinish'], False)
+
     def test_rejected_request_with_a_body_still_receives_its_403(self):
         # Regression for C-15: the 403 was sent before the body was read, so Windows reset the socket.
         self.login()

@@ -6,6 +6,11 @@ Cuts share a scene equally. A short capture (a scene clip included) plays again 
 creator attached holds its last frame; the AI's OBS recording is sped up to fit
 (at most 16x, keeping its end where the result shows); a cut with no footage yet becomes a "준비 중" card
 whose direction text is wrapped to the captions' side margins.
+
+The YouTube finish (on unless switched off in the settings): bigger, bolder captions with the other speaker's name in
+colour, the sound brought to YouTube's loudness, music from the app's own set under the voice, a two-second opening
+that shows the result first with the hook words over it, and beside the video a vertical one for Shorts and a
+thumbnail. Each of these may fail without costing the video.
 """
 import math
 import shutil
@@ -15,7 +20,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from . import fx, sfx_library
+from . import bgm_library, fx, publish, sfx_library
 from .ai import AIError
 from .capture import MAX_SECONDS, SCENE_CLIP_SECONDS
 from .footage import cut_plan, media_kind
@@ -41,6 +46,29 @@ FX_PICKING = 'AI가 효과 자리를 고르고 있어요'
 SFX_MISSING = {'message': '효과음 묶음을 찾지 못했어요.', 'code': 'sfx_missing'}
 FX_ENCODE = {'message': '효과를 입히다가 문제가 생겼어요.', 'code': 'fx_encode'}
 FX_FAILED = {'message': '효과 자리를 고르다가 문제가 생겼어요.', 'code': 'failed'}
+# The YouTube finish.
+LOUDNESS = -14                      # LUFS, where YouTube plays a video without turning it down
+CAPTION_SIZE, CAPTION_STROKE = 58, 5
+ACCENT = '#8CF2D9'                  # the name of a speaker who is not the creator
+HEADLINE_FONT = 'Pretendard Black'
+# The tracks are levelled to the same loudness as the voice: well under it while someone speaks, up in the gaps.
+MUSIC = {'bgmVolume': .34, 'bgmDuck': {'threshold': .03, 'ratio': 5, 'attack': 20, 'release': 350}, 'bgmFadeIn': .15}
+HOOK_SECONDS, HOOK_SHORTEST, HOOK_INTO = 2.0, 1.2, .45
+HOOK_SOUNDS = (('whoosh1', 0.0), ('thud', .16))
+# Shorts: the picture across the middle of a 9:16 frame, the hook words above it, the captions under it, all inside
+# the part of the screen YouTube leaves free of its own buttons.
+V_WIDTH, V_HEIGHT = 1080, 1920
+V_PICTURE = {'x': 0, 'y': 620, 'width': 1080, 'height': 608}
+V_HEADLINE = {'bottom': 572, 'size': 98, 'color': '#FFD84D'}
+V_TAG_SIZE, V_TAG_GAP = 36, 40
+V_BAR = {'y': 1228, 'height': 8, 'color': '#FFD84D'}
+V_CAPTION = {'top': 1296, 'side': 96, 'size': 64, 'chars': 26}
+V_EFFECT_TEXT = {'title': [40, 656], 'keyword': [540, 924]}
+SHORTS_NAME, THUMBNAIL_NAME = 'shorts.mp4', 'thumbnail.jpg'
+SHORTS_MESSAGE, THUMBNAIL_MESSAGE = '쇼츠용 세로 영상을 만들고 있어요', '썸네일을 만들고 있어요'
+FINISH_FAILED = {'message': '영상 다듬기를 빼고 만들었어요.', 'code': 'finish_failed'}
+SHORTS_FAILED = {'message': '쇼츠용 세로 영상은 만들지 못했어요.', 'code': 'shorts_failed'}
+THUMBNAIL_FAILED = {'message': '썸네일은 만들지 못했어요.', 'code': 'thumbnail_failed'}
 
 
 def scene_timeline(lines):
@@ -92,8 +120,35 @@ def frame_slots(duration, count):
     return [base] * (count - 1) + [total - base * (count - 1)]
 
 
+def caption_chunks(text, most):
+    """A long line as pieces of at most `most` characters, cut at spaces and about as long as each other, so a narrow
+    frame shows a few big words at a time. A single word is never cut."""
+    words = text.split()
+    if len(text) <= most or len(words) < 2:
+        return [text]
+    count = math.ceil(len(text) / most)
+    goal = len(text) / count
+    out, line = [], ''
+    for word in words:
+        joined = f'{line} {word}' if line else word
+        if line and (len(joined) > most or (len(line) >= goal and len(out) < count - 1)):
+            out.append(line)
+            line = word
+        else:
+            line = joined
+    return out + [line]
+
+
+def finish_switches(settings):
+    """The YouTube finish, on unless switched off: {'on', 'bgm', 'hook', 'shorts'}."""
+    on = settings.get('videoFinish') is not False
+    return {'on': on, **{key: on and settings.get(name) is not False
+                         for key, name in (('bgm', 'videoBgm'), ('hook', 'videoHook'), ('shorts', 'videoShorts'))}}
+
+
 class EpisodeAssembler:
     sfx_folder = None  # the sound set to load; None = the bundled one (tests point it at their own folder)
+    bgm_folder = None  # the music set, likewise
 
     def __init__(self, studio):
         self.studio = studio
@@ -147,20 +202,30 @@ class EpisodeAssembler:
                 sources = [store.resolve_asset(project_id, voiced[l['key']]['assetId']) if l['key'] in voiced else None for l in own]
                 cuts = [c for c in plan if c['sceneId'] == scene['id'] and c['kind'] != 'skip']
                 missing['cuts'] += sum(1 for c in cuts if not (c['footage'] and Path(c['footage']['path']).is_file()))
-                parts.append({'scene': scene, 'timeline': timeline, 'sources': sources, 'cuts': cuts})
+                parts.append({'scene': scene, 'timeline': timeline, 'sources': sources, 'cuts': cuts, 'lines': own})
+            finish = self._finish(project, progress, cancel)
             on = fx.switches(self.studio.settings)
             timelines = [p['timeline'] for p in parts]
             effects = self._effects(project, lines, timelines, on, refresh, progress, cancel) if any(on.values()) else None
             placed = effects['placed'] if effects and effects['placed'] and effects['placed']['items'] else None
-            pictures, failed = {}, None
-            try:
-                result = self._assemble(project, parts, placed, effects, pictures, font, work, exports, progress, cancel)
-            except Exception as exc:
-                if cancel.is_set() or not placed:
-                    raise
-                # Effects must never cost the video: once more with no effect at all, reusing the pictures already made.
-                failed = str(exc)[-300:]  # the cause, kept in the project only (never shown)
-                result = self._assemble(project, parts, None, None, pictures, font, work, exports, progress, cancel)
+            pictures, causes = {}, []
+            share = .55 if finish and finish['shorts'] else 1  # of the progress bar; the rest is the vertical video
+            # Effects and the finish must never cost the video: when a render fails it is tried once more with no
+            # effect at all, then once more with no finish either, reusing the pictures already made.
+            tries = [(placed, finish), *([(None, finish)] if placed else []), *([(None, None)] if finish else [])]
+            for attempt, (with_fx, with_finish) in enumerate(tries):
+                try:
+                    made = self._assemble(project, parts, with_fx, effects if with_fx else None, pictures, font, work, exports,
+                                          lambda f, m: progress(share * f, m), cancel, with_finish)
+                    break
+                except Exception as exc:
+                    if cancel.is_set() or attempt == len(tries) - 1:
+                        raise
+                    causes.append(str(exc)[-300:])  # the cause, kept in the project only (never shown)
+            result = made['result']
+            failed = causes[0] if placed and with_fx is None else None
+            extras = self._extras(project, made, parts, finish, with_finish, causes, work, exports,
+                                  lambda f, m: progress(share + (1 - share) * f, m), cancel) if finish else {}
             # Only now, with the video made, the project changes (the screen reloads it only after a job that succeeded).
             extra = None
             if effects is not None:
@@ -171,9 +236,14 @@ class EpisodeAssembler:
                 elif record is not None:
                     store.mutate(project_id, lambda p: p.update(fx=record))
                 error = FX_ENCODE if failed is not None else effects['error']
-                extra = {'fx': {'items': placed['items'] if placed and failed is None else [], **({'error': error} if error else {})}}
+                items = placed['items'] if placed and failed is None else []
+                if made['hook']:  # the opening comes before everything the effects were timed on, and takes the fade-in's place
+                    items = [{**item, 'at': item['at'] + made['hook']['duration']} for item in items if item['kind'] != 'fade_in']
+                extra = {'fx': {'items': items, **({'error': error} if error else {})}}
+            if finish and finish['asked']:  # the words the AI wrote for this video, or that it was asked and had none
+                store.mutate(project_id, lambda p: p.update(publish={**(p.get('publish') or {}), **finish['asked']}))
             record = store.register_export(project_id, result['path'], result['duration'], result.get('validation', {}),
-                                           project['revision'], extra=extra)
+                                           project['revision'], extra={**(extra or {}), **extras} or None)
             return {'export': record, 'metadataPath': result['metadataPath'], 'missing': missing}
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -224,8 +294,9 @@ class EpisodeAssembler:
         state['placed'], state['files'], state['error'] = None, {}, failure
         return state
 
-    def _assemble(self, project, parts, placed, effects, pictures, font, work, exports, progress, cancel):
-        """Voice tracks (with the placed sounds), the scene pictures (made once) and the render; no effect when placed is None."""
+    def _assemble(self, project, parts, placed, effects, pictures, font, work, exports, progress, cancel, finish=None):
+        """Voice tracks (with the placed sounds), the scene pictures (made once) and the render; no effect when placed is
+        None, no finish when finish is None. → {'result', 'project' (what was rendered), 'files', 'hook'}."""
         media, scenes, files = self.studio.media, [], {}
         for number, part in enumerate(parts, 1):
             progress(.4 * (number - 1) / len(parts), f'장면 {number} 조립 중')
@@ -242,12 +313,189 @@ class EpisodeAssembler:
             files[f'v{number}'], files[f'a{number}'] = pictures[number], audio
             scene = part['scene']
             scenes.append({'id': scene['id'], 'title': scene.get('title', ''), 'duration': duration,
-                           'videoAssetId': f'v{number}', 'voiceAssetId': f'a{number}', 'captions': timeline['captions'],
+                           'videoAssetId': f'v{number}', 'voiceAssetId': f'a{number}',
+                           'captions': self._captions(part) if finish else timeline['captions'],
                            'included': True, 'videoIn': 0, 'videoOut': None, **({'fx': own_fx} if own_fx else {})})
-        synthetic = {'id': project['id'], 'scenes': scenes, 'style': {'fontFamily': 'Pretendard', **(project.get('style') or {})},
-                     **({'fx': placed['video']} if placed else {})}
-        return media.render(synthetic, lambda key: files[key], exports, cancel=cancel,
-                            progress=lambda f, m: progress(.4 + .6 * f, m))
+        style = {'fontFamily': 'Pretendard', **(project.get('style') or {})}
+        synthetic = {'id': project['id'], 'scenes': scenes, 'style': style, **({'fx': placed['video']} if placed else {})}
+        hook = None
+        if finish:
+            style.update(captionBold=True, headlineFont=HEADLINE_FONT, stroke=max(style.get('stroke', 3), CAPTION_STROKE))
+            if style.get('fontSize', 48) == 48:  # the size nobody chose: the old default
+                style['fontSize'] = CAPTION_SIZE
+            synthetic['loudness'] = {'target': LOUDNESS}
+            if finish['bgm']:
+                files['bgm'] = finish['bgm']['path']
+                synthetic['bgmAssetId'] = 'bgm'
+                style.update(MUSIC)
+            hook = self._hook(parts, scenes, finish, work, cancel) if finish['hook'] else None
+            if hook:
+                files['ahook'] = hook['audio']
+                scenes.insert(0, hook['scene'])
+                if placed:  # an opening that shows the result does not come up out of black
+                    synthetic['fx'] = {**placed['video'], 'fadeIn': 0, 'fadeInAudio': 0}
+        result = media.render(synthetic, lambda key: files[key], exports, cancel=cancel,
+                              progress=lambda f, m: progress(.4 + .6 * f, m))
+        return {'result': result, 'project': synthetic, 'files': files, 'hook': hook}
+
+    def _finish(self, project, progress, cancel):
+        """What the YouTube finish adds to this episode, or None when it is switched off: the words in force, the
+        music track ({..., 'path'} or None), and whether the opening and the vertical video are wanted. The AI is asked
+        for the words once per script; 'asked' is what the project keeps of that (None when nobody was asked)."""
+        on = finish_switches(self.studio.settings)
+        if not on['on']:
+            return None
+        series, asked = self.studio.series.of_project(project), None
+        if publish.unasked(project):
+            asked = {'asked': publish.fingerprint(project)}
+            progress(0, publish.ASKING)
+            try:
+                asked['ai'] = publish.written(self.studio, project, cancel, publish.RENDER_ASK_TIMEOUT)
+            except Exception:  # no AI, a slow or a wrong answer: the topic's words are used, and the video is made
+                if cancel.is_set():
+                    raise
+            project = {**project, 'publish': {**(project.get('publish') or {}), **asked}}
+        words, track = publish.effective(project, series), None
+        if on['bgm']:
+            try:
+                library = bgm_library.load(self.bgm_folder)
+                track = bgm_library.pick(library, (project.get('episode') or {}).get('recipe'), words['bgm'])
+                track = {**track, 'path': library['folder'] / track['file']} if track else None
+            except Exception:  # no music set: the video is made without music
+                track = None
+        return {'words': words, 'bgm': track, 'hook': on['hook'], 'shorts': on['shorts'], 'asked': asked,
+                'series': (series or {}).get('name') or '', 'number': self.studio.publish.number(project)}
+
+    @staticmethod
+    def _captions(part, most=None):
+        """A scene's captions for the finish: the words alone, the name of a speaker who is not the creator beside
+        them in colour; with `most`, long lines in pieces that share the line's time by their length."""
+        out = []
+        for line, spot in zip(part['lines'], part['timeline']['parts']):
+            who = {} if line['mine'] else {'speaker': line['speaker'], 'accent': ACCENT}
+            # The name takes room on the first row of every piece.
+            room = most and max(10, most - (0 if line['mine'] else len(line['speaker']) + 2))
+            pieces = caption_chunks(line['text'], room) if most else [line['text']]
+            start, end, total = spot['start'], spot['start'] + spot['duration'], sum(len(p) for p in pieces) or 1
+            at = start
+            for index, piece in enumerate(pieces):
+                until = end if index == len(pieces) - 1 else at + (end - start) * len(piece) / total
+                out.append({'start': at, 'end': until, 'text': piece, **who})
+                at = until
+        return out
+
+    def _payoff(self, parts, scenes):
+        """Where the result shows: the last cut with footage of its own (a filmed or attached video before the build
+        recording or a still picture), as {'number', 'start', 'length'} inside that scene's picture; None without one."""
+        found = None
+        for number in range(len(parts), 0, -1):
+            cuts = parts[number - 1]['cuts']
+            duration = scenes[number - 1]['duration']
+            slots = frame_slots(duration, len(cuts) or 1)
+            for index in range(len(cuts) - 1, -1, -1):
+                cut = cuts[index]
+                footage = cut.get('footage')
+                if not footage or not Path(footage['path']).is_file():
+                    continue
+                spot = {'number': number, 'start': sum(slots[:index]) / FPS, 'length': slots[index] / FPS, 'duration': duration}
+                moving = cut['kind'] != 'recording' and footage.get('media') != 'image' and media_kind(footage['path']) != 'image'
+                if moving:
+                    return spot
+                found = found or spot
+        return found
+
+    def _hook(self, parts, scenes, finish, work, cancel):
+        """The opening: two seconds from where the result shows, the hook words big over it, a whoosh and a thud.
+        None when the episode has one scene or no footage to show."""
+        spot = self._payoff(parts, scenes) if len(parts) > 1 else None
+        if not spot or min(HOOK_SECONDS, spot['duration']) < HOOK_SHORTEST:
+            return None
+        length = min(HOOK_SECONDS, spot['duration'])
+        start = spot['start'] + max(0, min(spot['length'] - length, spot['length'] * HOOK_INTO))
+        start = max(0, min(start, spot['duration'] - length))
+        sounds = []
+        try:
+            library = sfx_library.load(self.sfx_folder)
+            by_id = {sound['id']: sound for sound in library['sounds']}
+            sounds = [{'start': at, 'path': library['folder'] / by_id[name]['file'], 'duration': by_id[name]['duration']}
+                      for name, at in HOOK_SOUNDS if name in by_id]
+        except Exception:  # no sound set: a silent opening
+            if cancel.is_set():
+                raise
+        audio = work / 'hook.wav'
+        self._audio(audio, {'duration': length, 'parts': []}, [], work, cancel, sounds)
+        length = max(length, self.studio.media.probe(audio)['duration'])
+        words = publish.two_lines(finish['words']['hook'])
+        scene = {'id': 'hook', 'title': '', 'duration': length, 'videoAssetId': f'v{spot["number"]}', 'voiceAssetId': 'ahook',
+                 'captions': [], 'included': True, 'videoIn': start, 'videoOut': start + length,
+                 'fx': {'zooms': [{'start': 0, 'end': length}],
+                        'texts': [{'kind': 'hook', 'start': .05, 'end': length - .08, 'text': words}] if words else []}}
+        return {'scene': scene, 'audio': audio, 'duration': length, 'number': spot['number'], 'at': start + length / 2}
+
+    def _vertical(self, made, parts, finish):
+        """The same video for Shorts: 1080 x 1920, the picture across the middle over its own blur, the hook words
+        above it for the whole video, the captions under it a few words at a time, a bar that fills as it plays."""
+        rendered, scenes, own = made['project'], [], iter(parts)
+        for scene in rendered['scenes']:
+            if scene['id'] == 'hook':  # the words already stand above the picture
+                scenes.append({**scene, 'fx': {**scene['fx'], 'texts': []}})
+            else:
+                scenes.append({**scene, 'captions': self._captions(next(own), V_CAPTION['chars'])})
+        headline = publish.two_lines(finish['words']['hook'])
+        lines = headline.count('\n') + 1
+        tag = ' · '.join(filter(None, [finish['series'], f'{finish["number"]}편']))
+        style = {**rendered['style'], 'outputWidth': V_WIDTH, 'outputHeight': V_HEIGHT, 'fontSize': V_CAPTION['size']}
+        layout = {'picture': V_PICTURE, 'background': 'blur', 'captionTop': V_CAPTION['top'], 'captionSide': V_CAPTION['side'],
+                  'headline': {**V_HEADLINE, 'text': headline},
+                  'tag': {'text': tag, 'size': V_TAG_SIZE, 'color': '#ffffff',
+                          'bottom': V_HEADLINE['bottom'] - round(lines * V_HEADLINE['size'] * 1.2) - V_TAG_GAP},
+                  'progress': V_BAR, 'effectText': V_EFFECT_TEXT}
+        # No fade from or to black: a Short starts on its picture and plays round again.
+        return {**{k: v for k, v in rendered.items() if k != 'fx'}, 'scenes': scenes, 'style': style, 'layout': layout}
+
+    def _extras(self, project, made, parts, finish, used, causes, work, exports, progress, cancel):
+        """Beside the finished video: the vertical one and the thumbnail (each may fail alone), and what the finish
+        did, for the export record. `used`: the finish the video was really made with (None: it had to be left out)."""
+        result, folder, errors = made['result'], Path(made['result']['path']).parent, []
+        root = self.studio.store.project_dir(project['id'])
+        out = {}
+        if used is None:
+            errors.append({**FINISH_FAILED, 'detail': causes[-1] if causes else ''})
+        if used and finish['shorts']:
+            try:
+                progress(0, SHORTS_MESSAGE)
+                vertical = self.studio.media.render(self._vertical(made, parts, finish), lambda key: made['files'][key], exports,
+                                                    cancel=cancel, progress=lambda f, m: progress(.95 * f, SHORTS_MESSAGE))
+                target = folder / SHORTS_NAME
+                shutil.move(vertical['path'], target)
+                shutil.rmtree(Path(vertical['path']).parent, ignore_errors=True)
+                out['shorts'] = {'name': SHORTS_NAME, 'relativePath': target.relative_to(root).as_posix(),
+                                 'duration': vertical['duration'], 'size': target.stat().st_size}
+            except Exception as exc:
+                if cancel.is_set():
+                    raise
+                errors.append({**SHORTS_FAILED, 'detail': str(exc)[-300:]})
+        if used:
+            try:
+                progress(.96, THUMBNAIL_MESSAGE)
+                hook = made['hook']
+                spot = self._payoff(parts, [s for s in made['project']['scenes'] if s['id'] != 'hook'])
+                number, at = (hook['number'], hook['at']) if hook else \
+                    (spot['number'], spot['start'] + spot['length'] * HOOK_INTO) if spot else (len(parts), 0)
+                frame = work / 'thumbnail.png'
+                self._ffmpeg(['-ss', f'{at:.3f}', '-i', str(made['files'][f'v{number}']), '-frames:v', '1', str(frame)], work, cancel)
+                target = publish.draw_thumbnail(frame, finish['words']['thumbnail'], f'{finish["number"]}편', folder / THUMBNAIL_NAME)
+                out['thumbnail'] = {'name': THUMBNAIL_NAME, 'relativePath': target.relative_to(root).as_posix(),
+                                    'size': target.stat().st_size}
+            except Exception as exc:
+                if cancel.is_set():
+                    raise
+                errors.append({**THUMBNAIL_FAILED, 'detail': str(exc)[-300:]})
+        track = finish['bgm'] if used else None
+        out['finish'] = {'bgm': {'id': track['id'], 'name': track['name']} if track else None,
+                         'hook': finish['words']['hook'] if made['hook'] else None,
+                         'loudness': result.get('loudness'), **({'errors': errors} if errors else {})}
+        return out
 
     def _audio(self, target, timeline, sources, work, cancel, sounds=()):
         """The scene's voice track: each line's file placed at its start; unvoiced lines stay silent. Each sound

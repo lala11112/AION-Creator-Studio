@@ -239,7 +239,7 @@ class ProjectStore:
                 raise Conflict('다른 창이나 작업에서 변경했습니다. 다시 불러온 뒤 변경해 주세요.')
             value = copy.deepcopy(value)
             # Public project edits cannot change file locations, provenance or completed exports.
-            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage', 'seriesId', 'fx'):
+            for key in ('id', 'mode', 'createdAt', 'revision', 'assets', 'exports', 'brief', 'briefHistory', 'sceneDraft', 'aiVideoGenerations', 'aiVideoLedger', 'episode', 'production', 'voice', 'footage', 'seriesId', 'fx', 'publish'):
                 if key in current:
                     value[key] = copy.deepcopy(current[key])
                 else:
@@ -327,9 +327,12 @@ class ProjectStore:
         self.mutate(project_id, lambda p: p['exports'].append(record))
         return record
 
-    def resolve_export(self, project_id, export_id):
+    def resolve_export(self, project_id, export_id, part=None):
+        """The export's video; with part ('shorts', 'thumbnail'), the file made beside it."""
         identifier(export_id)
         record = next((e for e in self.get(project_id)['exports'] if e['id'] == export_id), None)
+        if record and part is not None:
+            record = record.get(part) if part in ('shorts', 'thumbnail') and isinstance(record.get(part), dict) else None
         if not record:
             raise Invalid('완성 영상을 찾을 수 없습니다.')
         return self._resolve(project_id, record['relativePath'], 'exports')

@@ -6,7 +6,8 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject } from "./episodeTypes";
 import type { JobView } from "./JobProgress";
 import { fxOn } from "./fxRules";
-import { setDraftAi, setRenderFx } from "./progressRules";
+import { setDraftAi, setRenderFx, setRenderShorts } from "./progressRules";
+import { finishSwitches } from "./publishRules";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,7 +31,10 @@ export function useEpisodeJob(context: EpisodeContext) {
   async function watch(action: string, begin: () => Promise<Job>, startedAt = Date.now()) {
     const projectId = context.project!.id;
     if (action === "episode-draft") setDraftAi(draftLabel(context.settings.ai));
-    if (action === "episode-render") setRenderFx(fxOn(context.settings));
+    if (action === "episode-render") {
+      setRenderFx(fxOn(context.settings));
+      setRenderShorts(finishSwitches(context.settings).shorts);
+    }
     setBusy(action);
     setError("");
     setView({ action, fraction: 0, message: "", startedAt });

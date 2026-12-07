@@ -542,6 +542,83 @@ class MediaTests(unittest.TestCase):
         self.assertEqual((info["width"], info["height"], info["videoCodec"]), (1280, 720, "h264"))
         self.assertAlmostEqual(info["frameRate"], 30, delta=.01)
 
+    # The YouTube finish (asked for by the episode flow only; a project without these keys is pinned above).
+    def _vertical(self, **layout):
+        return {"id": "tall", "style": {"outputWidth": 270, "outputHeight": 480, "fontSize": 18},
+                "scenes": [{**self._white_scene(3), "captions": [{"start": .2, "end": 2.8, "text": "자막"}]}],
+                "layout": {"picture": {"x": 0, "y": 150, "width": 270, "height": 152}, "background": "#102030", **layout}}
+
+    def test_a_layout_puts_the_picture_in_its_box_with_words_and_a_bar(self):
+        project = self._vertical(captionTop=330, headline={"text": "큰 글자", "bottom": 140, "size": 34, "color": "#FFD84D"},
+                                 tag={"text": "시리즈 · 1편", "bottom": 80, "size": 12},
+                                 progress={"y": 302, "height": 6, "color": "#FFD84D"})
+        result = self.engine.render(project, self.assets.__getitem__, self.root / "tall-renders")
+        info = self.engine.probe(Path(result["path"]))
+        self.assertEqual((info["width"], info["height"]), (270, 480))
+        rows = [self._frame(result, 1.5)[y * 270 * 3:(y + 1) * 270 * 3] for y in range(480)]
+        mean = lambda row: sum(row) / len(row)
+        self.assertGreater(mean(rows[225]), 235)           # the white picture, in its box
+        self.assertLess(mean(rows[20]), 60)                # the background colour above the words
+        self.assertLess(mean(rows[450]), 60)               # and under the captions
+        bar = rows[305]                                    # the bar: yellow as far as the video has played, pale after
+        self.assertGreater(bar[40 * 3] - bar[40 * 3 + 2], 100)
+        self.assertLess(abs(bar[230 * 3] - bar[230 * 3 + 2]), 60)
+        ass = (Path(result["path"]).parent / "captions.ass").read_text(encoding="utf-8-sig")
+        self.assertRegex(ass, r"\nStyle: caption,[^\n]*,8,\d+,\d+,330,1\n")   # captions hang down from their line
+        self.assertRegex(ass, r"\nDialogue: 2,0:00:00\.00,0:00:03\.00,vHeadline,[^\n]*큰 글자\n")
+        self.assertRegex(ass, r"\nDialogue: 2,0:00:00\.00,0:00:03\.00,vTag,[^\n]*시리즈 · 1편\n")
+        # The headline is drawn above the picture: yellow there, none in the same rows without it.
+        plain = self.engine.render(self._vertical(), self.assets.__getitem__, self.root / "tall-renders")
+        shown, bare = self._frame(result, 1.5), self._frame(plain, 1.5)
+        self.assertGreater(self._region_difference(shown, bare, 270, 480, .2, .2, .8, .3), 8)
+
+    def test_a_blurred_background_comes_from_the_picture(self):
+        project = self._vertical()
+        project["layout"]["background"] = "blur"
+        result = self.engine.render(project, self.assets.__getitem__, self.root / "tall-renders")
+        rows = [self._frame(result, 1.5)[y * 270 * 3:(y + 1) * 270 * 3] for y in (20, 450)]
+        self.assertTrue(all(120 < sum(row) / len(row) < 250 for row in rows))  # the white picture, dimmed
+
+    def test_bad_layouts_are_refused(self):
+        for layout in ({"picture": None}, {"picture": {"width": 4000, "height": 100}}, {"picture": {"width": 270, "height": 152, "y": 400}},
+                       {"picture": {"width": 270, "height": 152}, "background": "red"},
+                       {"picture": {"width": 270, "height": 152}, "headline": {"text": "가", "bottom": 9000, "size": 30}}):
+            project = self._vertical()
+            project["layout"] = layout
+            with self.subTest(layout=layout), self.assertRaises(ValueError):
+                self.engine.render(project, self.assets.__getitem__, self.root / "tall-renders")
+
+    def test_hook_words_and_a_speakers_name_are_written(self):
+        scene = {**self._white_scene(3, texts=[{"kind": "hook", "start": .1, "end": 1.9, "text": "점프가 한\n번뿐이라고요?"}]),
+                 "captions": [{"start": .2, "end": 2.8, "text": "만들게요 {\\b1}", "speaker": "Claude{\\an8}", "accent": "#8CF2D9"}]}
+        result = self._fx_render([scene], captionBold=True, headlineFont="Pretendard Black", fontFamily="Pretendard")
+        ass = (Path(result["path"]).parent / "captions.ass").read_text(encoding="utf-8-sig")
+        self.assertRegex(ass, r"\nStyle: caption,Pretendard,22(\.0)?,[^\n]*,-1,0,0,0,")           # bold
+        self.assertRegex(ass, r"\nStyle: fxHook,Pretendard Black,")
+        self.assertRegex(ass, r"\nDialogue: 1,0:00:00\.10,0:00:01\.90,fxHook,[^\n]*점프가 한\\N번뿐이라고요\?\n")
+        # The name in its colour, then the words; neither can carry libass code.
+        self.assertIn("{\\c&HD9F28C&}Claude｛＼an8｝{\\c&Hffffff&}  만들게요 ｛＼b1｝\n", ass)
+        self.assertNotRegex(ass, r"\nStyle: fxTitle,")
+
+    def test_loudness_brings_a_quiet_voice_up_to_the_target(self):
+        quiet = self.root / "synthetic-quiet.wav"
+        if not quiet.is_file():
+            subprocess.run([str(FFMPEG), "-v", "error", "-n", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+                            "-af", "volume=0.4", str(quiet)], check=True, capture_output=True)
+        assets = {**self.assets, "quiet": quiet}
+        project = {"id": "loud", "style": {"outputWidth": 320, "outputHeight": 180},
+                   "scenes": [{"videoAssetId": "white", "videoIn": 0, "videoOut": 3, "voiceAssetId": "quiet", "captions": []}]}
+        plain = self.engine.render(project, assets.__getitem__, self.root / "loud-renders")
+        result = self.engine.render({**project, "loudness": {"target": -14}}, assets.__getitem__, self.root / "loud-renders")
+        self.assertNotIn("loudness", plain)
+        self.assertEqual(result["loudness"]["target"], -14)
+        self.assertLess(result["loudness"]["measured"], -22)
+        self.assertAlmostEqual(result["loudness"]["gain"], -14 - result["loudness"]["measured"], delta=.02)
+        self.assertGreater(self._rms(result, 1, 2), self._rms(plain, 1, 2) * 2.5)
+        self.assertAlmostEqual(self.engine._loudness(Path(result["path"]), self.root), -14, delta=1.5)
+        with self.assertRaises(ValueError):
+            self.engine.render({**project, "loudness": {"target": 3}}, assets.__getitem__, self.root / "loud-renders")
+
 
 TODAYS_FILTERS = [
     ["[0:v:0]setpts=PTS-STARTPTS,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,"

@@ -5,6 +5,8 @@ import type { EpisodeExport, FootageCut, Material, VoiceLine } from "./episodeTy
 import { FX_AGAIN, fxPromise, fxPromiseFinished, fxResult } from "./fxRules";
 import JobProgress from "./JobProgress";
 import MaterialPicker, { seconds } from "./MaterialPicker";
+import PublishCard from "./PublishCard";
+import { finishErrors, finishLine, finishPromise, shortsTooLong } from "./publishRules";
 import { SOURCES } from "./ScriptStep";
 import { autoCaptureCount } from "./scriptRules";
 import { gameKindOf } from "./seriesRules";
@@ -22,8 +24,9 @@ const label = (c: FootageCut) => {
   return c.kind === "file" && source ? `${source.icon} ${source.label}` : KIND[c.kind];
 };
 
-/** Finish: one button makes the MP4 (a missing piece shows as a "준비 중" card rather than blocking). The list of
- *  what each cut shows is open when something is missing, and folded away when every cut already has its footage. */
+/** Finish: one button makes the MP4 (a missing piece shows as a "준비 중" card rather than blocking), and with it the
+ *  vertical video for Shorts and the thumbnail. The list of what each cut shows is open when something is missing,
+ *  and folded away when every cut already has its footage. */
 export default function FinalStep({ context }: { context: EpisodeContext }) {
   const project = context.project!;
   const series = context.currentSeries;
@@ -34,6 +37,8 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
   // Decided once, when the screen opens: the list stays open while you fill it in, instead of folding under your hand.
   const [listOpen, setListOpen] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+  // Which of the two videos the player shows: the wide one, or the vertical one for Shorts.
+  const [tall, setTall] = useState(false);
   const path = (part: string) => `/api/projects/${encodeURIComponent(project.id)}/${part}`;
 
   useEffect(() => {
@@ -108,7 +113,13 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
   const fx = finished ? fxResult(latest?.fx, context.settings) : null;
   const promiseAfter = fxPromiseFinished(context.settings, fx);
   const again = <button className="ep-link" disabled={!!job.busy} onClick={() => makeAgain({ fxRefresh: true })}>{FX_AGAIN}</button>;
+  // The YouTube finish: what will be added (before making), what the latest video got and what was left out.
+  const finishSoon = finishPromise(context.settings);
+  const finishGot = finished ? finishLine(latest?.finish) : "";
+  const finishMissed = finished ? finishErrors(latest?.finish) : [];
+  const showTall = tall && !!latest?.shorts;
   const say = rendering ? "화면과 목소리를 이어 붙이고 자막을 넣는 중이에요."
+    : latest?.shorts ? "완성했어요! 가로 영상에 쇼츠와 썸네일까지 만들었어요. 아래에서 바로 볼 수 있어요."
     : latest ? "완성했어요! 아래에서 바로 볼 수 있어요. 고친 뒤에 다시 만들어도 돼요."
     : missing ? `아직 빈 화면 ${emptyCuts}개, 목소리 없는 줄 ${silent}개가 있어요. 그대로 만들면 '준비 중' 카드와 무음으로 들어가요.`
     : "모든 화면과 대사가 준비됐어요. 버튼 하나면 MP4가 나와요!";
@@ -157,6 +168,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
           <>
             <div className="ep-row">
               <a className="ep-btn big cta" href={exportUrl(project.id, latest.id, true)}>⬇ 파일로 저장</a>
+              {latest.shorts && <a className="ep-btn big ghost" href={exportUrl(project.id, latest.id, true, "shorts")}>📱 쇼츠 저장</a>}
               <button className="ep-btn big ghost" disabled={!!job.busy} onClick={openFolder}>📁 폴더 열기</button>
             </div>
             <div className="ep-links">
@@ -173,6 +185,8 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
                 </button>
               )}
             </div>
+            {finishGot && <p className="ep-muted">{finishGot}</p>}
+            {finishMissed.map((line) => <div key={line} className="ep-warning">{line}</div>)}
             {fx?.line && (
               <div className={fx.failure ? "ep-warning" : "ep-row"}>
                 {fx.failure ? (
@@ -203,6 +217,7 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
                 </button>
               )}
             </div>
+            {finishSoon && !rendering && <p className="ep-muted">{finishSoon}</p>}
             {promise && !rendering && <p className="ep-muted">{promise}</p>}
           </>
         )}
@@ -211,13 +226,32 @@ export default function FinalStep({ context }: { context: EpisodeContext }) {
       {latest && (
         <section className="ep-card ep-result">
           <span className="ep-result-peek" aria-hidden><Mini mood="popcorn" height={120} /></span>
-          <video className="ep-preview" src={exportUrl(project.id, latest.id)} controls playsInline />
+          {latest.shorts && (
+            <div className="ep-view-switch" role="tablist" aria-label="볼 영상">
+              <button role="tab" aria-selected={!showTall} className={showTall ? "" : "on"} onClick={() => setTall(false)}>🖥 가로 영상</button>
+              <button role="tab" aria-selected={showTall} className={showTall ? "on" : ""} onClick={() => setTall(true)}>📱 쇼츠</button>
+            </div>
+          )}
+          <video key={showTall ? "tall" : "wide"} className={`ep-preview${showTall ? " tall" : ""}`}
+            src={exportUrl(project.id, latest.id, false, showTall ? "shorts" : undefined)} controls playsInline />
+          {showTall && shortsTooLong(latest.shorts?.duration) && <div className="ep-warning">3분이 넘으면 유튜브가 쇼츠로 받아 주지 않아요. 장면을 줄이면 돼요.</div>}
           <div className="ep-row">
             <span className="ep-muted">{latest.duration.toFixed(1)}초 · {new Date(latest.createdAt).toLocaleString("ko-KR")}</span>
             <span className="ep-spacer" />
             <button className="ep-btn ghost" onClick={() => context.go("series")}>홈으로</button>
           </div>
         </section>
+      )}
+
+      {latest ? (
+        <section className="ep-panel">
+          <h2 className="ep-panel-title">📺 유튜브에 올릴 때 <small className="ep-muted">썸네일과 제목을 챙겨 가요</small></h2>
+          <PublishCard context={context} job={job} latest={latest} onMakeAgain={() => makeAgain()} />
+        </section>
+      ) : project.scenes.length > 0 && (
+        <Disclosure title="유튜브용 글자와 음악" hint="첫 화면 글자 · 썸네일 글자 · 배경 음악 · 제목" open={context.expert}>
+          <PublishCard context={context} job={job} onMakeAgain={() => makeAgain()} />
+        </Disclosure>
       )}
 
       {fx?.fold && (

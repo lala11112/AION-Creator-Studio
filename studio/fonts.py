@@ -59,6 +59,15 @@ def validate_font(family):
 def font_file(family):
     return _fonts()[validate_font(family)]
 
+def prepare_render_fonts(family, directory):
+    """The chosen font as prepare_render_font leaves it, and beside it the bundled heavier faces of Pretendard
+    (Bold for bold captions, Black for headlines), so a render can ask for them by name."""
+    target = prepare_render_font(family, directory)
+    for face in BUNDLED.glob('Pretendard-*.ttf'):
+        if face.name != 'Pretendard-Regular.ttf':
+            shutil.copy2(face, Path(directory) / face.name)
+    return target
+
 def prepare_render_font(family, directory):
     source = font_file(family)
     directory = Path(directory)

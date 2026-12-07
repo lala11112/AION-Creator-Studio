@@ -10,8 +10,8 @@
 //   { of: keys, pad }, or [x, y, w, h] in the app window's 1440x900; { image, size } is a file of assets/ instead.
 // A mark: [number, rectangle key | keys | [x, y, w, h], kind, where the number sits]  kind: 'do' the thing to press,
 //   'opt' used only when needed, 'see' something to look at. A callout: [number, kind, title, text].
-export const EDITION = 4;
-export const DATE = '2026년 12월 7일';
+export const EDITION = 5;
+export const DATE = '2026년 12월 8일';
 /** The chapter chips of the manual in the app: [key the app asks for, label]. Each key is a page's `key` below. */
 export const CHAPTERS = [['series', '로비'], ['topic', '1 주제'], ['outline', '2 줄거리'], ['board', '3 제작'], ['voice', '4 목소리'],
   ['final', '5 완성'], ['python', '간단한 게임'], ['help', '막혔을 때']];
@@ -27,7 +27,7 @@ const part = (shot, of, pad, marks = [], more = {}) => ({ shot, crop: { of, pad 
 export const pages = [
   { layout: 'cover', title: '표지', h: '사용 가이드',
     lead: '클릭 한번으로 당신의 모든 과정을\n영상으로 기록하세요!', sub: '주제 한 줄에서 MP4까지, 그림으로 보는 한 편 만드는 길',
-    pills: ['그림 {pics}장 · {pages}쪽', '새 화면: 로비 · 무대 · 별바람', 'AI 고르기 · 유니티 없이 게임 만들기', 'PC 목소리(무료) · 두 가지 설명서'],
+    pills: ['그림 {pics}장 · {pages}쪽', '유튜브용 다듬기: 쇼츠 · 썸네일 · 제목', 'AI 고르기 · 유니티 없이 게임 만들기', 'PC 목소리(무료) · 두 가지 설명서'],
     fine: `그림은 연습 화면이에요. 그림 속 AI와 유니티는 대역이에요. 시간은 실제 게임으로 한 편을 만들며 잰 값이에요. · ${DATE} 판 (${EDITION}판)`,
     pics: [full('lobby-game')] },
 
@@ -37,10 +37,10 @@ export const pages = [
       ['줄거리', '15-writing', '세 줄을 읽고 [이대로 만들기]', '줄거리와 대사를 써요', '1분쯤'],
       ['제작', '03-fixing', '장면 영상을 보고 골라요', '게임을 고치거나 만들고 찍어 와요', '장면마다 8~16분'],
       ['목소리', '05-recording', '한 줄씩 녹음하거나 [녹음 대신 TTS]', 'PC 목소리(무료)나 TTS(유료)로 읽어요', 'TTS는 12줄에 1분쯤'],
-      ['완성', '11-celebrate', '[MP4 만들기]를 눌러요', '화면·목소리·자막을 묶어요', '30초 안'],
+      ['완성', '11-celebrate', '[MP4 만들기]를 눌러요', '가로 영상·쇼츠·썸네일을 만들어요', '1~2분'],
     ],
     sum: '한 편 = 장면 3개 · 대사 10~12줄 · 영상 1분 안팎',
-    fine: '시간은 12월 4일과 6일에 실제 게임으로 만들며 잰 값이에요(주제 추천만 화면에 나오는 안내). 유니티 없이 만드는 간단한 게임은 장면마다 2~4분이에요. 몇 번 잰 것이라 달라질 수 있어요.' },
+    fine: '시간은 12월 4일과 6일에 실제 게임으로 만들며 잰 값이에요(주제 추천과 MP4 만들기는 화면에 나오는 안내). 유니티 없이 만드는 간단한 게임은 장면마다 2~4분이에요. 몇 번 잰 것이라 달라질 수 있어요.' },
 
   { layout: 'prep', chip: '준비', h: '시작하기 전에', lead: '게임 종류에 따라 챙길 것이 달라요. 유니티 없이 만드는 간단한 게임은 AI 하나면 돼요.',
     items: [
@@ -154,6 +154,16 @@ export const pages = [
       [3, 'do', '[저장]을 눌러요'],
     ],
     note: '효과가 들어간 영상은 ‘5 완성 · AI 꾸미기’ 쪽에 있어요.' },
+
+  { layout: 'side', chip: '설정', step: 0, h: '영상 다듬기는 처음부터 켜져 있어요', lead: '유튜브에 바로 올릴 수 있게, 영상을 만들 때 같이 해 줘요. 필요 없는 것만 꺼요.',
+    pics: [part('settings-finish', ['panel', 'save'], [28, 20, 28, 24], [[1, 'all', 'see', 'inr'], [2, 'music', 'opt', 'inr'], [3, 'opening', 'opt', 'inr'], [4, 'shorts', 'opt', 'inr']])],
+    calls: [
+      [1, 'see', '유튜브용으로 다듬기', '자막을 크고 굵게, 소리를 유튜브 크기에 맞추고, 썸네일을 만들어요. 끄면 아래 셋도 같이 꺼져요.'],
+      [2, 'opt', '배경 음악 넣기', '앱에 들어 있는 네 곡에서 분위기에 맞춰 골라, 목소리보다 작게 깔아요.'],
+      [3, 'opt', '결과 먼저 보여 주기', '완성된 장면 2초와 큰 글자로 영상을 시작해요.'],
+      [4, 'opt', '쇼츠용 세로 영상도 만들기', '같은 내용을 세로로 한 편 더 만들어요. 그만큼 시간이 더 걸려요.'],
+    ],
+    note: '음악과 첫 화면 글자는 ‘5 완성 · 유튜브’ 쪽에서 편마다 바꿀 수 있어요.' },
 
   { layout: 'side', chip: '설명서', step: 0, h: '설명서 ① 별바람이 직접 알려 줘요', lead: '로비의 [설명서]를 누르면 별바람이 실제 화면을 짚어 가며 하나씩 알려 줘요.',
     pics: [full('guide-star', [[1, 'next', 'do', 't'], [2, 'back', 'opt', 't'], [3, 'talk', 'see', 't'], [4, 'book', 'opt', 'b'], [5, 'close', 'opt', 'b']])],
@@ -397,24 +407,48 @@ export const pages = [
     ],
     note: '결제는 내 fal.ai 계정에서 돼요. 누르기 전에는 아무것도 보내지 않아요.' },
 
-  { layout: 'row', key: 'final', chip: '5 완성', step: 5, h: 'MP4로 묶어요', lead: '버튼 하나면 화면, 목소리, 자막이 한 파일이 돼요.',
+  { layout: 'row', key: 'final', chip: '5 완성', step: 5, h: 'MP4로 묶어요', lead: '버튼 하나면 가로 영상, 쇼츠, 썸네일이 한 번에 나와요.',
     picH: 250,
     pics: [stage('final-ready', [[1, 'go', 'do', 'r'], [2, 'cuts', 'opt', 'inr']]), stage('final-rendering', [[3, 'bar', 'see', 'tl']])],
     calls: [
       [1, 'do', '[🎬 MP4 만들기]'],
       [2, 'opt', '[화면 소재 보기]', '장면 영상을 다른 파일로 바꿀 수 있어요.'],
-      [3, 'see', '묶는 중', 'AI는 쓰지 않아요. 실제로 30초 안에 끝났어요.'],
-    ] },
+      [3, 'see', '만드는 중', 'AI가 제목과 첫 화면 글자를 한 번 쓰고, 영상을 가로와 세로로 만들어요. 보통 1~2분이에요.'],
+    ],
+    note: '[유튜브용 글자와 음악]을 펼치면 만들기 전에 첫 화면 글자와 음악을 미리 고를 수 있어요. 안 펼쳐도 돼요.' },
 
-  { layout: 'side', chip: '5 완성', step: 5, h: '한 편이 완성됐어요', lead: '바로 보고, 파일로 저장해요.',
-    pics: [stage('final-video', [[1, 'video', 'see', 'in'], [2, 'save', 'do', 'l'], [3, 'folder', 'opt', 'r'], [4, 'again', 'opt', 'r'], [5, 'home', 'opt', 'l']])],
+  { layout: 'side', chip: '5 완성', step: 5, h: '한 편이 완성됐어요', lead: '가로 영상, 쇼츠, 썸네일이 같이 나왔어요. 바로 보고 저장해요.',
+    pics: [stage('final-video', [[1, 'video', 'see', 'in'], [2, 'save', 'do', 'l'], [3, 'shorts', 'do', 'b'], [4, 'folder', 'opt', 'r'], [5, 'again', 'opt', 'l'], [6, 'home', 'opt', 'l']])],
     calls: [
-      [1, 'see', '완성된 영상', '자막까지 들어간 한 편이에요.'],
-      [2, 'do', '[⬇ 파일로 저장]', 'MP4 파일로 내려받아요.'],
-      [3, 'opt', '[📁 폴더 열기]', '파일이 있는 폴더를 열어요.'],
-      [4, 'opt', '[↻ 다시 만들기]', '대사나 목소리를 고친 뒤 다시 묶어요.'],
-      [5, 'opt', '[홈으로]', '로비로 돌아가요.'],
-    ] },
+      [1, 'see', '완성된 영상', '큰 자막과 배경 음악까지 들어간 한 편이에요.'],
+      [2, 'do', '[⬇ 파일로 저장]', '가로 영상(1920×1080)을 내려받아요.'],
+      [3, 'do', '[📱 쇼츠 저장]', '세로 영상(1080×1920)을 내려받아요.'],
+      [4, 'opt', '[📁 폴더 열기]', '영상 둘과 썸네일이 있는 폴더를 열어요.'],
+      [5, 'opt', '[↻ 다시 만들기]', '대사나 목소리를 고친 뒤 다시 묶어요.'],
+      [6, 'opt', '[홈으로]', '로비로 돌아가요.'],
+    ],
+    note: '버튼 아래 한 줄이 무엇을 넣었는지 알려 줘요: 배경 음악 · 결과 먼저 · 소리 크기.' },
+
+  { layout: 'side', chip: '5 완성 · 유튜브', step: 5, h: '쇼츠용 세로 영상', lead: '같은 내용을 세로(9:16)로 한 편 더 만들어요. 영상 위의 [📱 쇼츠]를 누르면 보여요.',
+    pics: [stage('final-shorts', [[1, 'tab', 'do', 'r'], [2, 'video', 'see', 'r']])],
+    calls: [
+      [1, 'do', '[📱 쇼츠]', '가로 영상과 번갈아 볼 수 있어요.'],
+      [2, 'see', '세로 화면의 짜임', '위에 시리즈 이름과 몇 편인지, 그 아래 첫 화면 글자가 내내 떠 있어요. 가운데가 화면, 그 밑이 진행 막대와 자막이에요.'],
+    ],
+    note: '3분이 넘으면 유튜브가 쇼츠로 받아 주지 않아요. 한 편은 1분 안팎이에요.' },
+
+  { layout: 'row', chip: '5 완성 · 유튜브', step: 5, h: '유튜브에 올릴 때', lead: '썸네일, 제목, 설명을 앱이 챙겨 둬요. 올리는 것은 직접 해요.',
+    picH: 290, arrow: false,
+    pics: [paper('final-publish', [[1, ['thumb', 'save'], 'do', 'l'], [2, 'words', 'opt', 'inr']]),
+      paper('final-copy', [[3, 'titles', 'see', 'l'], [4, 'copy', 'do', 't'], [5, 'ask', 'opt', 'l']])],
+    calls: [
+      [1, 'do', '썸네일', '1280×720 그림이에요. [⬇ 썸네일 저장]으로 내려받아요.'],
+      [2, 'opt', '글자와 음악을 고치고 [바꾸기]', '그다음 [↻ 다시 만들기]를 하면 영상과 썸네일에 들어가요.'],
+      [3, 'see', '제목 3개, 설명과 태그', 'AI가 이번 편의 대본을 보고 썼어요.'],
+      [4, 'do', '[📋 복사]', '유튜브의 제목 칸과 설명 칸에 붙여 넣어요.'],
+      [5, 'opt', '[✨ AI에게 새로 추천받기]', '다른 제목을 받고 싶을 때 눌러요.'],
+    ],
+    note: 'AI가 쓰지 못한 편에는 주제로 만든 글자가 들어가요. 영상은 그대로 만들어져요.' },
 
   { layout: 'row', chip: '5 완성 · AI 꾸미기', step: 5, h: '효과가 들어간 영상', lead: '영상을 만들 때 AI가 먼저 자리를 골라요. 2분 안팎 걸려요.',
     picH: 312, arrow: false,

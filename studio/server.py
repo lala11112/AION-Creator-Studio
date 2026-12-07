@@ -32,6 +32,7 @@ from .episode import ACTIONS as EPISODE_ACTIONS, JOBS as EPISODE_JOBS, EpisodeSe
 from .lines import LineService
 from .tts import MODELS as TTS_MODELS, TtsService
 from .assemble import EpisodeAssembler
+from .publish import PublishService
 from .footage import FootageService
 from .home import HomeService
 from .materials import MaterialsService
@@ -48,6 +49,10 @@ CONTENT_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; c
                  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf',
                  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
                  '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.txt': 'text/plain; charset=utf-8'}
+
+
+# The YouTube finish of an episode video (assemble.py): all on unless switched off.
+FINISH_FLAGS = ('videoFinish', 'videoBgm', 'videoHook', 'videoShorts')
 
 
 class Studio:
@@ -85,6 +90,7 @@ class Studio:
         self.footage = FootageService(self)
         self.materials = MaterialsService(self)
         self.assembly = EpisodeAssembler(self)
+        self.publish = PublishService(self)
         self.home = HomeService(self)
         self.toolopen = toolopen.ToolOpener(self)
 
@@ -112,7 +118,7 @@ class Studio:
         with self.settings_lock:
             allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel', 'uiFontFamily', 'chatProvider',
                        'activeChannelProfileId', 'lastProjectId', 'gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene', 'ttsModel'}
-            flags = {'channelTemplateEnabled', 'previewCheck', 'expertMode', 'fxSound', 'fxScreen'}
+            flags = {'channelTemplateEnabled', 'previewCheck', 'expertMode', 'fxSound', 'fxScreen', *FINISH_FLAGS}
             maps = {'ttsVoices'}
             updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed | flags | maps}}
             # Written only when sent: an earlier user who saves other settings keeps reading as before (no 'ai').
@@ -131,6 +137,8 @@ class Studio:
                 raise Invalid('세부 조정 표시 설정을 확인해 주세요.')
             if any(key in updated and not isinstance(updated[key], bool) for key in ('fxSound', 'fxScreen')):
                 raise Invalid('AI 꾸미기 설정을 확인해 주세요.')
+            if any(key in updated and not isinstance(updated[key], bool) for key in FINISH_FLAGS):
+                raise Invalid('영상 다듬기 설정을 확인해 주세요.')
             if updated.get('ttsModel') and updated['ttsModel'] not in TTS_MODELS:
                 raise Invalid('TTS 모델을 다시 골라 주세요.')
             voices = updated.get('ttsVoices', {})
@@ -790,6 +798,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.json(app.tts.quote(pid, mine=query.get('mine', [''])[0] == '1'))
                 if len(parts) == 4 and parts[3] == 'footage' and method == 'GET':
                     return self.json(app.footage.plan(pid))
+                if len(parts) == 4 and parts[3] == 'publish' and method == 'GET':
+                    return self.json(app.publish.state(pid))
                 if len(parts) >= 4 and parts[3] == 'video-generations' and method == 'POST':
                     if len(parts) == 4:
                         record, created = app.video_prepare(pid, self.data())
@@ -875,6 +885,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json({'job': app.materials.match(pid)}, 202)
                     if action == 'episode-render':
                         return self.json({'job': app.assembly.start(pid, data)}, 202)
+                    if action == 'episode-publish':
+                        return self.json({'job': app.publish.start(pid)}, 202)
+                    if action == 'publish-apply':
+                        return self.json(app.publish.apply(pid, data))
                     if action in ('style-extract', 'scene-plan', 'scene-split', 'storyboard', 'transcribe', 'highlights', 'render', 'upload', 'preview'):
                         return self.json({'job': app.project_job(pid, action, data)}, 202)
                 if parts[3:] == ['upload', 'prepare'] and method == 'POST':
@@ -889,6 +903,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.file(store.resolve_style_reference(parts[1]))
             if len(parts) == 4 and parts[:2] == ['api', 'exports'] and method == 'GET':
                 return self.file(store.resolve_export(parts[2], parts[3]), query.get('download') == ['1'])
+            if len(parts) == 5 and parts[:2] == ['api', 'exports'] and parts[4] in ('shorts', 'thumbnail') and method == 'GET':
+                # The vertical video and the thumbnail made beside the export.
+                return self.file(store.resolve_export(parts[2], parts[3], parts[4]), query.get('download') == ['1'])
             if len(parts) == 5 and parts[:2] == ['api', 'exports'] and parts[4] == 'open-folder' and method == 'POST':
                 # The body is dropped unread: only the file the app made for this export is shown in Explorer.
                 self.discard_body()

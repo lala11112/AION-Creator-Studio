@@ -19,6 +19,12 @@ export type EpisodeSettings = Settings & {
   /** AI 꾸미기: an AI picks places for sound effects / screen effects when the MP4 is made. Missing means off. */
   fxSound?: boolean;
   fxScreen?: boolean;
+  /** 영상 다듬기 (the YouTube finish): bigger captions, loudness and a thumbnail; under it music, the opening that
+   *  shows the result first, and the vertical video for Shorts. Missing means on. */
+  videoFinish?: boolean;
+  videoBgm?: boolean;
+  videoHook?: boolean;
+  videoShorts?: boolean;
 };
 
 const TTS_MODELS = [
@@ -40,6 +46,10 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   const [previewCheck, setPreviewCheck] = useState(settings.previewCheck !== false);
   const [fxSound, setFxSound] = useState(settings.fxSound === true);
   const [fxScreen, setFxScreen] = useState(settings.fxScreen === true);
+  const [videoFinish, setVideoFinish] = useState(settings.videoFinish !== false);
+  const [videoBgm, setVideoBgm] = useState(settings.videoBgm !== false);
+  const [videoHook, setVideoHook] = useState(settings.videoHook !== false);
+  const [videoShorts, setVideoShorts] = useState(settings.videoShorts !== false);
   const [ttsModel, setTtsModel] = useState(settings.ttsModel ?? TTS_MODELS[0].id);
   // One voice per speaker: the open episode's speakers plus any saved before. Mine comes last and is used only
   // when I ask for TTS instead of recording.
@@ -70,7 +80,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));
       // The AI block is sent only when changed, so an earlier user who never touches it keeps today's AIs.
       const changed = aiChanged(settings.ai ?? NO_AI, ai) ? { ai } : {};
-      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, fxSound, fxScreen, ttsModel, ttsVoices, ...changed }));
+      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, fxSound, fxScreen, videoFinish, videoBgm, videoHook, videoShorts, ttsModel, ttsVoices, ...changed }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -116,6 +126,31 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
           <input type="checkbox" role="switch" checked={fxScreen} onChange={(e) => setFxScreen(e.target.checked)} />
           <span>화면 효과 넣기<small>페이드, 장면 전환, 줌, 튀어나오는 글자를 넣어요.</small></span>
         </label>
+      </div>
+
+      <div className="ep-fx-panel mint">
+        <h3>영상 다듬기</h3>
+        <p className="ep-muted">처음부터 켜져 있어요. 유튜브에 바로 올릴 수 있게 영상을 만들 때 같이 해 줘요.</p>
+        <label className="ep-toggle ep-switch">
+          <input type="checkbox" role="switch" checked={videoFinish} onChange={(e) => setVideoFinish(e.target.checked)} />
+          <span>유튜브용으로 다듬기<small>자막을 크고 굵게, 소리를 유튜브 크기에 맞추고, 썸네일을 만들어요.</small></span>
+        </label>
+        {videoFinish && (
+          <>
+            <label className="ep-toggle ep-switch">
+              <input type="checkbox" role="switch" checked={videoBgm} onChange={(e) => setVideoBgm(e.target.checked)} />
+              <span>배경 음악 넣기<small>앱에 들어 있는 음악을 분위기에 맞춰 골라, 목소리보다 작게 깔아요.</small></span>
+            </label>
+            <label className="ep-toggle ep-switch">
+              <input type="checkbox" role="switch" checked={videoHook} onChange={(e) => setVideoHook(e.target.checked)} />
+              <span>결과 먼저 보여 주기<small>완성된 장면 2초와 큰 글자로 영상을 시작해요.</small></span>
+            </label>
+            <label className="ep-toggle ep-switch">
+              <input type="checkbox" role="switch" checked={videoShorts} onChange={(e) => setVideoShorts(e.target.checked)} />
+              <span>쇼츠용 세로 영상도 만들기<small>같은 내용을 세로 화면으로 한 편 더 만들어요. 그만큼 시간이 더 걸려요.</small></span>
+            </label>
+          </>
+        )}
       </div>
 
       <div className="ep-dialog-sect">

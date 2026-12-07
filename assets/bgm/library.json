@@ -1,0 +1,33 @@
+{
+  "version": "made-1",
+  "tracks": [
+    {
+      "id": "bright",
+      "file": "bright.m4a",
+      "name": "신나는",
+      "use": "웃기거나 가볍게 달릴 때",
+      "duration": 56.3
+    },
+    {
+      "id": "chill",
+      "file": "chill.m4a",
+      "name": "잔잔한",
+      "use": "차분히 설명하거나 공감할 때",
+      "duration": 60.8
+    },
+    {
+      "id": "tense",
+      "file": "tense.m4a",
+      "name": "긴장되는",
+      "use": "위기나 도전이 이어질 때",
+      "duration": 43.9
+    },
+    {
+      "id": "proud",
+      "file": "proud.m4a",
+      "name": "뿌듯한",
+      "use": "만들어 내고 해냈을 때",
+      "duration": 80.2
+    }
+  ]
+}

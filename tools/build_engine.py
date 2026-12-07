@@ -4,7 +4,7 @@
 
     python\\   python.exe with its standard library, as python.org signed and shipped them, and the packages of
               requirements.txt copied from the environment this script runs in
-    app\\      launch.py, studio\\, web\\dist, assets\\fonts, assets\\sfx
+    app\\      launch.py, studio\\, web\\dist, assets\\fonts, assets\\sfx, assets\\bgm
 
 Why not one frozen exe: an exe we build ourselves carries no signature, and Windows security on another PC refused to
 start it; the app could only say "spawn UNKNOWN" (real report 2026-12-07). python.exe carries the Python Software
@@ -118,6 +118,7 @@ def build(out):
     copy_tree(APP / 'web' / 'dist', app / 'web' / 'dist')
     copy_tree(APP / 'assets' / 'fonts', app / 'assets' / 'fonts')
     copy_tree(APP / 'assets' / 'sfx', app / 'assets' / 'sfx')
+    copy_tree(APP / 'assets' / 'bgm', app / 'assets' / 'bgm')
 
     exe = python / 'python.exe'
     # No Python setting of this PC, nor of the environment this script runs in, reaches the engine: a venv's
