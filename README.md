@@ -1,6 +1,51 @@
-> 제품 형태: **Windows 데스크톱 앱**입니다(Electron 셸 + 로컬 Python 엔진). 아래의 브라우저 실행은 개발용입니다. 2026-10-30 확장: AI 연결 설정, Codex 모델 선택, fal.ai 콘티 영상 생성, YouTube 업로드·성과/검색 참고 (`../docs/2026-10-30-DELIVERY.md`).
+# 딸깍 PD · 게임 개발 영상 메이커
 
-# AION Creator Studio · 멘토링 데모
+AI와 함께 게임 개발 영상을 기획하고 MP4로 만드는 Windows 데스크톱 앱입니다 (Electron 창 + 이 PC에서 도는 Python 엔진 + React 화면). 저장소와 실행 파일의 이름은 AION Creator Studio입니다.
+
+## 설치 (Windows 10·11, 64비트)
+
+PowerShell을 열고 아래 한 줄을 붙여 넣습니다. Python·Node·Git은 필요 없습니다.
+
+```powershell
+$f = "$env:TEMP\install-ddalkkak-pd.ps1"; iwr -useb https://github.com/lala11112/AION-Creator-Studio/releases/latest/download/install.ps1 -OutFile $f; powershell -ExecutionPolicy Bypass -File $f
+```
+
+- 최신 [릴리스](https://github.com/lala11112/AION-Creator-Studio/releases/latest)의 앱을 `%LOCALAPPDATA%\Programs\AION Creator Studio`에 풀고, 바탕화면과 시작 메뉴에 **딸깍 PD** 바로가기를 만듭니다.
+- 같은 줄을 다시 실행하면 최신 버전으로 바뀝니다. 프로젝트와 설정은 `%APPDATA%\AION Creator Studio`에 따로 있어서 그대로 남습니다.
+- 직접 하려면 릴리스의 `AION-Creator-Studio-win-x64.zip`을 받아 풀고 폴더 안의 `AION Creator Studio.exe`를 엽니다. exe만 따로 꺼내면 열리지 않으니 폴더째 두세요.
+- 지우려면 설치 폴더와 바로가기를 지웁니다. 만든 프로젝트까지 지우려면 `%APPDATA%\AION Creator Studio`도 지웁니다.
+
+### 함께 있어야 하는 것
+
+- **FFmpeg** — 영상을 만들 때 씁니다. `winget install Gyan.FFmpeg`로 설치합니다. 앱은 PATH와 `C:\ffmpeg\bin`에서 찾습니다.
+- **AI 하나 이상** — Claude Code, Codex, Antigravity(Gemini) 가운데 이 PC에 설치되어 있고 로그인된 것을 씁니다. 앱은 계정 토큰을 복사하지 않고 설치된 공식 프로그램을 부릅니다. 앱의 설정에서 연결을 확인합니다.
+
+## 소스에서 빌드
+
+Python 3.11 이상, Node.js 20.19 이상, Git, FFmpeg가 필요합니다. 지금 개발 브랜치는 `feat/ai-choice-python-manual`입니다.
+
+```powershell
+git clone -b feat/ai-choice-python-manual https://github.com/lala11112/AION-Creator-Studio.git
+cd AION-Creator-Studio
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-desktop-build.txt
+cd web; npm ci; cd ..
+cd desktop; npm ci; cd ..
+powershell -ExecutionPolicy Bypass -File build-desktop.ps1
+```
+
+- 결과는 `desktop\dist\AION Creator Studio-win32-x64\AION Creator Studio.exe`입니다. 이렇게 만든 앱은 저장소 상위 폴더의 `.runtime\demo-data`에 데이터를 둡니다.
+- 앱이 열려 있으면 마지막 단계가 실패합니다. 앱을 닫고 빌드하거나 `cd desktop; node package.cjs <다른 폴더>`로 다른 곳에 만듭니다.
+- 다른 PC에 줄 앱은 `node package.cjs <폴더> --release`로 만듭니다. 만든 PC의 폴더 경로를 넣지 않아서 어느 PC에서나 `%APPDATA%\AION Creator Studio`를 씁니다. 릴리스에는 이 폴더를 묶은 zip과 `install.ps1`을 올립니다.
+- 검사: `.venv\Scripts\python.exe -B -m unittest discover -s tests`, `cd web; npm test`, `cd desktop; npm test`.
+
+---
+
+# 이전 개발 기록 (AION Creator Studio · 멘토링 데모)
+
+아래는 개발 도중에 쓴 기록입니다. 여기 나오는 상위 폴더의 문서와 실행 파일은 이 저장소에 들어 있지 않습니다.
+
+> 제품 형태: **Windows 데스크톱 앱**입니다(Electron 셸 + 로컬 Python 엔진). 아래의 브라우저 실행은 개발용입니다. 2026-10-30 확장: AI 연결 설정, Codex 모델 선택, fal.ai 콘티 영상 생성, YouTube 업로드·성과/검색 참고 (`../docs/2026-10-30-DELIVERY.md`).
 
 ## Windows PC 앱 (현재)
 

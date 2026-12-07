@@ -6,16 +6,26 @@ const { packager } = require('@electron/packager');
   const root = path.resolve(__dirname,'..');
   const backend = path.join(root,'dist','AionBackend');
   if(!fs.existsSync(path.join(backend,'AionBackend.exe'))) throw Error('Build the Python backend first.');
-  fs.writeFileSync(path.join(__dirname,'local-config.json'),JSON.stringify({projectRoot:path.resolve(root,'..')},null,2));
+  // node package.cjs [folder] [--release]
+  // folder: another output folder, so a build can be made while the installed app is open.
+  // --release: a build for other PCs. It leaves out this PC's project folder, so every PC keeps its data in its
+  // own app-data folder (main.cjs) even when it happens to have a folder of the same name.
+  const given = process.argv.slice(2);
+  const folder = given.find(value => !value.startsWith('--'));
+  const out = folder ? path.resolve(folder) : path.join(__dirname,'dist');
+  const local = {projectRoot:path.resolve(root,'..')};
+  const configPath = path.join(__dirname,'local-config.json');
+  fs.writeFileSync(configPath,JSON.stringify(given.includes('--release') ? {} : local,null,2));
   const destinations=await packager({dir:__dirname,name:'AION Creator Studio',platform:'win32',arch:'x64',
-    out:path.join(__dirname,'dist'),overwrite:true,asar:true,prune:true,
+    out,overwrite:true,asar:true,prune:true,icon:path.join(__dirname,'icon.ico'),
     executableName:'AION Creator Studio',appBundleId:'kr.aion.creatorstudio',
-    extraResource:[backend],ignore:[/^\/dist($|\/)/,/^\/package\.cjs$/, /^\/node_modules($|\/)/, /^\/(notify|cli)\.test\.cjs$/],
+    extraResource:[backend],ignore:[/^\/dist($|\/)/,/^\/package\.cjs$/, /^\/node_modules($|\/)/, /^\/(notify|cli)\.test\.cjs$/, /^\/icon\.ico$/],
     win32metadata:{CompanyName:'AION',FileDescription:'AION Creator Studio',ProductName:'AION Creator Studio'}});
   // The resource directory is kept under a stable sidecar name.
   for(const dest of destinations){
     const resources=path.join(dest,'resources');
     fs.renameSync(path.join(resources,'AionBackend'),path.join(resources,'backend'));
   }
+  fs.writeFileSync(configPath,JSON.stringify(local,null,2));
   console.log(JSON.stringify({destinations}));
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
