@@ -236,6 +236,53 @@ class PlaceTest(unittest.TestCase):
         texts = self.place(words, long)['scenes'][0]['texts']
         self.assertEqual([t['text'] for t in texts], ['말0', '말2', '말4'])
 
+    # A rise and its hit. Real run 2026-12-07: Claude Code and Gemini both put 고조 at the end of "이번엔 진짜 될까요"
+    # and 성공 at the start of "피했다! 진짜 됐다!"; both landed on 2.65 s and only 고조 reached the video.
+    TIMED = [{'id': 'riser', 'name': '고조', 'use': '결과 직전', 'duration': 1.3},
+             {'id': 'success', 'name': '성공', 'use': '해냈을 때', 'duration': .8},
+             {'id': 'pop', 'name': '뿅', 'use': '강조할 때', 'duration': .16}]
+
+    def beat(self, cues, timelines):
+        return fx.place(cues, timelines, self.TIMED, SOUND)
+
+    def test_a_rise_at_a_lines_end_and_the_hit_at_the_next_lines_start_both_stay(self):
+        result = self.beat([sfx(1, 0, 'end', 'riser'), sfx(1, 1, 'start', 'success')], [timeline(2.2, 3.1)])
+        # The hit sits 0.25 s before its line (2.9 s); the rise ends there, so it starts its own 1.3 s earlier.
+        self.assertEqual(result['scenes'][0]['sfx'], [{'start': 1.35, 'sound': 'riser'}, {'start': 2.65, 'sound': 'success'}])
+        self.assertEqual(result['items'], [{'at': 1.35, 'kind': 'sfx', 'label': '고조'}, {'at': 2.65, 'kind': 'sfx', 'label': '성공'}])
+        alone = self.beat([sfx(1, 0, 'end', 'riser')], [timeline(2.2, 3.1)])
+        self.assertEqual(alone['scenes'][0]['sfx'], [{'start': 2.65, 'sound': 'riser'}])  # no hit: where it always was
+
+    def test_a_rise_before_the_next_scenes_first_line_ends_with_its_own_scene(self):
+        result = self.beat([sfx(1, 0, 'end', 'riser'), sfx(2, 0, 'start', 'success')], [timeline(2.0), timeline(1.0)])
+        self.assertEqual(result['scenes'][0]['sfx'], [{'start': 1.5, 'sound': 'riser'}])  # the scene lasts 2.8 s
+        self.assertEqual(result['scenes'][1]['sfx'], [{'start': .15, 'sound': 'success'}])
+        self.assertEqual([item['at'] for item in result['items']], [1.5, 2.95])
+        # Only the very next line makes a beat: a scene without lines in between keeps the two apart.
+        apart = self.beat([sfx(1, 0, 'end', 'riser'), sfx(3, 0, 'start', 'success')], [timeline(2.0), timeline(), timeline(1.0)])
+        self.assertEqual(apart['scenes'][0]['sfx'], [{'start': 2.45, 'sound': 'riser'}])
+        self.assertEqual(apart['scenes'][2]['sfx'], [{'start': .15, 'sound': 'success'}])
+
+    def test_the_last_sound_allowed_is_the_hit_not_its_rise(self):
+        long = [timeline(*[1.7] * 24)]  # lines start every 2.0 s; at most 6 sounds
+        cues = [sfx(1, i, sound='pop') for i in range(5)] + [sfx(1, 6, 'end', 'riser'), sfx(1, 7, 'start', 'success')]
+        kept = self.beat(cues, long)['scenes'][0]['sfx']
+        self.assertEqual([s['sound'] for s in kept], ['pop'] * 5 + ['success'])
+        self.assertEqual(kept[-1]['start'], 14.15)
+
+    def test_a_rise_too_close_to_the_sound_before_it_is_dropped_and_the_hit_stays(self):
+        cues = [sfx(1, 0, 'start', 'pop'), sfx(1, 0, 'end', 'riser'), sfx(1, 1, 'start', 'success')]
+        kept = self.beat(cues, [timeline(2.2, 3.1)])['scenes'][0]['sfx']  # the rise would start 1.2 s after the pop
+        self.assertEqual(kept, [{'start': .15, 'sound': 'pop'}, {'start': 2.65, 'sound': 'success'}])
+        # The beat still keeps its distance from the sounds after it.
+        after = self.beat([sfx(1, 0, 'end', 'riser'), sfx(1, 1, 'start', 'success'), sfx(1, 1, 'end', 'pop')],
+                          [timeline(2.2, 1.0)])['scenes'][0]['sfx']  # the pop would come 1.3 s after the hit
+        self.assertEqual([s['sound'] for s in after], ['riser', 'success'])
+
+    def test_a_rise_of_unknown_length_is_left_out_and_the_hit_stays(self):
+        kept = self.place([sfx(1, 0, 'end', 'pop1'), sfx(1, 1, 'start', 'ding1')], [timeline(2.2, 3.1)])['scenes'][0]['sfx']
+        self.assertEqual(kept, [{'start': 2.65, 'sound': 'ding1'}])
+
     def test_a_zoom_never_starts_before_the_last_ones_end(self):
         # Hand-made lines that overlap: the second zoom starts 2.0 s after the first but before the first one ends.
         result = self.place([{'kind': 'zoom', 'scene': 1, 'line': i} for i in (0, 1)], [bare(6.0, (.4, 2.5), (2.4, 2.0))])

@@ -211,8 +211,37 @@ def _short(start, end, least):
     return round(end - start, 6) < least
 
 
+def _pair_lead_ins(found, spans, durations, lengths):
+    """A sound at the end of a line and a sound at the start of the very next line are one beat (a rise, then its hit).
+
+    Left alone they land on the same moment (the gap between lines is SFX_AFTER + SFX_BEFORE), so the spacing rule
+    dropped the second: the hit the first was building up to, while the first played over the hit's line. Real run
+    2026-12-07: Claude Code and Gemini both chose 고조 then 성공 this way and only 고조 reached the video. The first
+    becomes a lead-in that ends as the hit begins (at its scene's end when the hit opens the next scene). The two
+    are marked on each other for the spacing rule. A lead-in whose length is unknown cannot be timed: it is left
+    out and the hit stays. Returns the candidates to go on with."""
+    hits = {(c['i'], c['line']): c for c in found if c['cue'].get('at') != 'end'}
+    kept = []
+    for c in found:
+        if c['cue'].get('at') == 'end':
+            i, line = c['i'], c['line'] + 1
+            if line == len(spans[i]):
+                i, line = i + 1, 0
+            hit = hits.get((i, line))
+            if hit is not None:
+                length = lengths.get(c['cue']['sound']) or 0
+                if length <= 0:
+                    continue
+                until = hit['start'] if hit['i'] == c['i'] else durations[c['i']]
+                c['start'] = c['end'] = max(0, until - length)
+                c['hit'], hit['lead'] = hit, c
+        kept.append(c)
+    return kept
+
+
 def place(cues, timelines, sounds, on):
     kinds, names = _kinds(on), {s['id']: s['name'] for s in sounds}
+    lengths = {s['id']: s.get('duration') for s in sounds}
     durations = [timeline['duration'] for timeline in timelines]
     offsets = [sum(durations[:n]) for n in range(len(durations))]
     total = sum(durations)
@@ -278,12 +307,15 @@ def place(cues, timelines, sounds, on):
                     continue
             candidates[kind].append({'i': i, 'line': cue['line'], 'start': start, 'end': end, 'cue': cue, 'label': label})
 
+    candidates['sfx'] = _pair_lead_ins(candidates['sfx'], spans, durations, lengths)
     limits = _limits(total)
     for kind, found in candidates.items():
         taken = []
         for c in sorted(found, key=lambda c: (offsets[c['i']] + c['start'], c['i'], c['line'])):
             if len(taken) >= limits[kind]:
                 break
+            if 'hit' in c and len(taken) + 2 > limits[kind]:
+                continue  # room for one more sound only: it goes to the hit, not to its lead-in
             at = offsets[c['i']] + c['start']
             if kind == 'keyword' and c['i'] in titles:
                 first, last = titles[c['i']]
@@ -291,9 +323,11 @@ def place(cues, timelines, sounds, on):
                     continue
             if taken:
                 before = taken[-1]
-                if round(at - before['at'], 6) < SPACING[kind] or (kind == 'zoom' and round(at - before['until'], 6) < 0):
+                beat = c.get('lead') is not None and before['c'] is c['lead']  # a hit right after its own lead-in
+                if not beat and (round(at - before['at'], 6) < SPACING[kind]
+                                 or (kind == 'zoom' and round(at - before['until'], 6) < 0)):
                     continue
-            taken.append({'at': at, 'until': offsets[c['i']] + c['end']})
+            taken.append({'at': at, 'until': offsets[c['i']] + c['end'], 'c': c})
             scene = scenes[c['i']]
             if kind == 'sfx':
                 scene['sfx'].append({'start': c['start'], 'sound': c['cue']['sound']})
