@@ -36,6 +36,12 @@ const none = { ai: '', model: '', effort: '' };
 writeFileSync(resolve(DATA, 'settings.json'), JSON.stringify({ provider: 'api',
   ai: { main: PART === 'a' ? '' : 'claude', model: '', effort: '', parts: { topic: none, draft: none, game: none } } }));
 
+// Part a is a new PC: no AI program and no video tool yet (what the setup screen is for).
+if (PART === 'a') {
+  writeFileSync(resolve(CONTROL, 'ai-status.json'), JSON.stringify({ claude: 'install', codex: 'install', gemini: 'install' }));
+  writeFileSync(resolve(CONTROL, 'tools-missing.json'), JSON.stringify(['ffmpeg']));
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const flag = (name, on) => (on ? writeFileSync(resolve(CONTROL, name), '1') : rmSync(resolve(CONTROL, name), { force: true }));
 const marks = {}, warnings = [];
@@ -121,6 +127,11 @@ const top = () => page.evaluate(() => document.querySelector('.paper-scroll')?.s
 const bottom = () => page.evaluate(() => { const paper = document.querySelector('.paper-scroll'); paper?.scrollTo(0, paper.scrollHeight); });
 const settings = () => page.getByRole('dialog', { name: '설정' });
 const checkAi = () => page.evaluate(() => fetch('/api/ai/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.ok));
+const send = (path, body, method = 'POST') => page.evaluate(async ([p, b, m]) => {
+  const answer = await fetch(p, { method: m, headers: { 'Content-Type': 'application/json' }, body: m === 'GET' ? undefined : JSON.stringify(b ?? {}) });
+  if (!answer.ok) throw Error(`${m} ${p}: ${answer.status}`);
+  return answer.json();
+}, [path, body, method]);
 /** The settings dialog reads the AI logins when it opens: wait for that answer, so a card is never pressed too early. */
 async function openSettings(opener) {
   const checked = page.waitForResponse((r) => r.url().includes('/api/ai/check'), { timeout: 30000 });
@@ -551,40 +562,95 @@ async function partB() {
   await page.locator('.ep-epcard').nth(3).waitFor();
   await shot('past', { add: page.locator('.ep-epcard.new'), cards: [page.locator('.ep-epcard').nth(1), page.locator('.ep-epcard').nth(3)],
     first: page.locator('.ep-epcard').nth(1), close: page.getByRole('dialog', { name: '지난 편' }).getByRole('button', { name: '닫기' }) });
+
+  // Two more series, and the app opened again: now the title leads to the list of series.
+  const mine = (await send('/api/series', null, 'GET')).activeId;
+  await send('/api/series', { name: '별 모으기 점프 게임', description: '방향키로 움직이고 스페이스로 점프해서 별을 모으는 게임이에요.', gameKind: 'python' });
+  await send('/api/series', { name: '게임잼 48시간 일기', description: '게임잼에서 있었던 일을 하루씩 남겨요.' });
+  await send(`/api/series/${mine}/activate`);
+  await page.goto(session.url);
+  await page.locator('#lb-start').waitFor();
+  await sleep(1800);
+  await page.keyboard.press('Enter');   // a key, so the pointer is on no file when the list comes in
+  const files = page.locator('#lb-selFiles');
+  await files.locator('.file.add').waitFor();
+  await sleep(2200);
+  await files.locator('.file').first().hover();   // 별바람 says a word about the series that is pointed at
+  await sleep(700);
+  await shot('select', { files, first: files.locator('.file').first(), last: files.locator('.file-last'), add: files.locator('.file.add'),
+    say: page.locator('#lb-selSay'), tip: page.locator('#lb-selTip') });
+  await files.locator('.file.add').click();
+  const fresh = page.locator('#lb-selNew');
+  await fresh.locator('[data-new="plain"]').waitFor();
+  await sleep(1600);
+  await shot('select-new', { options: [fresh.locator('[data-new="connect"]'), fresh.locator('[data-new="plain"]')], connect: fresh.locator('[data-new="connect"]'),
+    simple: fresh.locator('[data-new="simple"]'), plain: fresh.locator('[data-new="plain"]'), back: page.locator('#lb-selBack') });
 }
 
 // ---- part a: choosing the AI, and a game made without Unity ---------------------------------------------------------
 async function partA() {
   await toLobby(false);
+  // 준비물 챙기기: the lobby says what is missing, one button gets it all (the stand-in installs nothing and opens no window).
+  const noteBtn = page.locator('#lb-noteBtn');
+  await noteBtn.waitFor({ timeout: 30000 });
+  await shot('lobby-setup', { ...(await lobbyMarks()), note: page.locator('#lb-note'), noteBtn });
+  await noteBtn.click();
+  const sheet = page.getByRole('dialog', { name: '준비물 챙기기' });
+  const all = sheet.getByRole('button', { name: '딸깍! 한 번에 준비하기' });
+  await all.waitFor();
+  await sheet.getByRole('button', { name: '다시 확인', exact: true }).waitFor();
+  const rows = sheet.locator('.ep-setup-list').first();
+  await shot('setup', { all, rows, row: rows.locator('.ep-setup-row').first(), one: rows.locator('.ep-setup-row .ep-btn').first(), extra: fold('지금은 없어도 되는 것'),
+    recheck: sheet.getByRole('button', { name: '다시 확인', exact: true }) });
+  flag('hold-install', true);
+  flag('hold-login', true);
+  await all.click();
+  await sheet.getByRole('progressbar').waitFor();
+  await sleep(2600);   // the bar reaches the place the stand-in holds it at
+  const running = sheet.locator('.ep-setup-row.running');
+  await shot('setup-run', { row: running, run: sheet.locator('.ep-setup-run'), bar: sheet.getByRole('progressbar'), stop: sheet.getByRole('button', { name: '설치 멈추기' }), rows });
+  flag('hold-install', false);
+  await sheet.getByRole('button', { name: '그만 기다리기' }).waitFor({ timeout: 30000 });
+  await shot('setup-login', { row: running, run: sheet.locator('.ep-setup-run'), line: sheet.locator('.ep-setup-line'), stop: sheet.getByRole('button', { name: '그만 기다리기' }), rows });
+  flag('hold-login', false);
+  await sheet.locator('.ep-setup-done').waitFor({ timeout: 60000 });
+  await sleep(4200);   // the confetti
+  await shot('setup-done', { done: sheet.locator('.ep-setup-done'), adopted: sheet.getByText('쓸 AI를'), rows, ok: sheet.getByRole('button', { name: '좋아요' }) });
+  await sheet.getByRole('button', { name: '좋아요' }).click();
+  await sheet.waitFor({ state: 'detached' });
+  // from here on every AI is connected, as in the other parts
+  rmSync(resolve(CONTROL, 'ai-status.json'), { force: true });
+  await checkAi();
+
   await openSettings(page.locator('#lb-settings'));
   const set = settings();
   const cards = set.locator('.ep-ai-cards');
   const card = (name) => set.getByRole('radio', { name: new RegExp(name) });
   const advanced = fold('고급 설정');
-  await shot('ai-none', { cards, fold: advanced });
   await card('Claude Code').click();
   await shot('ai-cards', { cards, card: card('Claude Code'), lines: set.locator('.ep-dialog-sect').first().locator(':scope > p.ep-muted'), fold: advanced });
   await advanced.click();
-  const rows = set.locator('.ep-ai-row');
-  await rows.nth(2).locator('.ep-ai-row-head').click();
-  await see(rows.nth(2));
-  await shot('ai-advanced', { rows: set.locator('.ep-ai-rows'), row: rows.nth(2).locator('.ep-ai-row-head'), pick: rows.nth(2).locator('.ep-ai-pick').nth(0),
-    model: [rows.nth(2).locator('.ep-ai-pick').nth(1), rows.nth(2).locator('.ep-ai-pick').nth(2)], fold: advanced });
-  await rows.nth(3).locator('.ep-ai-row-head').click();
-  await rows.nth(3).getByRole('button', { name: 'Codex', exact: true }).click();
-  await see(rows.nth(3));
-  await shot('ai-game-codex', { row: rows.nth(3), warn: rows.nth(3).locator('.ep-warn'), rows: set.locator('.ep-ai-rows') });
-  await rows.nth(3).getByRole('button', { name: '메인 따름' }).click();
-  await rows.nth(3).locator('.ep-ai-row-head').click();
+  const aiRows = set.locator('.ep-ai-row');
+  await aiRows.nth(2).locator('.ep-ai-row-head').click();
+  await see(aiRows.nth(2));
+  await shot('ai-advanced', { rows: set.locator('.ep-ai-rows'), row: aiRows.nth(2).locator('.ep-ai-row-head'), pick: aiRows.nth(2).locator('.ep-ai-pick').nth(0),
+    model: [aiRows.nth(2).locator('.ep-ai-pick').nth(1), aiRows.nth(2).locator('.ep-ai-pick').nth(2)], fold: advanced });
+  await aiRows.nth(3).locator('.ep-ai-row-head').click();
+  await aiRows.nth(3).getByRole('button', { name: 'Codex', exact: true }).click();
+  await see(aiRows.nth(3));
+  await shot('ai-game-codex', { row: aiRows.nth(3), warn: aiRows.nth(3).locator('.ep-warn'), rows: set.locator('.ep-ai-rows') });
+  await aiRows.nth(3).getByRole('button', { name: '메인 따름' }).click();
+  await aiRows.nth(3).locator('.ep-ai-row-head').click();
   await see(set.getByRole('button', { name: '저장', exact: true }), 'end');
   await set.getByRole('button', { name: '저장', exact: true }).click();
   await set.waitFor({ state: 'detached' });
   // two of the three not usable yet
   writeFileSync(resolve(CONTROL, 'ai-status.json'), JSON.stringify({ codex: 'login', gemini: 'install' }));
   await openSettings(page.locator('#lb-settings'));
-  await card('Codex').click();
-  await set.locator('.ep-ai-help').waitFor();
-  await shot('ai-help', { cards, words: [card('Codex').locator('small'), card('Gemini').locator('small')], help: set.locator('.ep-ai-help'),
+  await card('Gemini').click();
+  const offer = set.getByRole('button', { name: '딸깍 설치 · 로그인' });
+  await offer.waitFor();
+  await shot('ai-help', { cards, words: [card('Codex').locator('small'), card('Gemini').locator('small')], help: set.locator('.ep-ai-help'), offer,
     recheck: set.getByRole('button', { name: '다시 확인' }) });
   rmSync(resolve(CONTROL, 'ai-status.json'), { force: true });
   await set.getByRole('button', { name: '닫기', exact: true }).click();

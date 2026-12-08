@@ -5,8 +5,8 @@
 .a::before { content: ""; position: absolute; inset: -400px -1000px; z-index: -1; background: #f8f1eb; }
 .a [hidden] { display: none !important; }
 .scene { position: absolute; inset: 0; }
-.a:not([data-scene="title"]) .title, .a:not([data-scene="lobby"]) .lobby, .a:not([data-scene="manual"]) .manual { display: none; }
-.a[data-scene="title"] .not-title, .a:not([data-scene="lobby"]) .lobby-only, .a:not([data-scene="manual"]) .manual-only { display: none; }
+.a:not([data-scene="title"]) .title, .a:not([data-scene="select"]) .select, .a:not([data-scene="lobby"]) .lobby, .a:not([data-scene="manual"]) .manual { display: none; }
+.a[data-scene="title"] .not-title, .a:not([data-scene="select"]) .select-only, .a:not([data-scene="lobby"]) .lobby-only, .a:not([data-scene="manual"]) .manual-only { display: none; }
 
 /* ---------- little effects that can happen anywhere ---------- */
 .ripple { position: absolute; z-index: 96; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 4px solid var(--sun); pointer-events: none;
@@ -33,7 +33,7 @@
 
 /* ---------- title ---------- */
 .title { cursor: pointer; }
-.title .dots { position: absolute; inset: -420px -990px; background-image: radial-gradient(rgba(106, 88, 234, .16) 2.2px, transparent 2.6px); background-size: 30px 30px;
+.title .dots, .select .dots { position: absolute; inset: -420px -990px; background-image: radial-gradient(rgba(106, 88, 234, .16) 2.2px, transparent 2.6px); background-size: 30px 30px;
   animation: drift 6s linear infinite; }
 @keyframes drift { to { transform: translate(30px, 30px); } }
 .blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .5; animation: blob 9s ease-in-out infinite alternate; pointer-events: none; }
@@ -88,6 +88,61 @@
 .band-track span:nth-child(odd) { color: var(--sun); }
 .title .ver { position: absolute; right: 26px; bottom: 72px; font-size: 13px; font-weight: 700; color: var(--muted); }
 
+
+/* ---------- select: the series as save files, between the title and the studio ---------- */
+.sel-head { position: absolute; z-index: 5; left: 64px; top: 108px; width: 470px; animation: rise .6s var(--ease2) both calc(var(--in) + .1s); }
+.sel-head .chip { font-size: 15.5px; padding: 6px 15px 6px 12px; }
+.sel-head .chip .ic { width: 17px; height: 17px; }
+.sel-head h1 { margin-top: 12px; font-size: 38px; font-weight: 900; letter-spacing: -.045em; line-height: 1.22; white-space: nowrap; }
+.sel-star { z-index: 6; left: 84px; top: 326px; width: 384px; height: 512px; animation: hopIn .9s var(--spring) both calc(var(--in) + .25s); }
+.sel-star .star-move { transform: translate(calc(var(--mx) * 10px), 0) rotate(var(--lean, 0deg)); }
+.sel-star .star-shadow { width: 190px; margin-left: -95px; }
+.sel-star .bubble { top: auto; bottom: calc(100% - 6px); width: max-content; max-width: 430px; white-space: normal; word-break: keep-all; line-height: 1.4; font-size: 18.5px; }
+.sel-files, .sel-new { position: absolute; z-index: 5; left: 548px; top: 104px; width: 852px; padding: 20px 24px 20px 14px; display: grid; align-content: start; gap: 18px; }
+.sel-files { height: 736px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
+.select[data-view="list"] .sel-new, .select[data-view="new"] .sel-files { display: none; }
+.select.alerted .sel-files, .select.alerted .sel-new { top: 172px; }
+.select.alerted .sel-files { height: 668px; }
+.file { position: relative; display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 20px; width: 100%; min-height: 120px; padding: 14px 24px 14px 16px; border: var(--line3);
+  border-radius: 26px; background: var(--surface); text-align: left; box-shadow: 6px 6px 0 var(--ink); transition: transform .2s var(--spring), box-shadow .2s var(--spring), background .2s;
+  animation: fileIn .55s var(--ease2) both calc(var(--in) + .2s + var(--i, 0) * .07s); }
+@keyframes fileIn { from { transform: translateX(90px); opacity: 0; } }
+.file:hover, .file:focus-visible, .file.on { transform: translate(-4px, -4px); box-shadow: 10px 10px 0 var(--ink); background: var(--sun-soft); outline: none; }
+.file:focus-visible { outline: 4px solid var(--teal); outline-offset: 3px; }
+.file:active { transform: translate(2px, 2px); box-shadow: 3px 3px 0 var(--ink); }
+.file-no { display: grid; place-items: center; align-content: center; width: 88px; height: 88px; border: var(--line3); border-radius: 20px; background: var(--violet); color: #fff; line-height: 1; rotate: -3deg;
+  transition: rotate .25s var(--spring), scale .25s var(--spring); }
+.file:hover .file-no, .file:focus-visible .file-no, .file.on .file-no { rotate: 3deg; scale: 1.06; }
+.file-no small { font-size: 12.5px; font-weight: 900; letter-spacing: .14em; opacity: .85; }
+.file-no b { margin-top: 3px; font-size: 38px; font-weight: 900; letter-spacing: -.04em; }
+.file-no.sun { background: var(--sun); color: var(--ink); }
+.file-no .ic { width: 40px; height: 40px; }
+.file-main { display: grid; gap: 5px; min-width: 0; }
+.file-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.file-name b { font-size: 25px; font-weight: 900; letter-spacing: -.035em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-kind { flex: none; padding: 2px 10px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--violet-soft); font-style: normal; font-weight: 800; font-size: 13px; white-space: nowrap; }
+.file-line { font-size: 17px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-meta { display: flex; align-items: center; gap: 14px; font-size: 14.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.file-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.file-meta .ic { width: 16px; height: 16px; }
+.file .go { width: 30px; height: 30px; opacity: .3; transition: transform .25s var(--spring), opacity .2s; }
+.file:hover .go, .file:focus-visible .go, .file.on .go { opacity: 1; transform: translateX(5px); }
+.file-last { position: absolute; right: 26px; top: -14px; padding: 3px 12px 4px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--sun); font-style: normal; font-weight: 900; font-size: 13.5px;
+  rotate: 2deg; box-shadow: 3px 3px 0 var(--ink); }
+.file.add { min-height: 96px; border-style: dashed; background: rgba(255, 255, 255, .45); box-shadow: none; }
+.file.add .file-no { width: 64px; height: 64px; justify-self: center; border-style: dashed; background: var(--surface); color: var(--ink); rotate: 0deg; }
+.file.add .file-no .ic { width: 32px; height: 32px; }
+.file.add:hover, .file.add:focus-visible, .file.add.on { border-style: solid; background: var(--sun-soft); box-shadow: 6px 6px 0 var(--ink); }
+.file.picked { background: var(--sun); transform: translate(-4px, -4px) scale(1.015); box-shadow: 10px 10px 0 var(--ink); }
+.file.picked::after { content: "딸깍!"; position: absolute; right: 74px; top: 50%; translate: 0 -50%; font-weight: 900; font-size: 44px; letter-spacing: -.05em; color: var(--surface); -webkit-text-stroke: 7px var(--ink);
+  paint-order: stroke fill; rotate: -7deg; animation: pop .35s var(--spring); pointer-events: none; }
+.select.busy .file:not(.picked) { opacity: .45; pointer-events: none; }
+.select.busy .file { pointer-events: none; }
+.sel-back { justify-self: start; margin-top: 4px; }
+.sel-back .ic { transform: rotate(180deg); }
+.select .sel-alert { position: absolute; z-index: 7; left: 562px; top: 112px; width: 814px; max-width: none; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  animation: pop .4s var(--spring); }
+.sel-empty { padding: 6px 4px 0; font-size: 17px; font-weight: 700; color: var(--muted); }
 
 /* ---------- lobby ---------- */
 .a .top { pointer-events: none; }
@@ -536,7 +591,7 @@
 .mn-prog i { flex: 1; height: 14px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--surface); overflow: hidden; }
 .mn-prog i u { display: block; height: 100%; width: 0; background: var(--violet); transition: width .45s var(--ease2); }
 .a .top .manual-only.tagline { background: var(--sun); }
-.a[data-scene="manual"] .sound-hint { display: none; }
+.a[data-scene="manual"] .sound-hint, .a[data-scene="select"] .sound-hint { display: none; }
 
 /* ---------- what the app adds to the draft ---------- */
 .lobby-host { display: contents; }

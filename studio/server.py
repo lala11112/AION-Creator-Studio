@@ -13,7 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from . import ai_router, manual, toolopen
+from . import ai_router, manual, setup_tools, toolopen
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -733,6 +733,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method == 'POST' and parts == ['api', 'ai', 'check']:
                 # Reads login states only; no AI is called.
                 return self.json(ai_router.check(app, self.data().get('ai')))
+            if method == 'GET' and parts == ['api', 'setup']:
+                # The programs this app needs and whether each is ready. Starts no process.
+                return self.json(setup_tools.state(app))
+            if method == 'POST' and parts[:2] == ['api', 'setup'] and len(parts) == 3:
+                # Only on a press. The body names a tool by its id; every command is fixed in setup_tools.
+                data = self.data()
+                if parts[2] == 'check':
+                    return self.json(setup_tools.check(app, data.get('tool'), data.get('scope')))
+                if parts[2] == 'install':
+                    return self.json(setup_tools.install(app, data.get('tool')))
+                if parts[2] == 'login':
+                    return self.json(setup_tools.login(app, data.get('tool')))
             if method == 'POST' and parts == ['api', 'manual', 'open']:
                 # Only the bundled guide; the body is dropped unread, so no path from the screen can reach the opener.
                 self.discard_body()

@@ -5,23 +5,30 @@ import {
   pickCard, resetParts, resolvePart, rowSummary, statusWord, summaryLines, withPart,
   type AiBlock, type AiId, type AiState, type Connection, type PartId,
 } from "./aiRules";
+import { aiHelp, itemOf } from "./setupRules";
+import { SetupProgress } from "./SetupSheet";
 import Disclosure from "./ui/Disclosure";
+import { useSetup } from "./useSetup";
 
 type Row = "main" | PartId;
 
 /** Settings › 🤖 AI: three cards to pick the one AI that does everything, and folded away, per job an AI, a model
- *  and an effort. Opening it reads the recorded state at once, then checks the logins once (no AI is called). */
+ *  and an effort. Opening it reads the recorded state at once, then checks the logins once (no AI is called).
+ *  A card that is not connected gets one button that installs it and opens its sign-in (useSetup). */
 export default function AiSettings({ ai, onChange }: { ai: AiBlock; onChange: (ai: AiBlock) => void }) {
   const [connections, setConnections] = useState<Record<AiId, Connection> | null>(null);
   const [help, setHelp] = useState<AiId | null>(null);
   const [checking, setChecking] = useState(false);
   const [open, setOpen] = useState<Row | null>(null);
   const asked = useRef(false);
+  const setup = useSetup();
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;
     api<AiState>("/api/ai").then((s) => setConnections(s.connections)).catch(() => undefined)
-      .finally(() => api<AiState>("/api/ai/check", "POST", {}).then((s) => setConnections(s.connections)).catch(() => undefined));
+      .finally(() => api<AiState>("/api/ai/check", "POST", {}).then((s) => setConnections(s.connections)).catch(() => undefined)
+        .finally(() => void setup.read().catch(() => undefined)));
+    // Asked once when the settings open.
   }, []);
   const conn = (id: AiId | "") => (id && connections?.[id]) || UNCHECKED;
 
@@ -36,6 +43,7 @@ export default function AiSettings({ ai, onChange }: { ai: AiBlock; onChange: (a
     try {
       const state = await api<AiState>("/api/ai/check", "POST", { ai: id });
       setConnections(state.connections);
+      void setup.read().catch(() => undefined);
       if ("ai" in pickCard(ai, id, state.connections[id])) setHelp(null);
     } catch {
       // The line stays; the user can press again.
@@ -43,10 +51,29 @@ export default function AiSettings({ ai, onChange }: { ai: AiBlock; onChange: (a
       setChecking(false);
     }
   }
+  /** One press: install it if it is missing, open its sign-in, wait until it is in, then choose it. */
+  async function connect(id: AiId) {
+    const ok = await setup.start([id]);
+    try {
+      const state = await api<AiState>("/api/ai");
+      setConnections(state.connections);
+      const picked = pickCard(ai, id, state.connections[id]);
+      if (ok && "ai" in picked) {
+        setHelp(null);
+        onChange(picked.ai);
+      }
+    } catch {
+      // The card keeps its word; [다시 확인] reads it again.
+    }
+  }
   // The chosen card not connected: its help line takes the summary's place, as if it had been pressed.
   const mainHelp = chosenNeedsHelp(ai, conn(ai.main));
   const shown = help ?? (mainHelp && ai.main ? ai.main : null);
   const helped = shown ? pickCard(ai, shown, conn(shown)) : null;
+  const tool = shown ? itemOf(setup.state, shown) : null;
+  const offer = aiHelp(tool);
+  const running = shown && setup.run?.tool === shown ? setup.run : null;
+  const failed = shown && setup.error?.tool === shown ? setup.error.text : "";
 
   return (
     <div className="ep-dialog-sect">
@@ -62,9 +89,12 @@ export default function AiSettings({ ai, onChange }: { ai: AiBlock; onChange: (a
       </div>
       {shown && helped && "help" in helped && (
         <div className="ep-ai-help">
-          <span>{helped.help}</span>
-          <button className="ep-btn ghost" type="button" disabled={checking} onClick={() => recheck(shown)}>다시 확인</button>
-          {conn(shown).message && <small className="ep-muted">{conn(shown).message}</small>}
+          <span>{offer?.line ?? helped.help}</span>
+          {offer && !running && <button className="ep-btn" type="button" disabled={checking || !!setup.run} onClick={() => void connect(shown)}>{offer.button}</button>}
+          {!running && <button className="ep-btn ghost" type="button" disabled={checking || !!setup.run} onClick={() => recheck(shown)}>다시 확인</button>}
+          {running && <SetupProgress run={running} item={tool} onStop={setup.stop} />}
+          {failed && <small className="ep-warn" role="alert">{failed}</small>}
+          {!running && !failed && conn(shown).message && <small className="ep-muted">{conn(shown).message}</small>}
         </div>
       )}
       {!mainHelp && summaryLines(ai).map((line) => <p key={line} className="ep-muted">{line}</p>)}

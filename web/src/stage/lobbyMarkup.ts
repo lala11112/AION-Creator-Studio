@@ -29,6 +29,47 @@ export const LOBBY_HTML = `
     <div class="band" aria-hidden="true"><div class="band-track"></div></div>
     <span class="ver" id="lb-ver"></span>
   </section>
+  <section class="scene select" aria-label="시리즈 고르기" data-view="list">
+    <div class="dots" aria-hidden="true"></div>
+    <i class="blob" style="left:-170px;top:480px;width:430px;height:430px;background:var(--sky)" aria-hidden="true"></i>
+    <i class="blob" style="left:1150px;top:-220px;width:460px;height:460px;background:var(--pink);animation-delay:-4s" aria-hidden="true"></i>
+    <div class="sel-head">
+      <span class="chip"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg>시리즈 고르기</span>
+      <h1 id="lb-selTitle">어느 <span class="hl">시리즈</span>를<br>이어서 기록할까요?</h1>
+    </div>
+    <div class="star sel-star" id="lb-selStar" data-pose="hello">
+      <i class="star-shadow" aria-hidden="true"></i>
+      <div class="star-move">
+        <div class="star-body" role="img" aria-label="별바람"></div>
+        <div class="bubble quiet" id="lb-selSay" role="status"><b class="who"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg>별바람</b><span id="lb-selSayText"></span></div>
+      </div>
+    </div>
+    <div class="sel-files" id="lb-selFiles" role="group" aria-label="시리즈 목록"></div>
+    <div class="sel-new" id="lb-selNew" role="group" aria-label="새 시리즈 만들기">
+      <button class="file opt" data-new="connect" style="--i:0" data-hover="pop1" data-sfx="click" aria-label="내 유니티 게임 연결하기. 게임 폴더만 고르면 개발 과정을 알아서 찍어요">
+        <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg></span>
+        <span class="file-main"><span class="file-name"><b>내 유니티 게임 연결하기</b></span><span class="file-line">게임 폴더만 고르면 개발 과정을 알아서 찍어요</span></span>
+        <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+      </button>
+      <button class="file opt" data-new="simple" style="--i:1" data-hover="pop1" data-sfx="click" aria-label="유니티 없이 간단한 게임 만들기. 별도의 세팅없이 바로 게임을 만들어봐요!">
+        <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-pad"/></svg></span>
+        <span class="file-main"><span class="file-name"><b>유니티 없이 간단한 게임 만들기</b></span><span class="file-line">별도의 세팅없이 바로 게임을 만들어봐요!</span></span>
+        <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+      </button>
+      <button class="file opt" data-new="plain" style="--i:2" data-hover="pop1" data-sfx="click" aria-label="게임 없이 영상만 기록하기. 이야기와 자료만으로 편을 만들어요">
+        <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg></span>
+        <span class="file-main"><span class="file-name"><b>게임 없이 영상만 기록하기</b></span><span class="file-line">이야기와 자료만으로 편을 만들어요</span></span>
+        <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+      </button>
+      <button class="pill-btn sel-back" id="lb-selBack" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg>시리즈 목록으로</button>
+    </div>
+    <p class="t-alert sel-alert" id="lb-selAlert" role="alert" hidden></p>
+    <footer class="tipbar">
+      <span class="badge">TIP</span>
+      <span id="lb-selTip">위아래 화살표로 고르고 Enter로 들어가요. Esc를 누르면 타이틀로 돌아가요.</span>
+      <span class="ver">딸깍 PD</span>
+    </footer>
+  </section>
   <section class="scene lobby" aria-label="로비">
     <div class="backfill" aria-hidden="true"></div>
     <div class="room">
@@ -207,7 +248,8 @@ export const LOBBY_HTML = `
     <button class="logo not-title" id="lb-home" data-hover="pop1" title="타이틀 화면으로" aria-label="딸깍 PD, 타이틀 화면으로">딸깍 PD</button>
     <span class="tagline lobby-only" id="lb-tagline">인디게임 개발 과정을 포트폴리오 영상으로</span>
     <span class="tagline manual-only">별바람이 알려 주는 딸깍 PD 사용법</span>
-    <button class="series-chip lobby-only" id="lb-series" data-hover="pop1" data-sfx="click" title="시리즈 바꾸기 · 설정" hidden><svg class="ic" aria-hidden="true"><use href="#i-pad"/></svg><span id="lb-seriesName"></span></button>
+    <span class="tagline select-only">기록을 이어 갈 시리즈를 골라요</span>
+    <button class="series-chip lobby-only" id="lb-series" data-hover="pop1" title="시리즈 바꾸기" hidden><svg class="ic" aria-hidden="true"><use href="#i-pad"/></svg><span id="lb-seriesName"></span></button>
     <span class="grow"></span>
     <span class="now-playing not-title" id="lb-nowPlaying" aria-live="polite"><svg class="ic" aria-hidden="true"><use href="#i-music"/></svg><span id="lb-trackName">딸깍 테마</span></span>
     <button class="icon-btn sound" data-sound aria-pressed="false" aria-label="배경 음악 켜고 끄기">

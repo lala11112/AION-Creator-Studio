@@ -1,6 +1,6 @@
 import "./theme.css";
 import "../stage/stage.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { mountCut, type Cut } from "../stage/cut";
 import { startKit } from "../stage/kit";
@@ -9,6 +9,7 @@ import type { LobbyApi, LobbyState } from "../stage/lobbyScene";
 import WorkStage, { type Scene } from "../stage/WorkStage";
 import type { Bootstrap } from "../types";
 import AdvancedSettings, { type EpisodeSettings } from "./AdvancedSettings";
+import { NO_AI, type AiId } from "./aiRules";
 import EpisodeShelf from "./EpisodeShelf";
 import { STEPS, canEnter, episodeOf, firstOpenStep, litStep, stepLabel } from "./episodeSteps";
 import type { EpisodeProject, Series, SeriesOverview, SeriesState, Step, TvPhase } from "./episodeTypes";
@@ -17,8 +18,11 @@ import { HOME_COPY, lobbyAction, lobbyPrimary, tvView, type LobbyAction } from "
 import ManualSheet from "./ManualSheet";
 import SeriesSection from "./SeriesSection";
 import SeriesSettings from "./SeriesSettings";
+import { setupNote, type SetupState } from "./setupRules";
+import SetupSheet from "./SetupSheet";
 import { activeSeries, episodesOf, isGameSeries, seriesOf } from "./seriesRules";
 import SetupWizard from "./SetupWizard";
+import { seriesSlots } from "./slotRules";
 import StepView from "./StepView";
 import Confetti, { celebrate } from "./ui/Confetti";
 import Dialog from "./ui/Dialog";
@@ -49,7 +53,8 @@ export type EpisodeContext = {
   /** The open episode's series, or the series in use when no episode is open. */
   currentSeries: Series | null;
   /** Use another series; an open episode of a different series is put away (it stays in its own list). */
-  switchSeries: (id: string) => Promise<void>;
+  /** Resolves to whether the series is now the one in use. */
+  switchSeries: (id: string) => Promise<boolean>;
   /** Open a series' own settings. */
   editSeries: (series: Series) => void;
   /** Changes whenever a series may have changed, so screens read /api/series again. */
@@ -70,7 +75,7 @@ const TONE: Record<Step, string> = { series: "sun", topic: "teal", outline: "min
 const UNDER: Partial<Record<Step, string>> = { recipe: "분위기", script: "대본", lines: "대사" };
 /** The one line along the bottom of each work screen. */
 const TIPS: Record<Scene, string> = {
-  wizard: "시리즈는 설정에서 언제든 바꿀 수 있어요.",
+  wizard: "시리즈는 로비 위쪽의 시리즈 이름을 누르면 언제든 바꿀 수 있어요.",
   topic: "한 줄만 쓰면 나머지는 AI와 별바람이 도와줘요.",
   outline: "줄거리가 마음에 안 들면 몇 번이든 다시 받을 수 있어요.",
   recipe: "어떤 분위기든 좋아요. 마음 가는 대로 골라 봐요.",
@@ -103,6 +108,9 @@ export default function EpisodeApp() {
   const [working, setWorking] = useState(false);
   /** "지난 편", opened from the lobby. */
   const [past, setPast] = useState(false);
+  /** 준비물: what the PC still lacks (the lobby says so), and the screen that sets it up. */
+  const [setupState, setSetupState] = useState<SetupState | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   const open = useCallback(async (id: string) => {
     const loaded = await api<EpisodeProject>(`/api/projects/${encodeURIComponent(id)}`);
@@ -156,6 +164,37 @@ export default function EpisodeApp() {
     booting.current = loading;
     loading.then(keepBoot).catch((e) => setError((e as Error).message));
   }, []);
+  // 준비물. With no AI chosen yet the engine makes the first connected one the main AI and says so in `adopted`:
+  // the settings every screen reads follow.
+  const onSetup = (next: SetupState) => {
+    setSetupState(next);
+    const adopted = next.adopted;
+    if (adopted)
+      void ready().then((b) => {
+        const settings = b.settings as EpisodeSettings;
+        saveSettings({ ...settings, ai: { ...(settings.ai ?? NO_AI), main: adopted as AiId }, aiLegacy: false });
+      }, () => undefined);
+  };
+  // The questions go out one after another, so an older answer never lands on top of a newer one.
+  const setupAsks = useRef<Promise<unknown>>(Promise.resolve());
+  const askSetup = (ask: () => Promise<SetupState>) => {
+    setupAsks.current = setupAsks.current.then(() => ask().then(onSetup)).catch(() => undefined);
+  };
+  // One quiet look when the app starts: only the AIs in use are asked for their login (no AI is called).
+  useEffect(() => {
+    askSetup(() => api<SetupState>("/api/setup/check", "POST", { scope: "used" }));
+  }, []);
+  // Read again (no process is started) when the settings or 준비물 close and when the series change: an AI may have
+  // been connected there, and a Unity series needs more than the others. The first time is the quiet look's.
+  const setupRead = useRef(false);
+  useEffect(() => {
+    if (!setupRead.current) {
+      setupRead.current = true;
+      return;
+    }
+    if (settingsOpen || setupOpen) return;
+    askSetup(() => api<SetupState>("/api/setup"));
+  }, [settingsOpen, setupOpen, seriesVersion]);
 
   const leaveGuard = useRef<(() => Promise<boolean>) | null>(null);
   const armed = useRef(false);
@@ -199,15 +238,17 @@ export default function EpisodeApp() {
 
   async function switchSeries(id: string) {
     const ok = leaveGuard.current ? await leaveGuard.current() : true;
-    if (!ok) return;
+    if (!ok) return false;
     try {
       keep(await api<SeriesOverview>(`/api/series/${encodeURIComponent(id)}/activate`, "POST", {}));
       if (project && seriesOf(seriesState, project.seriesId)?.id !== id) setProject(null);
       setFlash(null);
       setError("");
       setStep("series");
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     }
   }
 
@@ -333,13 +374,20 @@ export default function EpisodeApp() {
       setWorking(false);
     }
   }
+  // The save files after the title: the series as the app has them now, with the episodes home last read.
+  const projects = h?.home.projects;
+  const slots = useMemo(() => (projects ? seriesSlots(seriesState, projects) : []), [seriesState, projects]);
   const lobbyState: LobbyState = {
     ready: !!h,
     error: error || homeError || h?.connectError || "",
-    note: game && !game.folderOk ? { text: HOME_COPY.folder, button: "설정 열기" } : null,
+    note: game && !game.folderOk ? { text: HOME_COPY.folder, button: "설정 열기" } : (() => {
+      const missing = setupNote(setupState);
+      return missing && { ...missing, setup: true };
+    })(),
     primary: { kind: action.kind === "connect" || action.kind === "resume" ? action.kind : "new", ...lobbyPrimary(action, inUse?.name ?? null, own.length) },
     busy: working || (!!h && !home),
     series: inUse?.name ?? null,
+    slots,
     warn: !!h?.warnings.length,
     flash,
     game: game && {
@@ -353,9 +401,18 @@ export default function EpisodeApp() {
       else if (action.kind === "new") await createProject();
       else await openProject(action.id);
     }),
+    // Choosing the series already in use changes nothing, and its studio opens just the same.
+    pick: async (id) => {
+      if (inUse?.id !== id) return switchSeries(id);
+      setError("");
+      return true;
+    },
+    connect: () => void h?.connect(),
+    plain: () => setWizard("plain"),
     simple: () => setWizard("python"),
     past: () => setPast(true),
     settings: () => openSettings(),
+    setup: () => setSetupOpen(true),
     book: () => setManual(true),
     play: async () => {
       await h?.play();
@@ -410,12 +467,14 @@ export default function EpisodeApp() {
         {settingsOpen && (
           <AdvancedSettings settings={settings} projectId={project?.id} onClose={closeSettings} onOpenLegacy={openLegacy}
             onSaved={(s) => { saveSettings(s); closeSettings(); }}
+            onOpenSetup={() => { closeSettings(); setSetupOpen(true); }}
             top={<SeriesSection series={seriesState} current={currentSeries} warnings={h?.warnings ?? []}
               onSwitch={(id) => { closeSettings(); void switchSeries(id); }}
               onEdit={(s) => { closeSettings(); setEditing(s); }}
               onConnectGame={connectGame} onNewPlain={() => leaving(() => setWizard("plain"))}
               onNewPython={() => leaving(() => setWizard("python"))} />} />
         )}
+        {setupOpen && <SetupSheet onClose={() => setSetupOpen(false)} onState={onSetup} />}
         {editing && (
           <SeriesSettings series={editing} onClose={() => setEditing(null)}
             onSaved={(overview) => {

@@ -15,9 +15,13 @@ export default function Lobby({ state, api, cut }: { state: LobbyState; api: Lob
     const now = () => latest.current.api;
     const lobby = mountLobby(host.current!, {
       primary: () => now().primary(),
+      pick: (id) => now().pick(id),
+      connect: () => now().connect(),
+      plain: () => now().plain(),
       simple: () => now().simple(),
       past: () => now().past(),
       settings: () => now().settings(),
+      setup: () => now().setup(),
       book: () => now().book(),
       play: () => now().play(),
       shoot: (next) => now().shoot(next),

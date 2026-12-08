@@ -28,8 +28,11 @@ $f = "$env:TEMP\install-ddalkkak-pd.ps1"; iwr -useb https://github.com/lala11112
 
 ### 함께 있어야 하는 것
 
-- **FFmpeg** — 영상을 만들 때 씁니다. `winget install Gyan.FFmpeg`로 설치합니다. 앱은 PATH와 `C:\ffmpeg\bin`에서 찾습니다.
-- **AI 하나 이상** — Claude Code, Codex, Antigravity(Gemini) 가운데 이 PC에 설치되어 있고 로그인된 것을 씁니다. 앱은 계정 토큰을 복사하지 않고 설치된 공식 프로그램을 부릅니다. 앱의 설정에서 연결을 확인합니다.
+빠진 것이 있으면 로비에 **[딸깍 준비하기]**가 나옵니다. 누르면 열리는 **준비물 챙기기**에서 버튼 하나로 설치합니다([설정] 안의 [준비물 챙기기]로도 열립니다). 설치는 각 프로그램을 만든 곳의 공식 설치 프로그램으로 하고(AI는 만든 곳의 설치 스크립트, 나머지는 winget), AI는 설치 뒤에 로그인 창을 열어 줍니다. 로그인은 그 창에서 직접 합니다. 직접 설치해도 됩니다.
+
+- **FFmpeg** — 영상을 만들 때 씁니다. 직접 설치하려면 `winget install Gyan.FFmpeg`. 앱은 PATH, `C:\ffmpeg\bin`, winget이 설치한 자리에서 찾습니다.
+- **AI 하나 이상** — Claude Code, Codex, Antigravity(Gemini) 가운데 이 PC에 설치되어 있고 로그인된 것을 씁니다. 앱은 계정 토큰을 복사하지 않고 설치된 공식 프로그램을 부릅니다. AI를 아직 고르지 않았으면 처음 연결된 AI를 앱이 골라 두고, 설정에서 바꿀 수 있습니다.
+- **유니티 게임 시리즈일 때만** — Git, uv, OBS Studio. 같은 화면에서 설치합니다.
 
 ## 소스에서 빌드
 

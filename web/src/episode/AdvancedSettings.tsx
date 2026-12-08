@@ -38,9 +38,11 @@ type FalKey = { connected: boolean; last4?: string };
 /** Settings for the whole app, kept out of the main flow: how much detail the screens show, the AI voices, and
  *  (folded away) what only a game series needs and the way back to the previous screens. `top` is drawn first
  *  (the series part, SeriesSection). */
-export default function AdvancedSettings({ settings, projectId, onClose, onSaved, onOpenLegacy, top }: {
+export default function AdvancedSettings({ settings, projectId, onClose, onSaved, onOpenLegacy, onOpenSetup, top }: {
   settings: EpisodeSettings; projectId?: string | null; onClose: () => void; onSaved: (s: EpisodeSettings) => void;
-  onOpenLegacy?: () => void; top?: ReactNode;
+  onOpenLegacy?: () => void;
+  /** 준비물 챙기기: every program the app needs, with one button to install each. */
+  onOpenSetup?: () => void; top?: ReactNode;
 }) {
   const [expertMode, setExpertMode] = useState(!!settings.expertMode);
   const [previewCheck, setPreviewCheck] = useState(settings.previewCheck !== false);
@@ -108,6 +110,11 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       <h2>설정</h2>
       {top}
       <AiSettings ai={ai} onChange={setAi} />
+      {onOpenSetup && (
+        <p className="ep-muted">
+          필요한 프로그램이 다 있는지 궁금하면 <button className="ep-link" type="button" onClick={onOpenSetup}>준비물 챙기기</button>를 눌러 봐요.
+        </p>
+      )}
       <p className="ep-muted">앱 전체에 쓰는 설정이에요.</p>
 
       <label className="ep-toggle">

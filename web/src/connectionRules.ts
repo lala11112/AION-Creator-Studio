@@ -6,6 +6,14 @@ export const EXTERNAL_HOSTS = [
   "developers.google.com",
   "studio.youtube.com",
   "www.youtube.com",
+  // 준비물 챙기기 › 직접 설치하기: each maker's own page (studio/setup_tools.py SPEC `page`).
+  "code.claude.com",
+  "github.com",
+  "antigravity.google",
+  "www.gyan.dev",
+  "gitforwindows.org",
+  "docs.astral.sh",
+  "obsproject.com",
 ];
 
 export const REFERENCE_LIMIT = 1500;

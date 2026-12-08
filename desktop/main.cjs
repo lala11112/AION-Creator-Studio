@@ -23,7 +23,9 @@ app.setPath('userData', profile);
 app.setName('AION Creator Studio');
 app.setAppUserModelId('kr.aion.creatorstudio');
 
-const EXTERNAL_HOSTS = new Set(['fal.ai', 'console.cloud.google.com', 'developers.google.com', 'studio.youtube.com', 'www.youtube.com']);
+// The last seven are the makers' own install pages (준비물 챙기기 › 직접 설치하기; studio/setup_tools.py SPEC `page`).
+const EXTERNAL_HOSTS = new Set(['fal.ai', 'console.cloud.google.com', 'developers.google.com', 'studio.youtube.com', 'www.youtube.com',
+  'code.claude.com', 'github.com', 'antigravity.google', 'www.gyan.dev', 'gitforwindows.org', 'docs.astral.sh', 'obsproject.com']);
 // Files the screens may ask for: footage for a cut, a voice take for a line, a style guide for a series.
 const FILE_KINDS = {
   media: {title:'컷에 쓸 영상·사진 선택', filters:[{name:'영상·사진', extensions:['mp4','mov','mkv','webm','avi','m4v','png','jpg','jpeg','webp']}]},

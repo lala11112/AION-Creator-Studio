@@ -1,6 +1,7 @@
-// The lobby: the title screen, "이렇게 기록돼요" while the studio opens, 별바람's studio with its menu and the things in the
-// room that can be pressed, rest mode, and the guide. It is the chosen draft (design/main-page/a.js) made to run inside the
+// The lobby: the title screen, the series to choose from as save files, "이렇게 기록돼요" while the studio opens, 별바람's
+// studio with its menu and the things in the room that can be pressed, rest mode, and the guide. It is the chosen draft (design/main-page/a.js) made to run inside the
 // app: what the menu does and what the monitor shows come from the app (`LobbyState`, `LobbyApi`).
+import type { SeriesSlot } from "../episode/slotRules";
 import type { Cut, CutSteps } from "./cut";
 import { mountGuide } from "./guide";
 import { POSES, Star, again, beatOn, boardPoint, burst, calm, clamp, currentTrack, ic, img, onBeat, parallax, play, pointerPoint, rand, rotate, setSound, setTrack, sound,
@@ -28,14 +29,16 @@ export type LobbyState = {
   /** The home data has arrived: the studio can open. */
   ready: boolean;
   error: string;
-  /** Something to look at, with the button that opens settings. */
-  note: { text: string; button: string } | null;
+  /** Something to look at, with the button that opens settings (or, with `setup`, 준비물 챙기기). */
+  note: { text: string; button: string; setup?: boolean } | null;
   /** The strong button: what it will do and its two lines. */
   primary: { kind: "connect" | "new" | "resume"; title: string; sub: string };
   /** The strong button's work is running. */
   busy: boolean;
   /** The series in use, for the chip in the top bar. */
   series: string | null;
+  /** Every series as a save file, for "시리즈 고르기" after the title. */
+  slots: SeriesSlot[];
   /** Settings have something to look at. */
   warn: boolean;
   /** What 별바람 says right after something good happened (a new series, a connected game). */
@@ -44,9 +47,17 @@ export type LobbyState = {
 };
 export type LobbyApi = {
   primary(): void;
+  /** Work on this series from now on; false when it could not be chosen (the state's error says why). */
+  pick(id: string): Promise<boolean>;
+  /** Connect a game folder: when it works, its series is the one in use. */
+  connect(): void;
+  /** The questions that make a series without a game. */
+  plain(): void;
   simple(): void;
   past(): void;
   settings(): void;
+  /** 준비물 챙기기: install and sign in what is missing. */
+  setup(): void;
   /** The written manual. */
   book(): void;
   /** Open the game in its own window; a refusal is thrown. */
@@ -55,13 +66,15 @@ export type LobbyApi = {
 };
 export type LobbyHandle = { update(state: LobbyState): void; destroy(): void };
 
-type Scene = "title" | "lobby" | "manual";
+type Scene = "title" | "select" | "lobby" | "manual";
 type Say = [Pose, string, boolean?];
 const TRACKS: Record<TrackName, string> = { lobby: "반짝 로비", theme: "딸깍 테마", lullaby: "별빛 자장가" };
 const ORDER: TrackName[] = ["lobby", "theme", "lullaby"];
 // These last for the run of the app: the intro plays once, coming back from work opens on the lobby, and the tune picked at
 // the speaker and the things found in the room are kept.
 let introSeen = false, reached = false;
+// The questions that make a series were opened from the save files: closing them comes back there.
+let backToSelect = false;
 let lobbyTrack: TrackName = "lobby";
 const got = new Set<string>();
 
@@ -99,6 +112,8 @@ const TIPS = [
   "‘AI 꾸미기’가 효과음·줌·자막을 알아서 넣어 줘요.",
   "방 안의 물건을 눌러 보세요. 별바람이 응원해 줘요.",
   "완성한 영상은 유튜브에 바로 올릴 수 있어요.",
+  "화면 위의 시리즈 이름을 누르면 다른 시리즈로 바꿀 수 있어요.",
+  "필요한 프로그램이 없으면 ‘딸깍 준비하기’가 한 번에 챙겨 줘요.",
 ];
 const SLIDES = ["kv", "make", "film", "edit", "done", "rocket", "sofa"];
 const PRINT1: Pose[] = ["celebrate", "thumbsup", "idea", "filming", "writing", "question"];
@@ -108,6 +123,13 @@ const DROPS: [Pose, string][] = [["question", "어이쿠! 깜짝이야!"], ["cel
 const HOME_X = 705;
 const SPOT = { chair: [184, 440, 392, 750], monitor: [694, 288, 1119, 486] };   // where letting go means something, in stage pixels
 const two = (n: number) => String(Math.floor(n)).padStart(2, "0");
+const brief = (text: string, max = 16) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const SELECT_TITLE = { list: '어느 <span class="hl">시리즈</span>를<br>이어서 기록할까요?', new: '어떤 <span class="hl">시리즈</span>를<br>새로 만들까요?' };
+const NEW_LINES: Record<string, [Pose, string]> = {
+  connect: ["filming", "게임 폴더만 골라 주세요. 찍는 건 제가 할게요!"],
+  simple: ["laptop", "세팅 없이 바로 만들 수 있어요!"],
+  plain: ["writing", "게임이 없어도 괜찮아요. 이야기로 만들어요!"],
+};
 const firstLine = (text: string) => (/^.*?[.!?](?=\s)/s.exec(text)?.[0] ?? text).trim();
 
 /** Fill `host` with the lobby and run it. `getCut` gives the "딸깍!" overlay shared with the work screen (it is mounted a
@@ -199,10 +221,10 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   let introOn = false, waiting: (() => void) | null = null;
   let inGame = false, resting = false;
   const busy = () => introOn || !!waiting || !!getCut()?.busy || !!st?.busy;
-  function longCut(o: CutSteps) {
+  function longCut(o: CutSteps, title?: string) {
     const c = getCut();
     inMs = calm || !c ? 0 : 750;
-    if (c) return c.long({ ...o, at: "lobby", title: st?.series ?? "나의 게임 개발 기록" });
+    if (c) return c.long({ ...o, at: "lobby", title: title ?? st?.series ?? "나의 게임 개발 기록" });
     o.covered?.();
     o.mid();
     o.done?.();
@@ -223,11 +245,21 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   }
   function go(next: Scene, then?: () => void) {
     if (busy() || inGame || scene === next) return;
-    if (scene === "title" && next === "lobby") {
-      // the first start of a run shows how a recording is made while the studio opens; either way it ends on 딸깍!
-      const open = (covered?: () => void) => whenReady(() => longCut({ covered, mid: () => enter("lobby"), done: then }));
-      if (!introSeen && !calm) playIntro(open); else open();
-    } else quickCut(() => enter(next), then);
+    quickCut(() => enter(next), then);
+  }
+  /** Into the studio. The first time of a run "이렇게 기록돼요" shows how a recording is made while it opens; either way it
+   *  ends on 딸깍!, with `title` on the slate. */
+  function openStudio(title?: string, then?: () => void) {
+    const open = (covered?: () => void) => whenReady(() => longCut({ covered, mid: () => enter("lobby"), done: then }, title));
+    if (!introSeen && !calm) playIntro(open); else open();
+  }
+  /** The title's press: the save files when there is a series to choose, else straight into the studio. */
+  function start() {
+    if (busy() || inGame || scene !== "title") return;
+    whenReady(() => {
+      startText.textContent = "화면을 눌러 시작";
+      if (st?.slots.length) quickCut(() => enter("select")); else openStudio();
+    });
   }
 
   // ---------- "이렇게 기록돼요": four moving pictures in order, once, while the studio opens ----------
@@ -408,8 +440,11 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   $('[data-act="manual"]').addEventListener("click", () => go("manual"));
   const settingsBtn = $("#lb-settings");
   settingsBtn.addEventListener("click", () => api.settings());
-  $("#lb-series").addEventListener("click", () => api.settings());
-  $("#lb-noteBtn").addEventListener("click", () => api.settings());
+  $("#lb-series").addEventListener("click", () => {
+    if (!busy() && !inGame && !resting) play("click");
+    go("select");
+  });
+  $("#lb-noteBtn").addEventListener("click", () => (st?.note?.setup ? api.setup() : api.settings()));
 
   const poke = $("#lb-poke");
   let pokes = 0, dragged = false;
@@ -1028,6 +1063,153 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   $("#lb-mnClose").addEventListener("click", () => go("lobby"));
   $("#lb-mnBook").addEventListener("click", () => api.book());
 
+  // ---------- select: every series is a save file; choosing one opens its studio ----------
+  const selBox = $(".select"), files = $("#lb-selFiles"), selTitle = $("#lb-selTitle"), selAlert = $("#lb-selAlert"), selSay = $("#lb-selSay"), selSayText = $("#lb-selSayText");
+  const selStar = Star($("#lb-selStar"), "hello");
+  let picking = false, drawn = "";
+  function selTell(text: string) {
+    selSayText.textContent = text;
+    selSay.classList.remove("quiet");
+    again(selSay, "pop");
+  }
+  const shownFiles = () => $$(".file", selBox).filter((f) => f.offsetParent !== null);
+  /** The file the cursor is on: it stays lit until another one is pointed at, and 별바람 says a word about it. */
+  function mark(btn: HTMLElement | null, quiet = false) {
+    for (const f of $$(".file", selBox)) f.classList.toggle("on", f === btn);
+    if (!btn || quiet || picking) return;
+    const opt = btn.dataset.new, s = st?.slots.find((x) => x.id === btn.dataset.id);
+    if (opt) {
+      selStar.hold(NEW_LINES[opt][0]);
+      selTell(NEW_LINES[opt][1]);
+    } else if (!s) {
+      selStar.hold("idea");
+      selTell("새 게임 이야기를 시작해 볼까요?");
+    } else if (s.resume) {
+      selStar.hold("clapper");
+      selTell(`«${brief(s.resume)}» 편, 이어서 찍을까요?`);
+    } else if (!s.count) {
+      selStar.hold("thumbsup");
+      selTell("첫 편을 만들 차례예요. 같이 시작해요!");
+    } else {
+      selStar.hold("filming");
+      selTell(`벌써 ${s.count}편이나 만들었네요! 다음 편을 찍으러 가요.`);
+    }
+  }
+  function drawFiles(slots: SeriesSlot[]) {
+    const key = JSON.stringify(slots);
+    if (key === drawn || picking) return;   // a file that was just chosen keeps its place and its stamp until the cut hides it
+    const lit = $(".file.on", files)?.dataset.id, focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".sel-files .file")?.dataset.id;
+    const fresh = !drawn;
+    drawn = key;
+    files.replaceChildren(...slots.map((s, i) => {
+      const b = document.createElement("button");
+      b.className = "file";
+      b.dataset.id = s.id;
+      b.dataset.hover = "pop1";
+      b.style.setProperty("--i", String(Math.min(i, 6)));
+      b.innerHTML = `<span class="file-no"><small>FILE</small><b>${two(s.no)}</b></span><span class="file-main"><span class="file-name"><b></b><em class="file-kind"></em></span>` +
+        `<span class="file-line"></span><span class="file-meta"><span>${ic("film")}${s.count}편</span>${s.finished ? `<span>${ic("check")}완성 ${s.finished}편</span>` : ""}` +
+        `${s.last ? '<span class="file-when"></span>' : ""}</span></span>${ic("arrow", "go")}${s.active ? '<i class="file-last">지난번에 하던 시리즈</i>' : ""}`;
+      $(".file-name b", b).textContent = s.name;
+      $(".file-kind", b).textContent = s.kindLabel;
+      $(".file-line", b).textContent = s.line;
+      if (s.last) $(".file-when", b).textContent = `마지막 작업 ${s.last}`;
+      b.setAttribute("aria-label", `${s.name}, ${s.kindLabel}, ${s.line}${s.active ? ", 지난번에 하던 시리즈" : ""}`);
+      return b;
+    }));
+    files.insertAdjacentHTML("beforeend", `<button class="file add" data-id="" data-hover="pop1" style="--i:${Math.min(slots.length, 7)}" aria-label="새 시리즈 만들기. 새 게임의 기록을 처음부터 시작해요"><span class="file-no">${ic("plus")}</span>` +
+      `<span class="file-main"><span class="file-name"><b>새 시리즈 만들기</b></span><span class="file-line">새 게임의 기록을 처음부터 시작해요</span></span>${ic("arrow", "go")}</button>`);
+    if (fresh) return;
+    // drawn again while it is looked at (a date turned, a game was connected): nothing moves in again, and the cursor stays
+    for (const f of $$(".file", files)) f.style.animation = "none";
+    const all = $$(".file", files);
+    mark(all.find((f) => f.dataset.id === lit) ?? all[0] ?? null, true);
+    if (focused !== undefined) all.find((f) => f.dataset.id === focused)?.focus({ preventScroll: true });
+  }
+  function setSelView(v: "list" | "new", silent = false) {
+    selBox.dataset.view = v;
+    selTitle.innerHTML = SELECT_TITLE[v];
+    const first = shownFiles()[0] ?? null;
+    mark(first, true);
+    if (silent) return;
+    again(selTitle, "swap");
+    if (v === "new") {
+      selStar.hold("idea");
+      selTell("새 이야기네요! 어떤 걸로 시작할까요?");
+    } else {
+      selStar.release();
+      selTell("어느 시리즈를 이어서 할까요?");
+    }
+    first?.focus({ preventScroll: true });
+  }
+  function pickFile(btn: HTMLElement, s: SeriesSlot) {
+    if (busy() || picking) return;
+    picking = true;
+    selBox.classList.add("busy");
+    mark(btn, true);
+    btn.classList.add("picked");
+    play("success");
+    const [x, y] = centre(btn);
+    burst(stage, x, y, 26);
+    selStar.hold("clapper");
+    selTell(`«${brief(s.name)}» 작업실을 열게요. 레디~`);
+    const fail = () => {
+      if (!alive) return;
+      picking = false;
+      selBox.classList.remove("busy");
+      btn.classList.remove("picked");
+      drawFiles(st?.slots ?? []);
+    };
+    const t0 = performance.now();
+    api.pick(s.id).then((ok) => {
+      if (!alive) return;
+      if (!ok) return fail();
+      later(Math.max(0, 560 - (performance.now() - t0)), () => openStudio(s.name));   // the stamp on the file is seen for a moment
+    }, fail);
+  }
+  files.addEventListener("click", (e) => {
+    const btn = (e.target as Element).closest<HTMLElement>(".file");
+    if (!btn || busy() || picking) return;
+    const s = st?.slots.find((x) => x.id === btn.dataset.id);
+    if (s) return pickFile(btn, s);
+    play("click");
+    setSelView("new");
+  });
+  for (const type of ["pointerover", "focusin"] as const) {
+    selBox.addEventListener(type, (e) => {
+      const btn = (e.target as Element).closest<HTMLElement>(".file");
+      if (btn && !btn.classList.contains("on")) mark(btn);
+    });
+  }
+  for (const o of $$("[data-new]", selBox)) {
+    o.addEventListener("click", () => {
+      if (busy() || picking) return;
+      const kind = o.dataset.new;
+      if (kind === "connect") {
+        selStar.act("question", 3000);
+        selTell("먼저 내 게임 폴더를 골라 주세요!");
+        return api.connect();
+      }
+      backToSelect = true;
+      if (kind === "simple") api.simple(); else api.plain();
+    });
+  }
+  $("#lb-selBack").addEventListener("click", () => {
+    play("click");
+    setSelView("list");
+  });
+  /** Up and down move the cursor over the files in view. */
+  function stepFile(by: number) {
+    const all = shownFiles();
+    if (!all.length || picking) return;
+    const at = all.findIndex((f) => f.classList.contains("on"));
+    const next = all[clamp(at + by, 0, all.length - 1)];
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest" });
+    if (at < 0 || next !== all[at]) play("pop1");
+    mark(next);
+  }
+
   // ---------- scenes ----------
   function greet() {
     if (hovering || asleep || drag) return;
@@ -1050,9 +1232,29 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
       clip.pause();
     }
     if (scene === "manual") guide.leave();
+    if (scene === "select") {
+      picking = false;
+      selBox.classList.remove("busy");
+      for (const f of $$(".file.picked", selBox)) f.classList.remove("picked");
+      selSay.classList.add("quiet");
+      selStar.rest();
+    }
     scene = next;
     stage.dataset.scene = next;
     if (next === "title") tune("theme");
+    if (next === "select") {
+      tune("theme");
+      drawFiles(st?.slots ?? []);
+      files.scrollTop = 0;
+      for (const f of $$(".file", selBox)) f.style.animation = "";   // the files move in again
+      setSelView("list", true);
+      selStar.setBase("hello");
+      selStar.wake();
+      selStar.warm(["clapper", "thumbsup", "filming", "idea"]);
+      later(inMs + 650, () => {
+        if (scene === "select" && !picking && selSay.classList.contains("quiet")) selTell("어서 와요! 어느 시리즈를 이어서 할까요?");
+      });
+    }
     if (next === "lobby") {
       reached = true;
       tune(lobbyTrack);
@@ -1071,7 +1273,7 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   }
   $(".title").addEventListener("click", () => {
     if (st?.error && !st.ready) return window.location.reload();   // the studio could not open: try again from the start
-    go("lobby");
+    start();
   });
   $("#lb-home").addEventListener("click", () => go("title"));
   const keys = (e: KeyboardEvent) => {
@@ -1089,7 +1291,17 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
     if (scene === "title") {
       if (press) {
         e.preventDefault();
-        go("lobby");
+        start();
+      }
+    } else if (scene === "select") {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        stepFile(e.key === "ArrowDown" ? 1 : -1);
+      } else if (press) {   // the file the cursor is on, when no button has the focus
+        e.preventDefault();
+        if (!e.repeat) shownFiles().find((f) => f.classList.contains("on"))?.click();
+      } else if (e.key === "Escape") {
+        if (selBox.dataset.view === "new") setSelView("list"); else go("title");
       }
     } else if (scene === "manual") {
       if (e.key === "ArrowRight" || press) {
@@ -1114,6 +1326,15 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   function update(next: LobbyState) {
     const was = st;
     st = next;
+    drawFiles(next.slots);
+    selAlert.hidden = !next.error;
+    selAlert.textContent = next.error;
+    selBox.classList.toggle("alerted", !!next.error);
+    if (!was && backToSelect) {   // back from the questions that make a series: its studio if one was made, else the files again
+      backToSelect = false;
+      inMs = calm ? 0 : 300;
+      enter(next.flash || !next.slots.length ? "lobby" : "select");
+    }
     primTitle.textContent = next.primary.title;
     primSub.textContent = next.primary.sub;
     record.setAttribute("aria-busy", String(next.busy));
@@ -1135,6 +1356,16 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
       tell("앗, 잘 안 됐어요. 왼쪽 안내를 봐 주세요.");
       hold(7000);
     } else if (scene === "lobby" && next.flash && next.flash !== was?.flash && !getCut()?.busy) greet();
+    if (scene === "select" && !picking) {
+      if (next.flash && next.flash !== was?.flash && was) {   // a game was connected from here: its studio opens
+        picking = true;
+        selBox.classList.add("busy");
+        openStudio(next.series ?? undefined);
+      } else if (next.error && next.error !== was?.error) {
+        selStar.act("question", 3600);
+        selTell("앗, 잘 안 됐어요. 위쪽 안내를 봐 주세요.");
+      }
+    }
     if (waiting && next.ready) {
       const f = waiting;
       waiting = null;
@@ -1148,7 +1379,9 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   }
 
   // Coming back from the work screen opens on the lobby (the app's cut is passing); the first time the title is shown.
-  if (reached) {
+  // Back from the questions that make a series, the first update says where to stand.
+  if (backToSelect) tune("theme");
+  else if (reached) {
     inMs = calm ? 0 : 300;
     enter("lobby");
   } else tune("theme");
@@ -1161,7 +1394,7 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
       for (const off of offs) off();
       small.stop();
       guide.destroy();
-      for (const s of [star, inStar, restStar]) s.destroy();
+      for (const s of [star, inStar, restStar, selStar]) s.destroy();
       diving?.cancel();
       host.innerHTML = "";
     },

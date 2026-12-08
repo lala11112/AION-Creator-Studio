@@ -139,6 +139,48 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request('GET', '/api/ai')[2])['resolved']['draft']['label'], 'Claude Code')
         self.assertEqual(self.request('PUT', '/api/settings', {'ai': {**block, 'main': 'gpt'}})[0], 400)
 
+    def test_setup_routes(self):
+        from studio import setup_tools
+        fake = self.use_fake_ai(statuses={'claude': 'login'})
+
+        class Runner:
+            installed, logins = [], []
+
+            def present(self, tool):
+                return None if tool in ('claude', 'codex', 'gemini') else tool != 'obs'
+
+            def install(self, tool, progress, cancel):
+                self.installed.append(tool)
+
+            def login(self, tool):
+                self.logins.append(tool)
+        setup_tools.RUNNER = Runner()
+        self.addCleanup(setattr, setup_tools, 'RUNNER', None)
+        self.assertEqual(self.request('GET', '/api/setup')[0], 401)
+        self.login()
+        status, _, body = self.request('GET', '/api/setup')
+        state = json.loads(body)
+        self.assertEqual((status, set(state), state['missing']), (200, {'items', 'unset', 'missing'}, []))
+        self.assertEqual([item['id'] for item in state['items']], ['claude', 'codex', 'gemini', 'ffmpeg', 'git', 'uv', 'obs'])
+        self.assertEqual(fake.checks, [])
+        status, _, body = self.request('POST', '/api/setup/check', {'scope': 'used'})
+        self.assertEqual((status, json.loads(body)['missing'], fake.checks), (200, ['claude'], ['claude']))
+        status, _, body = self.request('POST', '/api/setup/login', {'tool': 'claude'})
+        self.assertEqual((status, json.loads(body), Runner.logins), (200, {'tool': 'claude', 'opened': True}, ['claude']))
+        for path, value in (('install', {'tool': 'node'}), ('install', {}), ('login', {'tool': 'obs'}), ('check', {'tool': 'x'})):
+            self.assertEqual(self.request('POST', '/api/setup/' + path, value)[0], 400, path)
+        status, _, body = self.request('POST', '/api/setup/install', {'tool': 'obs'})
+        job = json.loads(body)['job']
+        self.assertEqual((status, job['kind']), (200, 'setup-install'))
+        for _ in range(200):
+            job = json.loads(self.request('GET', '/api/jobs/' + job['id'])[2])
+            if job['status'] not in ('queued', 'running'):
+                break
+            time.sleep(.02)
+        # The stand-in left OBS absent: the job says so instead of calling it done.
+        self.assertEqual((job['status'], Runner.installed), ('failed', ['obs']))
+        self.assertIn('OBS Studio 설치는 끝났는데', job['error'])
+
     def test_a_job_refused_for_no_ai_carries_the_code(self):
         fake = self.use_fake_ai(answer={'topics': []})
         self.login()

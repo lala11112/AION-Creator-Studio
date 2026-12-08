@@ -14,6 +14,12 @@ Control folder (shoot.mjs writes these files):
     hold-topic | hold-draft | hold-game | hold-capture   while the file exists, that call waits (the job stays "running")
     fail-game                 the Python game answer is a game that crashes (the scene stops with an error)
     ai-status.json            {"codex": "login", "gemini": "install"}: what the login check answers for those AIs
+    tools-missing.json        ["ffmpeg", "obs"]: the other programs the setup screen shows as not installed
+    fail-install              while the file exists, a pressed install fails
+    hold-install              while the file exists, a pressed install stays in the middle of its bar
+    hold-login                while the file exists, the wait for a sign-in does not end
+                              (a pressed install otherwise takes a few seconds and then edits the two files above; a
+                              pressed sign-in turns that AI "ready" a few seconds later. Nothing real is installed.)
     cmd-<name>.json           {"op": "tts-seed", "projectId": ..., "wav": ..., "mine": bool}: attach a sample WAV as the
                               voice of every line without one (mine: also my lines), source "tts". No TTS runs.
 """
@@ -286,11 +292,11 @@ def main():
     data, control, game = work / 'data', work / 'control', work / 'game'
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(args.repo.resolve()))
-    from studio import ai_router
+    from studio import ai_router, setup_tools
     from studio.ai import AIError
     from studio.instance import InstanceLock
     from studio.server import Studio, make_server
-    from studio.store import atomic_json
+    from studio.store import Invalid, atomic_json
     from studio.voice import voice_lines
 
     data.mkdir(parents=True, exist_ok=True)
@@ -343,7 +349,51 @@ def main():
                 status = 'ready'
             return {'status': status, 'message': CONNECTIONS.get(status, {}).get(ai, ''), 'apiMode': False}
 
+    def control_json(name, default):
+        try:
+            return json.loads((control / name).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return default
+
+    def set_ai_status(ai, status):
+        (control / 'ai-status.json').write_text(json.dumps({**control_json('ai-status.json', {}), ai: status}), encoding='utf-8')
+
+    class FakeSetup:
+        """The setup screen's stand-in (studio.setup_tools.RUNNER): no installer runs and no window opens."""
+
+        def present(self, tool):
+            if tool in ai_router.AIS:
+                return None
+            return tool not in control_json('tools-missing.json', [])
+
+        def install(self, tool, progress, cancel):
+            label = setup_tools.SPEC[tool]['label']
+            stopped = lambda: cancel is not None and cancel.is_set()
+            for step in range(12):
+                while step == 5 and (control / 'hold-install').exists() and not stopped():
+                    time.sleep(.2)
+                if stopped():
+                    raise Invalid(setup_tools.STOPPED)
+                progress(.1 + .07 * step, f'{label} 설치 중…')
+                time.sleep(.35)
+            if (control / 'fail-install').exists():
+                return
+            if tool in ai_router.AIS:
+                set_ai_status(tool, 'login')
+            else:
+                left = [name for name in control_json('tools-missing.json', []) if name != tool]
+                (control / 'tools-missing.json').write_text(json.dumps(left), encoding='utf-8')
+
+        def login(self, tool):
+            def signed_in():
+                time.sleep(5)
+                while (control / 'hold-login').exists():
+                    time.sleep(.2)
+                set_ai_status(tool, 'ready')
+            threading.Thread(target=signed_in, daemon=True).start()
+
     ai_router.FAKE = FakeAI()
+    setup_tools.RUNNER = FakeSetup()
     make_unity_game(game)
 
     with InstanceLock(data):
