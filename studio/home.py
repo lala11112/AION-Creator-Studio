@@ -9,13 +9,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .capture import DEMO_MENU_PREFIX, submit_capture, unity_project_open, unity_root, wait_capture
+from .capture import demo_menu_ok, film_way, submit_capture, unity_project_open, unity_root, wait_capture
 from .pygame_game import GAME_FILE, film_game, game_folder, play_game
 from .pygame_prompts import scene_payload
 from .series_store import LIMITS, clean_series, game_kind
 from .store import Invalid, atomic_json, identifier, now
 
-PACKAGE_JSON = Path('Packages') / 'com.haijak.aion-capture' / 'package.json'
 CLIP_SECONDS = 8
 CLIP_NAME = re.compile(r'clip-(\d{8}-\d{6}(?:-\d+)?)\.mp4')
 DESCRIPTION = '게임을 만드는 과정을 한 편씩 영상으로 남겨요.'
@@ -98,8 +97,7 @@ def recorded_demo_menus(projects):
     menus = []
     for record in records:
         menu = record.get('demoMenu')
-        if (isinstance(menu, str) and menu.startswith(DEMO_MENU_PREFIX) and len(menu) <= 120 and '\n' not in menu
-                and menu not in menus):
+        if demo_menu_ok(menu) and menu not in menus:
             menus.append(menu)
     return menus
 
@@ -182,7 +180,7 @@ class HomeService:
         game = series.get('gameProjectPath')
         if not local_dir(game):
             raise Invalid('게임 폴더를 찾지 못했어요')
-        if not (unity_root(game) / PACKAGE_JSON).is_file():
+        if not film_way(game):
             raise Invalid('이 게임에는 아직 촬영 도구가 없어요')
         if not self.tools.editor_open(game):
             raise Invalid('유니티에서 게임을 열어 주세요')
@@ -333,7 +331,7 @@ class HomeService:
         elif kind == 'unity':
             folder_ok = local_dir(active['gameProjectPath'])
             game = {'seriesId': active['id'], 'kind': kind, 'folderOk': folder_ok,
-                    'packageOk': folder_ok and (unity_root(active['gameProjectPath']) / PACKAGE_JSON).is_file(),
+                    'packageOk': folder_ok and bool(film_way(active['gameProjectPath'])),
                     'clip': self._clip(active['id']), 'job': self._job(active['id'])}
         return {'series': series, 'projects': self.studio.store.list(), 'game': game}
 

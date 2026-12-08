@@ -62,6 +62,30 @@ class WorkOrderTest(unittest.TestCase):
         for rule in ('서서 기다리는 것으로 시간을 채우지 않는다', '시간이 남으면 장면의 핵심을 다른 방향이나 다른 상황에서 더 보여 준다'):
             self.assertIn(rule, text)
 
+    def test_how_to_use_unitys_own_server_is_added_only_for_that_server(self):
+        for text in (work_order(PROJECT, SCENE, CONTEXT), work_order(PROJECT, SCENE, CONTEXT, mcp='coplay')):
+            self.assertNotIn('유니티 공식 MCP', text)
+        text = work_order(PROJECT, SCENE, CONTEXT, mcp='unity')
+        for said in ('unityMCP 쓰는 법 (유니티 공식 MCP)', '{"command": "명령 이름", "args": {…}}', 'editor status', 'script recompile_status',
+                     'test run', 'job_wait', 'capture game_view', 'editor save_all', 'blocked_by_dialog'):
+            self.assertIn(said, text)
+        # The contract stays the last thing the agent reads.
+        self.assertLess(text.index('유니티 공식 MCP'), text.index('마지막 줄에는 JSON 한 줄만'))
+        self.assertNotIn('console clear', text)
+
+    def test_the_order_names_the_game_it_is_for(self):
+        first = work_order(PROJECT, SCENE, CONTEXT)
+        self.assertTrue(first.startswith('하이작 소울라이크 게임에 영상 한 장면에 필요한 것을 구현한다.'))
+        for said in ('유니티 프로젝트는 Game/ 폴더다.', '없으면 `하이작/` 아래에 새로 만든다.', '"demoMenu": "하이작/…" 또는 null'):
+            self.assertIn(said, first)
+        own = work_order(PROJECT, SCENE, CONTEXT, title='달빛 점프', prefix='딸깍/', folder='')
+        self.assertTrue(own.startswith('«달빛 점프» 게임에 영상 한 장면에 필요한 것을 구현한다.'))
+        for said in ('유니티 프로젝트는 저장소의 맨 위 폴더다.', '없으면 `딸깍/` 아래에 새로 만든다.', '"demoMenu": "딸깍/…" 또는 null'):
+            self.assertIn(said, own)
+        self.assertNotIn('하이작/', own)
+        self.assertNotIn('소울라이크', own)
+        self.assertNotIn('@PREFIX@', own)
+
     def test_note_and_failure_only_when_given(self):
         plain = work_order(PROJECT, SCENE, CONTEXT)
         self.assertNotIn('다시 만들기 요청', plain)

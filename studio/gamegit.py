@@ -25,6 +25,11 @@ def _git(repo, *args, check=True):
     return done
 
 
+def is_repository(repo):
+    """Whether git keeps this folder (as a repository's top or somewhere inside one)."""
+    return _git(repo, 'rev-parse', '--is-inside-work-tree', check=False).returncode == 0
+
+
 def head(repo):
     return _git(repo, 'rev-parse', 'HEAD').stdout.strip()
 

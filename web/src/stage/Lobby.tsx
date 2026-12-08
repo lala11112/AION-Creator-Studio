@@ -25,6 +25,10 @@ export default function Lobby({ state, api, cut }: { state: LobbyState; api: Lob
       book: () => now().book(),
       play: () => now().play(),
       shoot: (next) => now().shoot(next),
+      unityOptions: () => now().unityOptions(),
+      unityCreate: (ask) => now().unityCreate(ask),
+      unityStop: () => now().unityStop(),
+      unityFolder: () => now().unityFolder(),
     }, cut);
     handle.current = lobby;
     lobby.update(latest.current.state);

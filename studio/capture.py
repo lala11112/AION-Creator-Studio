@@ -1,7 +1,11 @@
-"""File mailbox to the AION capture package inside the Unity editor.
+"""Filming and tests inside the Unity editor, asked for in one of two ways.
 
-AION drops a request JSON in <game>/AionCapture/inbox; the editor package records with Unity Recorder and writes
-outbox/<id>.json. A request nobody picked up in time moves to cancelled/ so a late editor never records it.
+The AION capture package (a game that has it): AION drops a request JSON in <game>/AionCapture/inbox; the editor
+package records with Unity Recorder and writes outbox/<id>.json. A request nobody picked up in time moves to
+cancelled/ so a late editor never records it.
+
+The Unity CLI (a game without that package but with Unity's Pipeline package, as a project the app made has):
+the same request is carried out by commands to the open Editor (unity_drive.py) while wait_capture waits.
 """
 import ctypes
 import json
@@ -10,10 +14,15 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import unity_drive
 from .store import CUT_CAMERAS, Invalid, atomic_json, now, uid
 
 SIZE = (1920, 1080)
-DEMO_MENU_PREFIX = '하이작/'
+PACKAGE_JSON = Path('Packages') / 'com.haijak.aion-capture' / 'package.json'
+# A demo is a menu item under one of these, and nothing else is ever run for a capture. 하이작/ is the first game's;
+# 딸깍/ is what a project the app made is told to use (unity_project.py).
+DEMO_MENU_PREFIXES = ('하이작/', '딸깍/')
+DEMO_MENU_PREFIX = DEMO_MENU_PREFIXES[0]
 FPS = 60
 MAX_SECONDS = 30
 SCENE_CLIP_SECONDS = 8  # the shortest clip of a scene's demo; what demos from before clips followed the lines were made for
@@ -72,8 +81,46 @@ def unity_window_minimized(root):
     return bool(user32.IsIconic(found[0])) if found else None
 
 
+def demo_menu_ok(menu):
+    """A menu path a capture may run: under a demo prefix, one line, not long."""
+    return isinstance(menu, str) and menu.startswith(DEMO_MENU_PREFIXES) and len(menu) <= 120 and '\n' not in menu
+
+
+def demo_prefix(game_path):
+    """The prefix a new demo menu of this game goes under: the one its demos already use, else 딸깍/."""
+    try:
+        for path in (unity_root(game_path) / 'Assets').rglob('*.cs'):
+            if f'MenuItem("{DEMO_MENU_PREFIXES[0]}' in path.read_text(encoding='utf-8', errors='replace'):
+                return DEMO_MENU_PREFIXES[0]
+    except OSError:
+        pass
+    return DEMO_MENU_PREFIXES[1]
+
+
+def film_way(game_path):
+    """How this game is filmed and tested: 'package' (the AION capture package), 'cli' (the Unity CLI) or None."""
+    if not game_path or not Path(game_path).is_dir():
+        return None
+    root = unity_root(game_path)
+    if (root / PACKAGE_JSON).is_file():
+        return 'package'
+    return 'cli' if unity_drive.can_drive(root) else None
+
+
+_DRIVEN = {}   # request id -> the request, for a game driven through the Unity CLI: carried out by wait_capture
+
+
 def _box(game_path, name):
     return unity_root(game_path) / 'AionCapture' / name
+
+
+def _post(game_path, request):
+    """Hand a request over: into the package's inbox, or kept for wait_capture to carry out through the CLI."""
+    if film_way(game_path) == 'cli':
+        _DRIVEN[request['id']] = request
+    else:
+        atomic_json(_box(game_path, 'inbox') / f'{request["id"]}.json', request)
+    return request['id']
 
 
 def submit_capture(game_path, request):
@@ -88,27 +135,28 @@ def submit_capture(game_path, request):
     if not isinstance(output, str) or not Path(output).is_absolute():
         raise Invalid('촬영 파일을 저장할 위치가 올바르지 않아요.')
     menu = request.get('demoMenu') or ''
-    if menu and (not isinstance(menu, str) or not menu.startswith(DEMO_MENU_PREFIX) or len(menu) > 120 or '\n' in menu):
-        raise Invalid('자동 시연 메뉴는 하이작/ 아래 메뉴만 쓸 수 있어요.')
-    request_id = uid()
+    if menu and not demo_menu_ok(menu):
+        raise Invalid('자동 시연 메뉴는 하이작/ 또는 딸깍/ 아래 메뉴만 쓸 수 있어요.')
     Path(output).parent.mkdir(parents=True, exist_ok=True)
-    atomic_json(_box(game_path, 'inbox') / f'{request_id}.json',
-                {'id': request_id, 'kind': 'capture', 'scene': request.get('scene') or '', 'camera': request['camera'],
-                 'seconds': float(seconds), 'width': SIZE[0], 'height': SIZE[1], 'fps': FPS, 'output': output,
-                 'demoMenu': menu, 'createdAt': now(), **({'hideUi': True} if request.get('hideUi') else {})})
-    return request_id
+    return _post(game_path, {'id': uid(), 'kind': 'capture', 'scene': request.get('scene') or '', 'camera': request['camera'],
+                             'seconds': float(seconds), 'width': SIZE[0], 'height': SIZE[1], 'fps': FPS, 'output': output,
+                             'demoMenu': menu, 'createdAt': now(), **({'hideUi': True} if request.get('hideUi') else {})})
 
 
 def submit_tests(game_path):
     """Ask the editor to run the project's EditMode then PlayMode tests; the result arrives in the outbox."""
     if not game_path or not Path(game_path).is_dir():
         raise Invalid('게임 프로젝트 폴더를 고급 설정에서 지정해 주세요.')
-    request_id = uid()
-    atomic_json(_box(game_path, 'inbox') / f'{request_id}.json', {'id': request_id, 'kind': 'tests', 'createdAt': now()})
-    return request_id
+    return _post(game_path, {'id': uid(), 'kind': 'tests', 'createdAt': now()})
 
 
 def wait_capture(game_path, request_id, timeout=120, cancel=None, poll=.5):
+    driven = _DRIVEN.pop(request_id, None)
+    if driven is not None:
+        root = unity_root(game_path)
+        if driven['kind'] == 'tests':
+            return unity_drive.run_tests(root, timeout=timeout, cancel=cancel)
+        return unity_drive.film(root, driven, timeout=timeout, cancel=cancel)
     result_path = _box(game_path, 'outbox') / f'{request_id}.json'
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

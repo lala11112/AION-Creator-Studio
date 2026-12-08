@@ -75,6 +75,16 @@ class HomeStateTest(Base):
         game = self.studio.home.state()['game']
         self.assertEqual((game['folderOk'], game['packageOk']), (True, False))
 
+    def test_a_game_the_unity_cli_can_drive_needs_no_capture_package(self):
+        folder = self.unity_game('G', package=False)
+        (folder / 'Packages').mkdir()
+        (folder / 'Packages' / 'manifest.json').write_text('{"dependencies": {"com.unity.pipeline": "1.0.1"}}', encoding='utf-8')
+        self.studio.series.create({'name': '내 게임', 'gameProjectPath': str(folder)})
+        with patch('studio.capture.unity_drive.unity_exe', return_value=Path('C:/u/unity.exe')):
+            self.assertTrue(self.studio.home.state()['game']['packageOk'])
+        with patch('studio.capture.unity_drive.unity_exe', return_value=None):
+            self.assertFalse(self.studio.home.state()['game']['packageOk'])
+
     def test_state_of_plain_series(self):
         self.studio.series.create({'name': '수업 기록'})
         self.assertIsNone(self.studio.home.state()['game'])

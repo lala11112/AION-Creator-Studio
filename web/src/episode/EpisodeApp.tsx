@@ -28,6 +28,7 @@ import Confetti, { celebrate } from "./ui/Confetti";
 import Dialog from "./ui/Dialog";
 import { Mini } from "./ui/StepHero";
 import { useHome } from "./useHome";
+import { useUnityMake } from "./useUnityMake";
 
 startKit();
 
@@ -140,6 +141,8 @@ export default function EpisodeApp() {
     setFlash(name ? `«${name}» 게임이 연결됐어요! 이제 첫 편을 만들어 볼까요?` : null);
     setStep("series");
   });
+  // "새 유니티 프로젝트": the Unity CLI on this PC makes it, and the lobby's form asks for it.
+  const unity = useUnityMake();
   const snapshot = h?.home.series ?? null;
   const [synced, setSynced] = useState<SeriesState | null>(null);
   if (snapshot && snapshot !== synced) {
@@ -394,6 +397,7 @@ export default function EpisodeApp() {
       clip: game.clip?.url ?? null, fresh: !!h?.fresh, text: tv.text, shooting, shoot: shooting ? null : tv.button,
       again: !!game.clip && game.kind !== "python" && game.folderOk && !shooting, play: tv.play,
     },
+    unity: { available: unity.available, picker: !!window.aionDesktop?.chooseFolder, job: unity.job },
   };
   const lobbyApi: LobbyApi = {
     primary: () => void run(async () => {
@@ -418,6 +422,14 @@ export default function EpisodeApp() {
       await h?.play();
     },
     shoot: (next) => void h?.shoot(next),
+    unityOptions: unity.options,
+    // The engine has connected the new game already; connecting its folder once more reads home and opens its studio.
+    unityCreate: async (ask) => {
+      const path = await unity.create(ask);
+      await h?.connect(path);
+    },
+    unityStop: unity.stop,
+    unityFolder: async () => (await window.aionDesktop?.chooseFolder?.("프로젝트를 만들 폴더 선택")) ?? null,
   };
   function another() {
     const title = action.kind === "resume" ? action.title : "";

@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Callable
 
 from . import ai_router
-from .agent import run_claude, unity_mcp_config
+from .agent import mcp_kind, run_claude, unity_mcp_config
 from .ai import AIError
-from .capture import (FPS, SCENE_CLIP_SECONDS, register_capture, submit_capture, submit_tests, unity_project_open,
+from .capture import (FPS, SCENE_CLIP_SECONDS, demo_prefix, register_capture, submit_capture, submit_tests, unity_project_open,
                       unity_root, unity_window_minimized, wait_capture)
 from .episode import episode_of, refuse_while_drafting
-from .gamegit import commit_all, config_fingerprint, head, is_clean, revert, stash_attempt
+from .gamegit import commit_all, config_fingerprint, head, is_clean, is_repository, revert, stash_attempt
 from .obs import ObsAuthError, ObsRecorder, connect as connect_obs
 from .production import process_running
 from .pygame_game import (FAILED, add_summary, change_id, check_game, drop_summary, film_game, game_folder, keep_version,
@@ -30,6 +30,7 @@ from .series_store import game_kind
 from .store import Invalid, atomic_json, now
 from .subscriptions import CLAUDE_EXE
 from .toolopen import ToolClosed
+from .unity_project import ready_repo
 from .workorder import work_order
 
 JOBS = ('production-start',)
@@ -174,6 +175,11 @@ class BuildService:
         targets = [s for s in project['scenes'] if needs_build(s) and records.get(s['id'], {}).get('status', 'waiting') in OPEN_STATES]
         if not targets:
             raise Invalid('AI가 고칠 장면이 남아 있지 않아요.')
+        # A project the app made is kept by the app (unity_project.py): it becomes a repository if it is not one yet,
+        # and what its user changed by hand is committed, not asked about.
+        ready_repo(game)
+        if not is_repository(game):
+            raise Invalid('게임 폴더가 git 저장소가 아니라 AI가 고친 것을 되돌릴 수 없어요. 게임 폴더에서 git init과 첫 커밋을 한 뒤 다시 시작해 주세요.')
         if not is_clean(game):
             raise Invalid('게임 프로젝트에 커밋하지 않은 변경이 있어요. 정리한 뒤 다시 시작해 주세요.')
         if not self.tools.editor_open(str(game)):
@@ -261,12 +267,19 @@ class BuildService:
                 self._put(project_id, scene_id, recording={**started, 'path': None})
                 on_event(time.time(), 'record', 'OBS 녹화를 시작했어요')
             config = self.studio.root / 'production' / 'unity-mcp.json'
-            atomic_json(config, self.tools.mcp_config(str(game)))
+            servers = self.tools.mcp_config(str(game))   # Unity's own server, or MCP for Unity (agent.py)
+            atomic_json(config, servers)
             context = series_context(str(game), self.studio.series_setting(project, 'styleDocPath'))
             chosen = ai_router.resolve(ai_router.effective(self.studio), 'game')  # '' = Claude Code's own default
+            # The game itself, for the work order: its name, where its demos go, where the Unity project is.
+            root = unity_root(game)
+            about = {'title': (self.studio.series.of_project(project) or {}).get('name') or '', 'prefix': demo_prefix(str(game)),
+                     'folder': '' if root == Path(game) else root.name}
             for attempt in (1, 2):
                 self._put(project_id, scene_id, attempts=attempt)
-                result = self.tools.agent(work_order(project, scene, context, note=note, failure=failure, seconds=seconds), game,
+                order = work_order(project, scene, context, note=note, failure=failure, seconds=seconds, mcp=mcp_kind(servers),
+                                   **about)
+                result = self.tools.agent(order, game,
                                           mcp_config_path=config, cancel=cancel, on_event=on_event, timeout=AGENT_TIMEOUT,
                                           model=chosen['model'] or None, effort=chosen['effort'] or None)
                 on_event(time.time(), 'tests', '딸깍 PD가 유니티 테스트를 돌려요')

@@ -13,7 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from . import ai_router, manual, setup_tools, toolopen
+from . import ai_router, manual, setup_tools, toolopen, unity_cli
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -745,6 +745,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.json(setup_tools.install(app, data.get('tool')))
                 if parts[2] == 'login':
                     return self.json(setup_tools.login(app, data.get('tool')))
+            if method == 'GET' and parts == ['api', 'unity']:
+                # Whether a new Unity project can be made on this PC (the Unity CLI is there). Starts no process.
+                return self.json(unity_cli.state(app))
+            if method == 'GET' and parts == ['api', 'unity', 'options']:
+                # The Editors on this PC and their starter projects: the Unity CLI's listing commands, on a press.
+                return self.json(unity_cli.options(app, query.get('fresh') == ['1']))
+            if method == 'POST' and parts == ['api', 'unity', 'create']:
+                # Only on a press. The body may name only an Editor and a template that options() listed.
+                return self.json(unity_cli.create(app, self.data()), 202)
             if method == 'POST' and parts == ['api', 'manual', 'open']:
                 # Only the bundled guide; the body is dropped unread, so no path from the screen can reach the opener.
                 self.discard_body()

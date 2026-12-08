@@ -20,6 +20,11 @@ Control folder (shoot.mjs writes these files):
     hold-login                while the file exists, the wait for a sign-in does not end
                               (a pressed install otherwise takes a few seconds and then edits the two files above; a
                               pressed sign-in turns that AI "ready" a few seconds later. Nothing real is installed.)
+    no-unity-cli              while the file exists, this PC "has no Unity CLI": a new series asks for a game folder
+    hold-unity                while the file exists, a pressed "새 유니티 프로젝트" stays in the middle of its bar
+    fail-unity                while the file exists, it fails
+                              (otherwise it takes a few seconds and makes an empty stand-in project in <folder>/unity.
+                              The Unity CLI is never started and nothing is made outside <folder>.)
     cmd-<name>.json           {"op": "tts-seed", "projectId": ..., "wav": ..., "mine": bool}: attach a sample WAV as the
                               voice of every line without one (mine: also my lines), source "tts". No TTS runs.
 """
@@ -292,7 +297,7 @@ def main():
     data, control, game = work / 'data', work / 'control', work / 'game'
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(args.repo.resolve()))
-    from studio import ai_router, setup_tools
+    from studio import ai_router, setup_tools, unity_cli
     from studio.ai import AIError
     from studio.instance import InstanceLock
     from studio.server import Studio, make_server
@@ -392,8 +397,45 @@ def main():
                 set_ai_status(tool, 'ready')
             threading.Thread(target=signed_in, daemon=True).start()
 
+    class FakeUnity:
+        """The "새 유니티 프로젝트" stand-in (studio.unity_cli.RUNNER): the Unity CLI is never started. Two Editors are
+        "installed"; a create takes a few seconds and makes the bare folders of a Unity project, only inside <work>."""
+
+        def options(self):
+            if (control / 'no-unity-cli').exists():
+                return None
+            return {'versions': ['6000.4.0f1', '6000.3.22f1'],
+                    'templates': {'6000.4.0f1': [('com.unity.template.2d', '2D'), ('com.unity.template.3d', '3D')],
+                                  '6000.3.22f1': [('com.unity.template.universal-2d', 'Universal 2D'), ('com.unity.template.urp-blank', '3D URP'),
+                                                  ('com.unity.template.hdrp-blank', '3D HDRP')]}}
+
+        def folder(self):
+            return work / 'unity'
+
+        def create(self, target, version, template, progress, cancel):
+            if work not in target.resolve().parents:
+                raise Invalid('연습 화면에서는 연습 폴더 안에만 만들 수 있어요.')
+            stopped = lambda: cancel is not None and cancel.is_set()
+            for step in range(12):
+                while step == 5 and (control / 'hold-unity').exists() and not stopped():
+                    time.sleep(.2)
+                if stopped():
+                    raise Invalid(unity_cli.STOPPED)
+                progress(.1 + .07 * step, f'유니티가 «{target.name}» 프로젝트를 만드는 중… (1분쯤 걸려요)')
+                time.sleep(.35)
+            if (control / 'fail-unity').exists():
+                return
+            for sub in ('Assets', 'ProjectSettings', 'Packages'):
+                (target / sub).mkdir(parents=True, exist_ok=True)
+            (target / 'ProjectSettings' / 'ProjectSettings.asset').write_text(
+                f'PlayerSettings:\n  productName: {json.dumps(target.name)}\n', encoding='utf-8')
+            (target / 'ProjectSettings' / 'ProjectVersion.txt').write_text(f'm_EditorVersion: {version}\n', encoding='utf-8')
+            # As a real `unity projects create` leaves it: with the Pipeline package the Unity CLI's MCP server needs.
+            (target / 'Packages' / 'manifest.json').write_text('{"dependencies": {"com.unity.pipeline": "1.0.1"}}\n', encoding='utf-8')
+
     ai_router.FAKE = FakeAI()
     setup_tools.RUNNER = FakeSetup()
+    unity_cli.RUNNER = FakeUnity()
     make_unity_game(game)
 
     with InstanceLock(data):

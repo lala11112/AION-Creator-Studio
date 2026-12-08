@@ -18,7 +18,9 @@ import time
 from pathlib import Path
 
 from . import ai_router, toolopen
+from .agent import unity_mcp_kind
 from .ai import AIError
+from .capture import unity_root
 from .series_store import game_kind
 from .store import Invalid
 from .subscriptions import NO_WINDOW, _stop_tree, clean_env
@@ -206,7 +208,10 @@ def wanted_ais(studio):
 def state(studio):
     """What the setup screen shows. Starts no process."""
     wanted = wanted_ais(studio)
-    unity = game_kind(studio.series.active()) == 'unity'
+    active = studio.series.active()
+    unity = game_kind(active) == 'unity'
+    # uv only starts MCP for Unity. A game driven by Unity's own MCP server (agent.py) has no use for it.
+    own_mcp = unity and unity_mcp_kind(unity_root(active.get('gameProjectPath') or '')) == 'unity'
     running = studio.jobs.active_for(None, RESOURCE)
     running_tool = _RUNNING.get(running['id']) if running and running.get('kind') == KIND else None
     items = []
@@ -216,7 +221,7 @@ def state(studio):
         items.append({'id': tool, 'label': spec['label'], 'maker': spec['maker'], 'why': spec['why'], 'page': spec['page'],
                       'ai': tool in AIS, 'status': status, 'message': message,
                       # A video needs FFmpeg always; Git, uv and OBS only for a connected Unity game.
-                      'needed': tool in wanted if tool in AIS else tool == 'ffmpeg' or unity,
+                      'needed': tool in wanted if tool in AIS else tool == 'ffmpeg' or (unity and not (tool == 'uv' and own_mcp)),
                       'jobId': running['id'] if running_tool == tool else None})
     return {'items': items, 'unset': not ai_router.effective(studio)['main'],
             'missing': [item['id'] for item in items if item['needed'] and item['status'] in ('install', 'login')]}

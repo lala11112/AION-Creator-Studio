@@ -138,6 +138,21 @@ class SetupTest(unittest.TestCase):
         needed = [item['id'] for item in setup_tools.state(studio)['items'] if item['needed']]
         self.assertEqual(needed, ['claude', 'ffmpeg', 'git', 'uv', 'obs'])
 
+    def test_a_game_driven_through_unitys_own_server_does_not_need_uv(self):
+        studio = self.studio()
+        game = self.root / 'game'
+        (game / 'Packages').mkdir(parents=True)
+        (game / 'Packages' / 'manifest.json').write_text('{"dependencies": {"com.unity.pipeline": "1.0.1"}}', encoding='utf-8')
+        studio.series.create({'name': '달빛 점프', 'gameProjectPath': str(game)})
+
+        def needed():
+            return [item['id'] for item in setup_tools.state(studio)['items'] if item['needed']]
+        # uv only runs the MCP for Unity server: with the Unity CLI here and Unity's package in the game it is not used.
+        with mock.patch('studio.agent.unity_exe', return_value=Path('C:/u/unity.exe')):
+            self.assertEqual(needed(), ['claude', 'ffmpeg', 'git', 'obs'])
+        with mock.patch('studio.agent.unity_exe', return_value=None):
+            self.assertEqual(needed(), ['claude', 'ffmpeg', 'git', 'uv', 'obs'])
+
     def test_the_ais_the_settings_use_are_the_needed_ones(self):
         studio = self.studio(self.block('codex', draft={'ai': 'gemini'}))
         state = setup_tools.state(studio)

@@ -2,6 +2,7 @@
 // studio with its menu and the things in the room that can be pressed, rest mode, and the guide. It is the chosen draft (design/main-page/a.js) made to run inside the
 // app: what the menu does and what the monitor shows come from the app (`LobbyState`, `LobbyApi`).
 import type { SeriesSlot } from "../episode/slotRules";
+import { UNITY_STOPPED, firstPick, pickVersion, targetPath, templatesOf, unityAsk, type UnityAsk, type UnityOptions, type UnityPick } from "../episode/unityRules";
 import type { Cut, CutSteps } from "./cut";
 import { mountGuide } from "./guide";
 import { POSES, Star, again, beatOn, boardPoint, burst, calm, clamp, currentTrack, ic, img, onBeat, parallax, play, pointerPoint, rand, rotate, setSound, setTrack, sound,
@@ -44,6 +45,9 @@ export type LobbyState = {
   /** What 별바람 says right after something good happened (a new series, a connected game). */
   flash: string | null;
   game: LobbyGame | null;
+  /** "새 유니티 프로젝트": whether this PC can make one (the Unity CLI is there), whether a folder picker exists, and how far
+   *  the making is while one is being made. */
+  unity: { available: boolean; picker: boolean; job: { fraction: number; message: string } | null };
 };
 export type LobbyApi = {
   primary(): void;
@@ -63,6 +67,13 @@ export type LobbyApi = {
   /** Open the game in its own window; a refusal is thrown. */
   play(): Promise<void>;
   shoot(next: boolean): void;
+  /** What a new Unity project can be made from: the Editors on this PC and their starter projects. */
+  unityOptions(): Promise<UnityOptions>;
+  /** Make the project and connect it as the series in use. A refusal, a failure or a stop is thrown. */
+  unityCreate(ask: UnityAsk): Promise<void>;
+  unityStop(): void;
+  /** The folder picker for where the project goes; null when nothing was chosen. */
+  unityFolder(): Promise<string | null>;
 };
 export type LobbyHandle = { update(state: LobbyState): void; destroy(): void };
 
@@ -124,9 +135,35 @@ const HOME_X = 705;
 const SPOT = { chair: [184, 440, 392, 750], monitor: [694, 288, 1119, 486] };   // where letting go means something, in stage pixels
 const two = (n: number) => String(Math.floor(n)).padStart(2, "0");
 const brief = (text: string, max = 16) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-const SELECT_TITLE = { list: '어느 <span class="hl">시리즈</span>를<br>이어서 기록할까요?', new: '어떤 <span class="hl">시리즈</span>를<br>새로 만들까요?' };
+/** What the save-file scene shows: the series, the kinds of a new one, or the form that makes a Unity project. */
+type SelView = "list" | "new" | "unity";
+const SELECT_TITLE: Record<SelView, string> = {
+  list: '어느 <span class="hl">시리즈</span>를<br>이어서 기록할까요?', new: '어떤 <span class="hl">시리즈</span>를<br>새로 만들까요?',
+  unity: '새 <span class="hl">유니티 게임</span>을<br>만들어 볼까요?',
+};
+const SELECT_TIP: Record<SelView, string> = {
+  list: "위아래 화살표로 고르고 Enter로 들어가요. Esc를 누르면 타이틀로 돌아가요.",
+  new: "좌우 화살표로 분야를, 위아래 화살표로 종류를 골라요. Esc를 누르면 시리즈 목록으로 돌아가요.",
+  unity: "이름을 쓰고 Enter를 누르면 만들기 시작해요. 유니티 에디터는 열리지 않아요.",
+};
+// The save-file scene opens on this view the next time (the lobby's strong button goes straight to the Unity form).
+let selOpen: SelView = "list";
+/** The fields other than games. They are tabs to look at for now: nothing of theirs is made yet. */
+const CATS: Record<string, { name: string; icon: string; line: string; say: string }> = {
+  web: { name: "웹·앱 개발 기록하기", icon: "code", line: "웹사이트나 앱을 만드는 과정을 영상으로 남겨요", say: "웹·앱 개발 기록은 준비하고 있어요!" },
+  art: { name: "그림·디자인 기록하기", icon: "pencil", line: "그림이나 디자인이 완성되어 가는 과정을 영상으로 남겨요", say: "그림 그리는 과정도 곧 찍어 드릴게요. 준비 중이에요!" },
+  model: { name: "3D 모델링 기록하기", icon: "cube", line: "3D 모델을 만드는 과정을 영상으로 남겨요", say: "3D 모델링 기록은 준비하고 있어요!" },
+  music: { name: "음악·사운드 기록하기", icon: "music", line: "곡이나 효과음을 만드는 과정을 영상으로 남겨요", say: "음악 작업도 곧 기록할 수 있게 준비 중이에요!" },
+};
+const STARTER_SAY: Record<string, string> = {
+  "2D": "2D는 평면 게임이에요. 처음이라면 추천해요!",
+  "3D": "3D는 가볍게 시작하는 입체 게임이에요.",
+  "3D 고화질": "사실적인 그래픽이에요. 좋은 PC가 필요해요.",
+};
+const UNITY_HELLO = "이름만 정하면 프로젝트는 제가 만들게요!";
 const NEW_LINES: Record<string, [Pose, string]> = {
   connect: ["filming", "게임 폴더만 골라 주세요. 찍는 건 제가 할게요!"],
+  make: ["laptop", "새로 만들어도 되고, 만들던 게임을 연결해도 돼요!"],
   simple: ["laptop", "세팅 없이 바로 만들 수 있어요!"],
   plain: ["writing", "게임이 없어도 괜찮아요. 이야기로 만들어요!"],
 };
@@ -220,7 +257,8 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   let scene: Scene = "title", inMs = 0;
   let introOn = false, waiting: (() => void) | null = null;
   let inGame = false, resting = false;
-  const busy = () => introOn || !!waiting || !!getCut()?.busy || !!st?.busy;
+  let making = false;   // a Unity project is being made: nothing else starts and no scene is left
+  const busy = () => introOn || !!waiting || !!getCut()?.busy || !!st?.busy || making;
   function longCut(o: CutSteps, title?: string) {
     const c = getCut();
     inMs = calm || !c ? 0 : 750;
@@ -413,6 +451,11 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   record.addEventListener("click", () => {
     if (busy()) return;
     const kind = st?.primary.kind ?? "connect";
+    if (kind === "connect" && st?.unity.available) {   // a project can be made on this PC: the form, with the folder picker one press away
+      if (inGame || resting) return;
+      selOpen = "unity";
+      return go("select");
+    }
     if (kind === "connect") {
       star.act("question", 3000);
       tell("먼저 내 게임 폴더를 골라 주세요!");
@@ -1065,6 +1108,7 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
 
   // ---------- select: every series is a save file; choosing one opens its studio ----------
   const selBox = $(".select"), files = $("#lb-selFiles"), selTitle = $("#lb-selTitle"), selAlert = $("#lb-selAlert"), selSay = $("#lb-selSay"), selSayText = $("#lb-selSayText");
+  const selTip = $("#lb-selTip");
   const selStar = Star($("#lb-selStar"), "hello");
   let picking = false, drawn = "";
   function selTell(text: string) {
@@ -1079,8 +1123,9 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
     if (!btn || quiet || picking) return;
     const opt = btn.dataset.new, s = st?.slots.find((x) => x.id === btn.dataset.id);
     if (opt) {
-      selStar.hold(NEW_LINES[opt][0]);
-      selTell(NEW_LINES[opt][1]);
+      const line = NEW_LINES[opt === "connect" && st?.unity.available ? "make" : opt];
+      selStar.hold(line[0]);
+      selTell(line[1]);
     } else if (!s) {
       selStar.hold("idea");
       selTell("새 게임 이야기를 시작해 볼까요?");
@@ -1101,24 +1146,35 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
     const lit = $(".file.on", files)?.dataset.id, focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".sel-files .file")?.dataset.id;
     const fresh = !drawn;
     drawn = key;
-    files.replaceChildren(...slots.map((s, i) => {
+    const made = slots.map((s, i) => {
       const b = document.createElement("button");
-      b.className = "file";
+      // The first file is the series to go on with (the one in use, else the one worked on last): it is larger and says so.
+      const recent = i === 0;
+      b.className = recent ? "file recent" : "file";
       b.dataset.id = s.id;
       b.dataset.hover = "pop1";
       b.style.setProperty("--i", String(Math.min(i, 6)));
       b.innerHTML = `<span class="file-no"><small>FILE</small><b>${two(s.no)}</b></span><span class="file-main"><span class="file-name"><b></b><em class="file-kind"></em></span>` +
         `<span class="file-line"></span><span class="file-meta"><span>${ic("film")}${s.count}편</span>${s.finished ? `<span>${ic("check")}완성 ${s.finished}편</span>` : ""}` +
-        `${s.last ? '<span class="file-when"></span>' : ""}</span></span>${ic("arrow", "go")}${s.active ? '<i class="file-last">지난번에 하던 시리즈</i>' : ""}`;
+        `${s.last ? '<span class="file-when"></span>' : ""}</span></span>` +
+        (recent ? `<span class="file-cta">${ic("play", "solid")}<span></span></span><i class="file-last">${ic("star")}가장 최근에 하던 시리즈</i>` : ic("arrow", "go"));
       $(".file-name b", b).textContent = s.name;
       $(".file-kind", b).textContent = s.kindLabel;
       $(".file-line", b).textContent = s.line;
       if (s.last) $(".file-when", b).textContent = `마지막 작업 ${s.last}`;
-      b.setAttribute("aria-label", `${s.name}, ${s.kindLabel}, ${s.line}${s.active ? ", 지난번에 하던 시리즈" : ""}`);
-      return b;
-    }));
-    files.insertAdjacentHTML("beforeend", `<button class="file add" data-id="" data-hover="pop1" style="--i:${Math.min(slots.length, 7)}" aria-label="새 시리즈 만들기. 새 게임의 기록을 처음부터 시작해요"><span class="file-no">${ic("plus")}</span>` +
-      `<span class="file-main"><span class="file-name"><b>새 시리즈 만들기</b></span><span class="file-line">새 게임의 기록을 처음부터 시작해요</span></span>${ic("arrow", "go")}</button>`);
+      if (recent) $(".file-cta span", b).textContent = s.resume !== null ? "이어서 하기" : s.count ? "다음 편 만들기" : "첫 편 만들기";
+      b.setAttribute("aria-label", `${s.name}, ${s.kindLabel}, ${s.line}${recent ? ", 가장 최근에 하던 시리즈" : ""}`);
+      return b as HTMLElement;
+    });
+    if (made.length > 1) {
+      const sep = document.createElement("p");
+      sep.className = "sel-sep";
+      sep.textContent = `다른 시리즈 ${made.length - 1}개`;
+      made.splice(1, 0, sep);
+    }
+    files.replaceChildren(...made);
+    files.insertAdjacentHTML("beforeend", `<button class="file add" data-id="" data-hover="pop1" style="--i:${Math.min(slots.length, 7)}" aria-label="새 시리즈 만들기. 새 기록을 처음부터 시작해요"><span class="file-no">${ic("plus")}</span>` +
+      `<span class="file-main"><span class="file-name"><b>새 시리즈 만들기</b></span><span class="file-line">새 기록을 처음부터 시작해요</span></span>${ic("arrow", "go")}</button>`);
     if (fresh) return;
     // drawn again while it is looked at (a date turned, a game was connected): nothing moves in again, and the cursor stays
     for (const f of $$(".file", files)) f.style.animation = "none";
@@ -1126,13 +1182,24 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
     mark(all.find((f) => f.dataset.id === lit) ?? all[0] ?? null, true);
     if (focused !== undefined) all.find((f) => f.dataset.id === focused)?.focus({ preventScroll: true });
   }
-  function setSelView(v: "list" | "new", silent = false) {
+  function setSelView(v: SelView, silent = false) {
     selBox.dataset.view = v;
     selTitle.innerHTML = SELECT_TITLE[v];
+    selTip.textContent = SELECT_TIP[v];
+    if (v === "new") {
+      for (const f of $$(".sel-new .file", selBox)) f.style.animation = "";   // the kinds move in again
+      setCat("game", true);
+    }
     const first = shownFiles()[0] ?? null;
     mark(first, true);
     if (silent) return;
     again(selTitle, "swap");
+    if (v === "unity") {
+      selStar.hold("laptop");
+      selTell(UNITY_HELLO);
+      uniName.focus({ preventScroll: true });
+      return;
+    }
     if (v === "new") {
       selStar.hold("idea");
       selTell("새 이야기네요! 어떤 걸로 시작할까요?");
@@ -1185,6 +1252,10 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
     o.addEventListener("click", () => {
       if (busy() || picking) return;
       const kind = o.dataset.new;
+      if (kind === "connect" && st?.unity.available) {
+        setSelView("unity");
+        return loadUnity();
+      }
       if (kind === "connect") {
         selStar.act("question", 3000);
         selTell("먼저 내 게임 폴더를 골라 주세요!");
@@ -1197,6 +1268,222 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
   $("#lb-selBack").addEventListener("click", () => {
     play("click");
     setSelView("list");
+  });
+
+  // ---- the fields: only games are recorded for now; the others are tabs that say they are on their way ----
+  const cats = $$<HTMLButtonElement>(".cat", selBox), paneGame = $('[data-pane="game"]', selBox), paneSoon = $("#lb-soonPane");
+  const soonName = $("#lb-soonName"), soonLine = $("#lb-soonLine"), soonIcon = $("#lb-soonIcon");
+  const connectBtn = $('[data-new="connect"]', selBox), connectName = $("#lb-connectName"), connectLine = $("#lb-connectLine");
+  let cat = "game";
+  function setCat(next: string, silent = false) {
+    cat = next;
+    for (const c of cats) {
+      const on = c.dataset.cat === next;
+      c.classList.toggle("on", on);
+      c.setAttribute("aria-selected", String(on));
+      c.tabIndex = on ? 0 : -1;
+    }
+    const soon = CATS[next];
+    paneGame.hidden = !!soon;
+    paneSoon.hidden = !soon;
+    if (soon) {
+      soonName.textContent = soon.name;
+      soonLine.textContent = soon.line;
+      soonIcon.innerHTML = ic(soon.icon);
+    }
+    mark(shownFiles()[0] ?? null, true);
+    if (silent) return;
+    for (const f of $$(".sel-new .file", selBox)) f.style.animation = "none";   // a tab changes at once: the pane moves, not each kind
+    again(soon ? paneSoon : paneGame, "pane-in");
+    selStar.hold(soon ? "writing" : "idea");
+    selTell(soon ? soon.say : "게임 개발이네요! 어떤 걸로 시작할까요?");
+  }
+  for (const c of cats) {
+    c.addEventListener("click", () => {
+      if (busy() || picking || c.dataset.cat === cat) return;
+      play("click");
+      setCat(c.dataset.cat!);
+    });
+  }
+  /** Left and right move over the fields. */
+  function stepCat(by: number) {
+    const next = cats[clamp(cats.findIndex((c) => c.dataset.cat === cat) + by, 0, cats.length - 1)];
+    if (busy() || picking || next.dataset.cat === cat) return;
+    play("pop1");
+    // The focus follows only when it was on a tab; otherwise it is let go, so Enter opens the kind the cursor is on.
+    const held = document.activeElement as HTMLElement | null;
+    setCat(next.dataset.cat!);
+    if (held?.classList.contains("cat")) next.focus({ preventScroll: true });
+    else if (held && selBox.contains(held)) held.blur();
+  }
+  /** With the Unity CLI on this PC the Unity kind makes a new project; without it, it asks for a game folder as before. */
+  function nameConnect(make: boolean) {
+    connectName.textContent = make ? "유니티 게임으로 시작하기" : "내 유니티 게임 연결하기";
+    connectLine.textContent = make ? "새 프로젝트를 만들거나, 만들던 게임 폴더를 연결해요" : "게임 폴더만 고르면 개발 과정을 알아서 찍어요";
+    connectBtn.setAttribute("aria-label", `${connectName.textContent}. ${connectLine.textContent}`);
+  }
+  nameConnect(false);
+
+  // ---------- a new Unity project: a name, a starter, an Editor version and a place; the Unity CLI makes it ----------
+  const uniForm = $<HTMLFormElement>("#lb-uniForm"), uniName = $<HTMLInputElement>("#lb-uniName"), uniFolder = $<HTMLInputElement>("#lb-uniFolder");
+  const uniTemplates = $("#lb-uniTemplates"), uniVersions = $("#lb-uniVersions"), uniPath = $("#lb-uniPath"), uniMake = $<HTMLButtonElement>("#lb-uniMake");
+  const uniPick = $("#lb-uniPick"), uniStop = $<HTMLButtonElement>("#lb-uniStop"), uniProg = $("#lb-uniProg"), uniBar = $("#lb-uniBar"), uniProgText = $("#lb-uniProgText");
+  let uniOptions: UnityOptions | null = null, uniChoice: UnityPick | null = null, uniError = "", uniTurn = 0;
+  function radios(box: HTMLElement, items: { id: string; label: string; note: string; title?: string }[], chosen: string | undefined) {
+    box.replaceChildren(...items.map((it) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "uni-opt";
+      b.dataset.id = it.id;
+      b.dataset.hover = "pop1";
+      b.disabled = making;
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(it.id === chosen));
+      if (it.title) b.title = it.title;
+      const label = document.createElement("b"), note = document.createElement("small");
+      label.textContent = it.label;
+      note.textContent = it.note;
+      b.append(label, note);
+      return b;
+    }));
+  }
+  const wait = (text: string) => `<span class="uni-wait">${text}</span>`;
+  function drawStarters() {
+    const o = uniOptions;
+    if (!o || !o.versions.length) return void (uniTemplates.innerHTML = wait(o ? "고를 수 있는 것이 없어요" : "유니티를 확인하는 중…"));
+    radios(uniTemplates, templatesOf(o, uniChoice).map((t) => ({ id: t.id, label: t.label, note: t.note || t.unity, title: `유니티에서 부르는 이름: ${t.unity}` })), uniChoice?.template);
+  }
+  function drawVersions() {
+    const o = uniOptions;
+    if (!o || !o.versions.length) return void (uniVersions.innerHTML = wait(o ? "설치된 유니티 에디터가 없어요" : "유니티를 확인하는 중…"));
+    radios(uniVersions, o.versions.map((v) => ({ id: v.version, label: v.label, note: v.version })), uniChoice?.version);
+  }
+  /** The line under the form (the folder that will be made, or what is wrong) and whether the button can be pressed. */
+  function drawAsk() {
+    const { ask, problem } = unityAsk(uniOptions, uniChoice, uniName.value, uniFolder.value);
+    const bad = uniError || problem;
+    uniPath.textContent = bad || (ask ? `«${targetPath(ask.folder, ask.name)}» 폴더가 만들어져요.` : uniOptions ? "이름을 쓰면 그 이름의 폴더가 만들어져요." : "");
+    uniPath.classList.toggle("bad", !!bad && bad !== UNITY_STOPPED);   // a stop the user asked for is not a fault
+    uniMake.disabled = !ask || making;
+  }
+  /** Ask what this PC's Unity has, each time the form opens. */
+  function loadUnity() {
+    const mine = ++uniTurn;
+    uniOptions = null;
+    uniChoice = null;
+    uniError = "";
+    drawStarters();
+    drawVersions();
+    drawAsk();
+    const got = (o: UnityOptions) => {
+      if (!alive || mine !== uniTurn) return;
+      uniOptions = o;
+      uniChoice = firstPick(o);
+      if (!uniFolder.value.trim()) uniFolder.value = o.folder;
+      drawStarters();
+      drawVersions();
+      drawAsk();
+      if (!uniChoice && scene === "select" && selBox.dataset.view === "unity") {
+        selStar.act("question", 3600);
+        selTell("앗, 유니티를 쓸 수 없어요. 안내를 봐 주세요.");
+      }
+    };
+    api.unityOptions().then(got, (e: Error) => got({ available: false, versions: [], folder: "", message: e.message }));
+  }
+  const checkIn = (box: HTMLElement, id: string) => {
+    for (const b of $$(".uni-opt", box)) b.setAttribute("aria-checked", String(b.dataset.id === id));
+  };
+  uniTemplates.addEventListener("click", (e) => {
+    const b = (e.target as Element).closest<HTMLElement>(".uni-opt");
+    if (!b || !uniOptions || !uniChoice || making) return;
+    play("click");
+    uniChoice = { ...uniChoice, template: b.dataset.id! };
+    uniError = "";
+    checkIn(uniTemplates, uniChoice.template);
+    drawAsk();
+    const chosen = templatesOf(uniOptions, uniChoice).find((t) => t.id === uniChoice?.template);
+    selStar.hold("idea");
+    selTell(STARTER_SAY[chosen?.label ?? ""] ?? `유니티의 «${chosen?.unity ?? ""}»로 시작해요.`);
+  });
+  uniVersions.addEventListener("click", (e) => {
+    const b = (e.target as Element).closest<HTMLElement>(".uni-opt");
+    if (!b || !uniOptions || !uniChoice || making) return;
+    play("click");
+    uniChoice = pickVersion(uniOptions, uniChoice, b.dataset.id!);
+    uniError = "";
+    checkIn(uniVersions, uniChoice.version);
+    drawStarters();   // each Editor has its own starters; the kind chosen (2D, 3D) is kept when it has it
+    drawAsk();
+    selStar.hold("thumbsup");
+    selTell(`${uniOptions.versions.find((v) => v.version === uniChoice?.version)?.label ?? "유니티"}로 만들게요!`);
+  });
+  for (const field of [uniName, uniFolder]) {
+    field.addEventListener("input", () => {
+      uniError = "";
+      drawAsk();
+    });
+  }
+  uniPick.addEventListener("click", () => {
+    if (making) return;
+    play("click");
+    void api.unityFolder().then((path) => {
+      if (!alive || !path) return;
+      uniFolder.value = path;
+      uniError = "";
+      drawAsk();
+    }, () => undefined);
+  });
+  function setMaking(on: boolean) {
+    making = on;
+    selBox.classList.toggle("making", on);
+    uniName.disabled = uniFolder.disabled = on;
+    for (const b of $$<HTMLButtonElement>(".uni-opt", uniForm)) b.disabled = on;
+    uniStop.hidden = !on;
+    uniStop.disabled = false;
+    uniMake.hidden = on;
+    drawAsk();
+  }
+  uniForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const { ask } = unityAsk(uniOptions, uniChoice, uniName.value, uniFolder.value);
+    if (!ask || busy() || picking) return;
+    const [x, y] = centre(uniMake);
+    uniError = "";
+    setMaking(true);
+    play("success");
+    burst(stage, x, y, 22);
+    selStar.hold("laptop");
+    selTell("프로젝트를 만들고 있어요. 1분쯤 걸려요!");
+    api.unityCreate(ask).then(() => {
+      if (!alive) return;
+      setMaking(false);   // the new game's studio opens from update(), as for a connected game
+      uniName.value = "";
+      drawAsk();
+    }, (err: Error) => {
+      if (!alive) return;
+      setMaking(false);
+      uniError = err.message;
+      drawAsk();
+      selStar.act("question", 3600);
+      selTell(err.message === UNITY_STOPPED ? "멈췄어요. 언제든 다시 만들 수 있어요." : "앗, 잘 안 됐어요. 아래 안내를 봐 주세요.");
+      uniName.focus({ preventScroll: true });
+    });
+  });
+  uniStop.addEventListener("click", () => {
+    play("click");
+    uniStop.disabled = true;
+    api.unityStop();
+  });
+  $("#lb-uniBack").addEventListener("click", () => {
+    if (making) return;
+    play("click");
+    setSelView("new");
+  });
+  $("#lb-uniExisting").addEventListener("click", () => {
+    if (busy() || picking) return;
+    selStar.act("question", 3000);
+    selTell("먼저 내 게임 폴더를 골라 주세요!");
+    api.connect();
   });
   /** Up and down move the cursor over the files in view. */
   function stepFile(by: number) {
@@ -1238,6 +1525,7 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
       for (const f of $$(".file.picked", selBox)) f.classList.remove("picked");
       selSay.classList.add("quiet");
       selStar.rest();
+      uniTurn += 1;   // an answer about Unity that is still on its way is for a form no longer shown
     }
     scene = next;
     stage.dataset.scene = next;
@@ -1247,12 +1535,19 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
       drawFiles(st?.slots ?? []);
       files.scrollTop = 0;
       for (const f of $$(".file", selBox)) f.style.animation = "";   // the files move in again
-      setSelView("list", true);
+      const first = selOpen;
+      selOpen = "list";
+      setSelView(first, true);
+      if (first === "unity") loadUnity();
       selStar.setBase("hello");
       selStar.wake();
-      selStar.warm(["clapper", "thumbsup", "filming", "idea"]);
+      selStar.warm(["clapper", "thumbsup", "filming", "idea", "laptop", "writing"]);
       later(inMs + 650, () => {
-        if (scene === "select" && !picking && selSay.classList.contains("quiet")) selTell("어서 와요! 어느 시리즈를 이어서 할까요?");
+        if (scene !== "select" || picking || !selSay.classList.contains("quiet")) return;
+        if (selBox.dataset.view !== "unity") return selTell("어서 와요! 어느 시리즈를 이어서 할까요?");
+        selStar.hold("laptop");
+        selTell(UNITY_HELLO);
+        uniName.focus({ preventScroll: true });
       });
     }
     if (next === "lobby") {
@@ -1294,14 +1589,20 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
         start();
       }
     } else if (scene === "select") {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const shown = selBox.dataset.view;
+      if (shown === "unity") {   // a form: its keys are its own, and Esc goes back to the kinds
+        if (e.key === "Escape" && !making) setSelView("new");
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         stepFile(e.key === "ArrowDown" ? 1 : -1);
+      } else if (shown === "new" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        e.preventDefault();
+        stepCat(e.key === "ArrowRight" ? 1 : -1);
       } else if (press) {   // the file the cursor is on, when no button has the focus
         e.preventDefault();
         if (!e.repeat) shownFiles().find((f) => f.classList.contains("on"))?.click();
       } else if (e.key === "Escape") {
-        if (selBox.dataset.view === "new") setSelView("list"); else go("title");
+        if (shown === "new") setSelView("list"); else go("title");
       }
     } else if (scene === "manual") {
       if (e.key === "ArrowRight" || press) {
@@ -1351,6 +1652,13 @@ export function mountLobby(host: HTMLElement, api: LobbyApi, getCut: () => Cut |
     titleAlert.hidden = !next.error;
     titleAlert.textContent = next.error;
     showGame(next.game, was?.game ?? null);
+    if (next.unity.available !== was?.unity.available) nameConnect(next.unity.available);
+    uniPick.hidden = !next.unity.picker;
+    uniProg.hidden = !next.unity.job;
+    if (next.unity.job) {
+      uniBar.style.width = `${Math.round(clamp(next.unity.job.fraction, 0, 1) * 100)}%`;
+      uniProgText.textContent = next.unity.job.message;
+    }
     if (scene === "lobby" && next.error && next.error !== was?.error) {
       star.act("question", 3600);
       tell("앗, 잘 안 됐어요. 왼쪽 안내를 봐 주세요.");

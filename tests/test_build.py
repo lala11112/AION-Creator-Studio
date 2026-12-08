@@ -13,6 +13,7 @@ from studio.obs import ObsAuthError, ObsRecorder
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid, now
 from studio.toolopen import ToolClosed
+from studio.unity_project import KEPT_COMMIT
 
 from studio import ai_router
 
@@ -579,6 +580,47 @@ class BuildFlowTest(unittest.TestCase):
         self.studio.store.mutate(self.pid, lambda p: p['episode'].update(confirmedAt=None))
         with self.assertRaises(Invalid):
             self.service.start(self.pid, {})
+
+    def test_a_repository_the_app_keeps_commits_what_the_user_changed_by_hand(self):
+        # A project the app made (unity_project.py): its user never runs git, so nothing is asked of them.
+        git(self.repo, 'config', '--local', 'aion.managed', 'true')
+        (self.repo / 'mine.txt').write_text('유니티에서 직접 옮긴 것', encoding='utf-8')
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
+        record = self.scene('s1')
+        self.assertEqual(record['status'], 'preview')
+        self.assertEqual(git(self.repo, 'log', '--format=%s').splitlines()[1], KEPT_COMMIT)
+        # The checkpoint is the game as the user left it: undoing the scene keeps their change.
+        self.assertEqual(git(self.repo, 'show', '--stat', '--format=', record['checkpoint']).split()[0], 'mine.txt')
+        self.assertNotEqual(record['checkpoint'], self.start)
+
+    def test_a_game_folder_that_is_no_repository_says_what_to_do(self):
+        plain = Path(self.temp.name) / '그냥 폴더'
+        plain.mkdir()
+        self.studio.settings.update(gameProjectPath=str(plain))
+        with self.assertRaises(Invalid) as raised:
+            self.service.start(self.pid, {})
+        self.assertIn('git 저장소가 아니라', str(raised.exception))
+        self.assertFalse((plain / '.git').exists())
+
+    def test_a_project_the_app_made_becomes_a_repository_at_its_first_scene(self):
+        # git was installed after the project was made (the setup sheet): the mark the app left says it may.
+        made = Path(self.temp.name) / '달빛 점프'
+        made.mkdir()
+        (made / 'ttalkkak-pd.json').write_text('{"madeBy": "딸깍 PD"}', encoding='utf-8')
+        (made / 'start.txt').write_text('처음', encoding='utf-8')
+        self.studio.settings.update(gameProjectPath=str(made))
+        game = Game(made)
+        game.plans, game.test_results = [game.write('jump.txt', menu='딸깍/점프 시연')], [PASS]
+        service = BuildService(self.studio, game.tools())
+        self.run_job(service.start(self.pid, {}))
+        self.assertEqual(self.scene('s1')['status'], 'preview')
+        self.assertEqual(len(git(made, 'log', '--format=%s').splitlines()), 2)
+        self.assertEqual(game.captures[0]['demoMenu'], '딸깍/점프 시연')
+        # The order is written for this game: its own demo prefix, the Unity project at the top of the repository.
+        self.assertIn('없으면 `딸깍/` 아래에 새로 만든다.', game.prompts[0])
+        self.assertIn('유니티 프로젝트는 저장소의 맨 위 폴더다.', game.prompts[0])
 
     def test_dev_recording_needs_a_chosen_obs_scene(self):
         # Real run 11/4: with no scene chosen, OBS recorded its current scene — another game on the user's screen.

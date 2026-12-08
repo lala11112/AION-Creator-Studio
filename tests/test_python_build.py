@@ -355,6 +355,7 @@ class PythonBuildTest(unittest.TestCase):
         opened = []
         self.service.tools = BuildTools(editor_open=lambda game: opened.append(game) or False)
         with mock.patch.object(build_module, 'is_clean', lambda game: True), \
+                mock.patch.object(build_module, 'is_repository', lambda game: True), \
                 mock.patch.object(BuildService, '_start_python', refuse('_start_python')):
             with self.assertRaises(Invalid) as caught:
                 self.service.start(pid, {})

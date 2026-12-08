@@ -46,22 +46,64 @@ export const LOBBY_HTML = `
     </div>
     <div class="sel-files" id="lb-selFiles" role="group" aria-label="시리즈 목록"></div>
     <div class="sel-new" id="lb-selNew" role="group" aria-label="새 시리즈 만들기">
-      <button class="file opt" data-new="connect" style="--i:0" data-hover="pop1" data-sfx="click" aria-label="내 유니티 게임 연결하기. 게임 폴더만 고르면 개발 과정을 알아서 찍어요">
-        <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg></span>
-        <span class="file-main"><span class="file-name"><b>내 유니티 게임 연결하기</b></span><span class="file-line">게임 폴더만 고르면 개발 과정을 알아서 찍어요</span></span>
-        <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
-      </button>
-      <button class="file opt" data-new="simple" style="--i:1" data-hover="pop1" data-sfx="click" aria-label="유니티 없이 간단한 게임 만들기. 별도의 세팅없이 바로 게임을 만들어봐요!">
-        <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-pad"/></svg></span>
-        <span class="file-main"><span class="file-name"><b>유니티 없이 간단한 게임 만들기</b></span><span class="file-line">별도의 세팅없이 바로 게임을 만들어봐요!</span></span>
-        <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
-      </button>
-      <button class="file opt" data-new="plain" style="--i:2" data-hover="pop1" data-sfx="click" aria-label="게임 없이 영상만 기록하기. 이야기와 자료만으로 편을 만들어요">
-        <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg></span>
-        <span class="file-main"><span class="file-name"><b>게임 없이 영상만 기록하기</b></span><span class="file-line">이야기와 자료만으로 편을 만들어요</span></span>
-        <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
-      </button>
+      <div class="sel-cats" id="lb-selCats" role="tablist" aria-label="분야">
+        <button class="cat on" role="tab" data-cat="game" aria-selected="true" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-pad"/></svg>게임 개발</button>
+        <button class="cat" role="tab" data-cat="web" aria-selected="false" tabindex="-1" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>웹·앱 개발<em>준비 중</em></button>
+        <button class="cat" role="tab" data-cat="art" aria-selected="false" tabindex="-1" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg>그림·디자인<em>준비 중</em></button>
+        <button class="cat" role="tab" data-cat="model" aria-selected="false" tabindex="-1" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-cube"/></svg>3D 모델링<em>준비 중</em></button>
+        <button class="cat" role="tab" data-cat="music" aria-selected="false" tabindex="-1" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>음악·사운드<em>준비 중</em></button>
+      </div>
+      <div class="sel-pane" data-pane="game" role="tabpanel" aria-label="게임 개발">
+        <button class="file opt" data-new="connect" style="--i:0" data-hover="pop1" data-sfx="click">
+          <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg></span>
+          <span class="file-main"><span class="file-name"><b id="lb-connectName">내 유니티 게임 연결하기</b></span><span class="file-line" id="lb-connectLine">게임 폴더만 고르면 개발 과정을 알아서 찍어요</span></span>
+          <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+        </button>
+        <button class="file opt" data-new="simple" style="--i:1" data-hover="pop1" data-sfx="click" aria-label="유니티 없이 간단한 게임 만들기. 별도의 세팅없이 바로 게임을 만들어봐요!">
+          <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-pad"/></svg></span>
+          <span class="file-main"><span class="file-name"><b>유니티 없이 간단한 게임 만들기</b></span><span class="file-line">별도의 세팅없이 바로 게임을 만들어봐요!</span></span>
+          <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+        </button>
+        <button class="file opt" data-new="plain" style="--i:2" data-hover="pop1" data-sfx="click" aria-label="게임 없이 영상만 기록하기. 이야기와 자료만으로 편을 만들어요">
+          <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg></span>
+          <span class="file-main"><span class="file-name"><b>게임 없이 영상만 기록하기</b></span><span class="file-line">이야기와 자료만으로 편을 만들어요</span></span>
+          <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+        </button>
+      </div>
+      <div class="sel-pane" data-pane="soon" role="tabpanel" id="lb-soonPane" hidden>
+        <div class="soon-card" id="lb-soon">
+          <span class="file-no" id="lb-soonIcon"></span>
+          <span class="file-main"><span class="file-name"><b id="lb-soonName"></b><em class="file-kind">준비 중</em></span><span class="file-line" id="lb-soonLine"></span>
+            <span class="file-meta">이 분야에 맞춘 기록은 아직 만드는 중이에요.</span></span>
+        </div>
+        <button class="file opt" data-new="plain" style="--i:1" data-hover="pop1" data-sfx="click" aria-label="지금은 영상만 기록하기로 시작하기. 이야기와 자료만으로 편을 만들어요">
+          <span class="file-no sun"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg></span>
+          <span class="file-main"><span class="file-name"><b>지금은 영상만 기록하기로 시작하기</b></span><span class="file-line">이야기와 자료만으로 편을 만들어요</span></span>
+          <svg class="ic go" aria-hidden="true"><use href="#i-arrow"/></svg>
+        </button>
+      </div>
       <button class="pill-btn sel-back" id="lb-selBack" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg>시리즈 목록으로</button>
+    </div>
+    <div class="sel-unity" id="lb-selUnity" role="group" aria-label="유니티 프로젝트 만들기">
+      <form class="uni" id="lb-uniForm" autocomplete="off" novalidate>
+        <label class="uni-row"><span class="uni-key"><b>1</b>프로젝트 이름</span>
+          <input id="lb-uniName" maxlength="60" spellcheck="false" placeholder="예: MoonJump" aria-describedby="lb-uniPath"></label>
+        <div class="uni-row"><span class="uni-key"><b>2</b>기본 프로젝트</span><div class="uni-opts" id="lb-uniTemplates" role="radiogroup" aria-label="기본 프로젝트"></div></div>
+        <div class="uni-row"><span class="uni-key"><b>3</b>유니티 버전</span><div class="uni-opts" id="lb-uniVersions" role="radiogroup" aria-label="유니티 버전"></div></div>
+        <div class="uni-row"><span class="uni-key"><b>4</b>만들 위치</span>
+          <div class="uni-where"><input id="lb-uniFolder" spellcheck="false" aria-label="프로젝트를 만들 위치" placeholder="예: D:\\게임">
+            <button type="button" class="pill-btn" id="lb-uniPick" data-hover="pop1" hidden><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>폴더 고르기</button></div></div>
+        <p class="uni-path" id="lb-uniPath" role="status"></p>
+        <div class="uni-foot">
+          <div class="uni-prog" id="lb-uniProg" hidden><i aria-hidden="true"><u id="lb-uniBar"></u></i><span id="lb-uniProgText" role="status"></span></div>
+          <button type="button" class="pill-btn" id="lb-uniStop" data-hover="pop1" hidden>멈추기</button>
+          <button class="btn primary uni-make" id="lb-uniMake" data-hover="pop1" disabled><svg class="ic" aria-hidden="true"><use href="#i-clap"/></svg>프로젝트 만들고 시작하기</button>
+        </div>
+      </form>
+      <div class="uni-links">
+        <button class="pill-btn sel-back" id="lb-uniBack" data-hover="pop1"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg>다른 종류 고르기</button>
+        <button class="pill-btn" id="lb-uniExisting" data-hover="pop1" data-sfx="click"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>이미 만든 게임이 있어요 · 폴더 고르기</button>
+      </div>
     </div>
     <p class="t-alert sel-alert" id="lb-selAlert" role="alert" hidden></p>
     <footer class="tipbar">

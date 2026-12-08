@@ -4,8 +4,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from studio.capture import register_capture, submit_capture, submit_tests, unity_project_open, unity_root, wait_capture
+from studio import capture
+from studio.capture import (demo_menu_ok, demo_prefix, film_way, register_capture, submit_capture, submit_tests,
+                            unity_project_open, unity_root, wait_capture)
 from studio.store import Invalid, ProjectStore
 
 
@@ -55,6 +58,66 @@ class CaptureMailboxTest(unittest.TestCase):
                 submit_capture(str(self.game), {**self.request(), **change})
         with self.assertRaises(Invalid):
             submit_capture(str(Path(self.temp.name) / 'missing'), self.request())
+
+    def test_a_demo_is_a_menu_under_one_of_the_two_prefixes(self):
+        for menu in ('하이작/첫 결투/자동 시연/기둥', '딸깍/점프 시연'):
+            self.assertTrue(demo_menu_ok(menu), menu)
+            submit_capture(str(self.game), {**self.request(), 'demoMenu': menu})
+        for menu in ('File/Quit', 'Assets/Reimport All', '딸깍', '딸깍/a\nb', '딸깍/' + 'x' * 120, None, 7):
+            self.assertFalse(demo_menu_ok(menu), menu)
+        with self.assertRaises(Invalid):
+            submit_capture(str(self.game), {**self.request(), 'demoMenu': 'File/Quit'})
+
+    def test_new_demos_go_where_the_games_demos_already_are(self):
+        self.assertEqual(demo_prefix(str(self.game)), '딸깍/')   # a game with no demo yet, or no Assets at all
+        editor = self.game / 'Assets' / 'Editor'
+        editor.mkdir(parents=True)
+        (editor / 'Demo.cs').write_text('[MenuItem("딸깍/점프 시연")] static void Jump() {}', encoding='utf-8')
+        self.assertEqual(demo_prefix(str(self.game)), '딸깍/')
+        (editor / 'Duel.cs').write_text('[MenuItem("하이작/첫 결투/자동 시연/기둥")] static void Pillar() {}', encoding='utf-8')
+        self.assertEqual(demo_prefix(str(self.game)), '하이작/')
+
+    def pipeline_game(self):
+        (self.game / 'Packages').mkdir(parents=True, exist_ok=True)
+        (self.game / 'Packages' / 'manifest.json').write_text('{"dependencies": {"com.unity.pipeline": "1.0.1"}}', encoding='utf-8')
+
+    def test_how_a_game_is_filmed(self):
+        with mock.patch.object(capture.unity_drive, 'unity_exe', return_value=Path('C:/u/unity.exe')):
+            self.assertIsNone(film_way(str(self.game)))               # neither package
+            self.assertIsNone(film_way(str(self.game / 'missing')))
+            self.assertIsNone(film_way(''))
+            self.pipeline_game()
+            self.assertEqual(film_way(str(self.game)), 'cli')         # Unity's own package and the CLI
+            package = self.game / 'Packages' / 'com.haijak.aion-capture'
+            package.mkdir()
+            (package / 'package.json').write_text('{"version": "0.2.0"}', encoding='utf-8')
+            self.assertEqual(film_way(str(self.game)), 'package')     # the capture package comes first
+        with mock.patch.object(capture.unity_drive, 'unity_exe', return_value=None):
+            (package / 'package.json').unlink()
+            self.assertIsNone(film_way(str(self.game)))               # no CLI on this PC
+
+    def test_a_game_driven_by_the_cli_is_tested_and_filmed_through_it(self):
+        self.pipeline_game()
+        ran = []
+
+        def run_tests(root, timeout=600, cancel=None):
+            ran.append(('tests', root, timeout))
+            return {'ok': True, 'passed': 2, 'failed': 0}
+
+        def film(root, request, timeout=120, cancel=None):
+            ran.append(('film', root, request['demoMenu'], request['seconds'], request.get('hideUi'), timeout))
+            return {'id': request['id'], 'ok': True, 'output': request['output'], 'frames': 180}
+        with mock.patch.object(capture.unity_drive, 'unity_exe', return_value=Path('C:/u/unity.exe')), \
+                mock.patch.object(capture.unity_drive, 'run_tests', run_tests), mock.patch.object(capture.unity_drive, 'film', film):
+            tests = submit_tests(str(self.game))
+            shot = submit_capture(str(self.game), {**self.request(), 'demoMenu': '딸깍/점프 시연', 'hideUi': True})
+            self.assertFalse((self.game / 'AionCapture').exists())   # nothing waits in a mailbox no package reads
+            self.assertEqual(ran, [])                                 # and nothing ran yet: wait_capture carries it out
+            self.assertEqual(wait_capture(str(self.game), tests, timeout=300)['passed'], 2)
+            result = wait_capture(str(self.game), shot, timeout=90)
+        self.assertEqual((result['ok'], result['id'], result['frames']), (True, shot, 180))
+        self.assertEqual(ran, [('tests', self.game, 300), ('film', self.game, '딸깍/점프 시연', 3.0, True, 90)])
+        self.assertEqual(capture._DRIVEN, {})
 
     def test_wait_reads_outbox(self):
         request_id = submit_capture(str(self.game), self.request())
