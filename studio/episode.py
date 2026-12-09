@@ -126,7 +126,7 @@ class EpisodeService:
         if game or any(needs_game(s) for s in project['scenes']):
             editor_open = bool(game) and unity_project_open(unity_root(game))
             rows = readiness(ai_router.readiness_row(self.studio), editor_open, process_running('obs64.exe'),
-                             self.context(project))
+                             self.context(project), obs_scene=bool(self.studio.series_setting(project, 'obsScene')))
         return {'board': build_board(project, self.studio.creator_of(project)), 'readiness': rows,
                 'gameMode': bool(game), 'materials': self.studio.materials.summary(series),
                 'job': self.studio.build.active_job(project_id), 'sceneTime': self.scene_time(kind)}

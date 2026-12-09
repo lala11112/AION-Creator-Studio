@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeProject, EpisodeScene, SceneBuild } from "./episodeTypes";
 import {
-  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, noticeParts, objectParticle,
+  PY_FAILED, STATUS_LABEL, TRY_LABEL, acceptLabel, boardState, canResume, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, noticeParts,
+  objectParticle,
   pendingDecision, readinessProblems, reshootChoice, rowNeedsSettings, rowTool, sceneDetails, sceneLinks, sceneListHint, showsReshootLink,
   startLabel, statusLabel, statusOf, stoppedText, subjectParticle, toolIsReady, toolOfCode, toolOpenLabel, toolOpeningText, toolReadyText,
   uiNotice, undoLabel,
@@ -127,6 +128,18 @@ describe("productionRules", () => {
     // what went wrong comes before what the AI said
     expect(sceneDetails({ status: "needs_check", summary: "고쳤어요.", error: "테스트를 통과하지 못했어요.", stash: "stash@{0}" }, []))
       .toEqual({ said: "테스트를 통과하지 못했어요.", tasks: "", more: "실패한 시도는 git stash(stash@{0})에 있어요" });
+  });
+
+  it("offers to take up a stopped Unity scene only when its attempt was kept", () => {
+    expect(canResume("unity", { status: "needs_check", stash: "stash@{0}" })).toBe(true);
+    expect(canResume("unity", { status: "needs_check", stash: null })).toBe(false);
+    expect(canResume("unity", { status: "needs_check" })).toBe(false);
+    expect(canResume("unity", { status: "preview", stash: "stash@{0}" })).toBe(false);
+    expect(canResume("python", { status: "needs_check", stash: "stash@{0}" })).toBe(false);
+    expect(canResume("unity", null)).toBe(false);
+    // It ends like a built scene: the notice says the scene is ready, or that it stopped again.
+    expect(doneNotice("production-resume", "succeeded", { state: "check", number: 5 })?.title).toBe("장면 5가 준비됐어요");
+    expect(doneNotice("production-resume", "succeeded", { state: "failed", number: 5 })?.title).toBe("장면 5에서 멈췄어요");
   });
 
   it("offers try-it for a filmed Python scene and the reshoot only after a failed film", () => {

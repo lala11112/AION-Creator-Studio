@@ -20,11 +20,13 @@ export type EpisodeSettings = Settings & {
   fxSound?: boolean;
   fxScreen?: boolean;
   /** 영상 다듬기 (the YouTube finish): bigger captions, loudness and a thumbnail; under it music, the opening that
-   *  shows the result first, and the vertical video for Shorts. Missing means on. */
+   *  shows the result first, the vertical video for Shorts, and the long video's cards (a chapter card before each
+   *  scene, the 3D models, a closing card). Missing means on. */
   videoFinish?: boolean;
   videoBgm?: boolean;
   videoHook?: boolean;
   videoShorts?: boolean;
+  videoLongform?: boolean;
 };
 
 const TTS_MODELS = [
@@ -52,6 +54,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   const [videoBgm, setVideoBgm] = useState(settings.videoBgm !== false);
   const [videoHook, setVideoHook] = useState(settings.videoHook !== false);
   const [videoShorts, setVideoShorts] = useState(settings.videoShorts !== false);
+  const [videoLongform, setVideoLongform] = useState(settings.videoLongform !== false);
   const [ttsModel, setTtsModel] = useState(settings.ttsModel ?? TTS_MODELS[0].id);
   // One voice per speaker: the open episode's speakers plus any saved before. Mine comes last and is used only
   // when I ask for TTS instead of recording.
@@ -82,7 +85,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));
       // The AI block is sent only when changed, so an earlier user who never touches it keeps today's AIs.
       const changed = aiChanged(settings.ai ?? NO_AI, ai) ? { ai } : {};
-      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, fxSound, fxScreen, videoFinish, videoBgm, videoHook, videoShorts, ttsModel, ttsVoices, ...changed }));
+      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, fxSound, fxScreen, videoFinish, videoBgm, videoHook, videoShorts, videoLongform, ttsModel, ttsVoices, ...changed }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -155,6 +158,10 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
             <label className="ep-toggle ep-switch">
               <input type="checkbox" role="switch" checked={videoShorts} onChange={(e) => setVideoShorts(e.target.checked)} />
               <span>쇼츠용 세로 영상도 만들기<small>같은 내용을 세로 화면으로 한 편 더 만들어요. 그만큼 시간이 더 걸려요.</small></span>
+            </label>
+            <label className="ep-toggle ep-switch">
+              <input type="checkbox" role="switch" checked={videoLongform} onChange={(e) => setVideoLongform(e.target.checked)} />
+              <span>긴 영상답게 꾸미기<small>장면이 3개 이상이면 첫머리에 예고 컷을, 장면마다 표지를 넣고 3D 모델 소개와 마무리 카드를 붙여요. 음악을 알아서 고르게 두면 흐름에 맞춰 바뀌고, 유튜브 챕터도 써 줘요.</small></span>
             </label>
           </>
         )}

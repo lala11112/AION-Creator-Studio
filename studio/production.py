@@ -97,8 +97,9 @@ def python_readiness(studio):
     return [{'id': 'ai', 'ok': True, 'message': f'{label}가 준비돼 있어요. 게임은 {label}가 만들어요.'}]
 
 
-def readiness(ai_row, unity_running, obs_running, context):
-    """ai_row: the row of the AI that fixes the game ({'id': 'ai', 'ok', 'message'}, ai_router.readiness_row)."""
+def readiness(ai_row, unity_running, obs_running, context, obs_scene=True):
+    """ai_row: the row of the AI that fixes the game ({'id': 'ai', 'ok', 'message'}, ai_router.readiness_row).
+    obs_scene: whether the series names an OBS scene; without one OBS is not needed (build.py films the editor's window)."""
     game = context.get('game') or {}
     if not game.get('path'):
         git = (False, '시리즈 설정에서 게임 프로젝트 폴더를 지정해 주세요. 게임 컷은 게임이 연결된 시리즈에서만 만들어요.')
@@ -109,6 +110,7 @@ def readiness(ai_row, unity_running, obs_running, context):
     else:
         git = (True, '게임 프로젝트가 깨끗한 상태예요.')
     rows = [('unity', unity_running, '유니티가 켜져 있어요.', '유니티에서 게임 프로젝트를 열어 주세요.'),
-            ('obs', obs_running, 'OBS가 켜져 있어요.', 'OBS를 켜 주세요. 개발 과정 녹화에 써요.')]
+            ('obs', obs_running, 'OBS가 켜져 있어요.', 'OBS를 켜 주세요. 개발 과정 녹화에 써요.') if obs_scene else
+            ('obs', True, 'OBS 없이 유니티 창을 빨리 감기로 찍어요.', '')]
     return [{'id': key, 'ok': ok, 'message': good if ok else bad} for key, ok, good, bad in rows] \
         + [dict(ai_row), {'id': 'git', 'ok': git[0], 'message': git[1]}]

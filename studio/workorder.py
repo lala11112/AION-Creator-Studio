@@ -13,7 +13,7 @@ RULES = '''규칙
 - 끝나면 씬을 저장하고 Play 모드를 끈 상태로 둔다. 콘솔 오류가 없어야 한다.
 - 게임 화면의 글자는 한국어로 쓴다.
 - 시연에 설명 글자판을 새로 그리지 않는다.
-- 장면의 핵심은 글자가 아니라 게임 화면에서 보여야 한다. 영상은 화면 글자 없이 찍는다.
+- 장면의 핵심은 글자가 아니라 게임 화면에서 보여야 한다. {ui}
 - 게임에 원래 있는 UI는 그대로 둔다. 나누거나 지우지 않는다.
 - 지금 게임으로 이 장면을 이미 보여 줄 수 있으면 아무것도 바꾸지 않는다.
 - 이 장면을 보여 줄 자동 시연 메뉴를 고른다. Play 모드 중에 실행하면 6초 안에 장면의 핵심이 보여야 한다. 없으면 `{prefix}` 아래에 새로 만든다.
@@ -32,20 +32,28 @@ UNITY_MCP = '''unityMCP 쓰는 법 (유니티 공식 MCP)
 - 씬·오브젝트·프리팹·머티리얼은 .unity·.prefab·.mat 파일을 직접 고치지 않고 scene·gameobject·component·prefab·material·asset 명령으로 바꾼다. 여러 개를 한꺼번에 만들거나 값을 읽을 때는 script_eval을 쓴다.
 - 테스트는 test run을 mode editor와 mode playmode로 돌린다. 오래 걸리면 job_start로 시작하고 job_wait로 기다린다.
 - 시연은 눈으로 확인한다: editor_playmode start → editor invoke_menu로 시연 메뉴 실행 → capture game_view를 max-resolution 512로 두세 번 찍어 화면이 움직이는지 본다 → editor_playmode stop. 값이 궁금하면 로그를 넣지 말고 script_eval로 읽는다.
-- 명령이 오래 답이 없으면 editor status를 본다. blocked_by_dialog면 유니티에 대화상자가 떠 있는 것이니 되풀이하지 말고 요약에 적는다.
-- 끝낼 때 editor save_all로 저장하고, console status의 consoleErrors가 0이고 compilationFailed가 false인지 확인한 뒤, editor set_auto_tick을 enabled false로 되돌린다. 임시로 만든 스크립트나 그림 파일은 지운다.'''
+- 명령이 오래 답이 없으면 editor status를 본다. blocked_by_dialog면 유니티에 대화상자가 떠 있는 것이다. 씬을 다시 불러올지 묻는 대화상자와 이름 없는 씬을 어디에 저장할지 묻는 창은 딸깍 PD가 몇 초 안에 스스로 닫으니 10초쯤 뒤에 한 번 더 본다. 그래도 막혀 있으면 되풀이하지 말고 요약에 적는다.
+- 끝낼 때 editor save_all로 저장하고(이름 없는 새 씬이 열려 있으면 먼저 게임 씬으로 돌아간다), console status의 consoleErrors가 0이고 compilationFailed가 false인지 확인한 뒤, editor set_auto_tick을 enabled false로 되돌린다. 임시로 만든 스크립트나 그림 파일은 지운다.'''
 
 CONTRACT = ('마지막 줄에는 JSON 한 줄만 쓴다: {"summary": "무엇을 바꿨는지 한국어로 한두 문장", "changed": true 또는 false, '
             '"demoMenu": "@PREFIX@…" 또는 null}')
 
 
-def work_order(project, scene, context, note='', failure='', seconds=8, mcp=None, title='', prefix='하이작/', folder='Game'):
+NO_UI = '영상은 화면 글자 없이 찍는다.'
+WITH_UI = ('영상은 게임의 UI(체력·콤보·점수 같은 HUD)가 보이는 채로 찍는다. 영상 자막이 화면 아래쪽 1/4에 들어가니 HUD는 화면 '
+           '위쪽에 두고, 글자는 짧고 크게 쓴다.')
+
+
+def work_order(project, scene, context, note='', failure='', seconds=8, mcp=None, title='', prefix='하이작/', folder='Game',
+               kit='', show_ui=False):
     """Korean work order for one scene: what the video needs, the game as it is, the rules and the result contract.
     seconds is how long AION will film the scene's demo (EpisodeAssembler.capture_seconds). mcp is the server the
     agent was given (agent.mcp_kind): with Unity's own, how to use it follows the rules.
 
     The game itself: title is what it is called (the series' name; none says the first game's), prefix the menu its
-    demos go under (capture.demo_prefix) and folder where the Unity project is inside the repository ('' = its top)."""
+    demos go under (capture.demo_prefix) and folder where the Unity project is inside the repository ('' = its top).
+    kit is what the app put into the game for this series (gamekit.brief: 3D models, the creator's asset packs),
+    show_ui whether the scene's clip is filmed with the game's own UI on screen."""
     topic = ((project.get('episode') or {}).get('topic') or {}).get('title') or project.get('title', '')
     game = context.get('game') or {}
     cuts = '\n'.join(f'{i}. [{SOURCE_NAMES.get(c["source"], c["source"])}] {c.get("content", "").strip()}'
@@ -59,8 +67,11 @@ def work_order(project, scene, context, note='', failure='', seconds=8, mcp=None
         f'화면(컷)\n{cuts or "없음"}',
         f'게임의 지금 상태\n{(game.get("status") or "").strip()[:STATUS_LIMIT]}',
         f'최근 커밋\n{commits or "없음"}',
-        RULES.format(seconds=seconds, prefix=prefix, where=f'{folder}/ 폴더다' if folder else '저장소의 맨 위 폴더다'),
+        RULES.format(seconds=seconds, prefix=prefix, where=f'{folder}/ 폴더다' if folder else '저장소의 맨 위 폴더다',
+                     ui=WITH_UI if show_ui else NO_UI),
     ]
+    if kit:
+        parts.append(kit)
     if mcp == 'unity':
         parts.append(UNITY_MCP)
     if note:

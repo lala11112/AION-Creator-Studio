@@ -1,13 +1,13 @@
 // Shapes shared with the engine (studio/episode.py, recipe.py, production.py). Field names match the JSON.
 import type { Job, Summary } from "../types";
 import type { FxRecord } from "./fxRules";
-import type { ExportPart, FinishRecord } from "./publishRules";
+import type { Chapter, ExportPart, FinishRecord } from "./publishRules";
 
 /** One finished MP4 (project.exports); `fx` only when an AI 꾸미기 switch was on for that render; `shorts`,
  *  `thumbnail` and `finish` only when the YouTube finish was on (each of the first two may be missing alone). */
 export type EpisodeExport = {
   id: string; createdAt: string; duration: number; fx?: FxRecord;
-  shorts?: ExportPart; thumbnail?: ExportPart; finish?: FinishRecord;
+  shorts?: ExportPart; thumbnail?: ExportPart; finish?: FinishRecord; chapters?: Chapter[];
 };
 
 export const FUN_IDS = ["laugh", "tension", "achieve", "empathy", "learn"] as const;
@@ -140,10 +140,69 @@ export type Series = {
   materialsPath: string;
   mediaRoot: string;
   obsScene: string;
+  /** Unity only: the Asset Store packages (AssetPack ids) the app unpacks into the game before the AI builds. */
+  assetPacks?: string[];
+  /** Unity only: scene clips are filmed with the game's own text (health bars, combo numbers) on screen. Missing means off. */
+  clipUi?: boolean;
   createdAt?: string;
   updatedAt?: string;
 };
 export type SeriesState = { activeId: string | null; defaultId: string | null; items: Series[] };
+
+/** studio/unitypackage.py cached(): one Asset Store package Unity downloaded to this PC. The id is its path under
+ *  Unity's store folder. */
+export type AssetPack = { id: string; name: string; publisher: string; category: string; size: number };
+/** GET /api/asset-packs; `folder` is "" when this PC has no store folder. */
+export type AssetPackList = { packs: AssetPack[]; folder: string };
+
+export type ModelKind = "prop" | "character";
+/** The paid steps of a model, in order; only a character gets a rig. */
+export type ModelStep = "image" | "mesh" | "rig";
+/** todo: not sent. submitting: sent, fal's answer lost (it may be billed). pending: accepted, its result is waited for. */
+export type ModelStepState = "todo" | "submitting" | "pending" | "done" | "failed";
+/** One move of Meshy's animation library: its id, the clip's name in the game and what the screen calls it. */
+export type ModelMove = { id: number; name: string; label: string };
+/** studio/models3d.py public(): one 3D model of a series, made by fal.ai from words or brought in as files. */
+export type Model3D = {
+  id: string;
+  /** The prefab's name in the game (Assets/Models3D/<name>). */
+  name: string;
+  label: string;
+  prompt: string;
+  kind: ModelKind;
+  /** Metres: a character's height, a prop's longest side. */
+  height: number;
+  moves: number[];
+  turn: number;
+  pivot: "bottom" | "center";
+  status: "new" | "working" | "failed" | "ready";
+  source: "fal" | "file";
+  error: string | null;
+  files: { concept?: string; model?: string; animations?: { name: string; file: string; loop: boolean; id?: number }[]; bones?: string[] };
+  steps: Partial<Record<ModelStep, ModelStepState>>;
+  /** What its requests cost so far (a file model: what its creator said it cost). */
+  usd: number;
+  /** What [만들기] would pay now; the make route takes exactly this number as confirmUsd. 0 when nothing is owed. */
+  quoteUsd: number;
+  moveNames: ModelMove[];
+  createdAt?: string;
+  updatedAt?: string;
+};
+/** USD per request; the mesh step is `prop` or `character` by the model's kind. */
+export type ModelPrices = { image: number; prop: number; character: number; rig: number };
+/** GET /api/series/{id}/models, and the answer of every instant change to the list. */
+export type ModelListing = {
+  models: Model3D[];
+  prices: ModelPrices;
+  priceAsOf: string;
+  falConnected: boolean;
+  /** The engine's sentence for a PC without a fal key. */
+  needKey: string;
+  moves: ModelMove[];
+  defaultMoves: number[];
+  maxMoves: number;
+  gameFolder: string;
+};
 
 export type MaterialKind = "video" | "image" | "audio";
 /** studio/materials.py summary(): counts only, cheap enough for the series screen. */

@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 
 from .store import Invalid, atomic_json, identifier, now, uid
+from .unitypackage import clean_ids
 
 LIMITS = {'name': 40, 'description': 600, 'creatorName': 20, 'gameProjectPath': 1024, 'styleDocPath': 1024,
           'materialsPath': 1024, 'mediaRoot': 1024, 'obsScene': 120}
@@ -54,6 +55,14 @@ def clean_series(values, base=None):
     if series.get('gameKind') == 'python':
         # As when the Unity box is unticked: no folder, no OBS scene. The game files and episodes stay.
         series.update(gameProjectPath='', obsScene='')
+    if 'assetPacks' in values:
+        # Asset Store packages already downloaded on this PC, put into the Unity game before a scene is built.
+        series['assetPacks'] = clean_ids(values['assetPacks'])
+    if 'clipUi' in values:
+        # Whether scene clips are filmed with the game's own UI (health bars, combo counters) on screen.
+        if not isinstance(values['clipUi'], bool):
+            raise Invalid('장면 영상에 게임 화면 글자를 보일지 확인해 주세요.')
+        series['clipUi'] = values['clipUi']
     if not series.get('name'):
         raise Invalid('시리즈 이름을 써 주세요.')
     series['creatorName'] = series.get('creatorName') or DEFAULT_CREATOR

@@ -270,7 +270,7 @@ export type DesktopBridge = {
   setDirty: (dirty: boolean) => void;
   chooseFolder?: (title?: string) => Promise<string | null>;
   /** One file of a fixed kind: footage (video or photo), a voice take, or a style guide document. */
-  chooseFile?: (kind: "media" | "audio" | "document") => Promise<string | null>;
+  chooseFile?: (kind: "media" | "audio" | "document" | "model") => Promise<string | null>;
   chooseVideo?: () => Promise<string | null>;
   chooseOAuthClient?: () => Promise<string | null>;
   openExternal?: (url: string) => Promise<void>;

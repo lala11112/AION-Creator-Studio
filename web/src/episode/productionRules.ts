@@ -188,6 +188,13 @@ export function sceneDetails(record: SceneBuild | null, tasks: { label: string; 
   };
 }
 
+/** A stopped Unity scene whose attempt was kept (git stash) can be taken up again without the AI: the app puts
+ *  the attempt back, runs the tests, and commits and films it (studio/build.py resume). */
+export const canResume = (kind: "python" | "unity", record: SceneBuild | null | undefined) =>
+  kind === "unity" && record?.status === "needs_check" && !!record.stash;
+export const RESUME_LABEL = "AI가 만든 것 이어서 확인";
+export const RESUME_HINT = "AI가 만든 것은 보관해 뒀어요. 다시 만들지 않고 테스트와 촬영만 이어서 할 수 있어요.";
+
 /** 을/를 after a number read in Korean (장면 2를, 장면 3을). */
 export const objectParticle = (n: number) => ([2, 4, 5, 9].includes(n % 10) ? "를" : "을");
 
@@ -199,6 +206,7 @@ const TO_CHECK = "딸깍 PD · 확인하러 가기";
  *  reshoot is short and watched, and a cancel was the user's own press. */
 export function doneNotice(action: string, status: string | undefined, board: Pick<Board, "state" | "number">) {
   if (action === "production-reshoot" || status === "cancelled") return null;
+  // A scene taken up again ends like a built one: ready to check, or stopped again.
   const n = board.number ?? 1;
   if (board.state === "check") return { title: `장면 ${n}${subjectParticle(n)} 준비됐어요`, body: TO_CHECK };
   if (board.state === "failed") return { title: `장면 ${n}에서 멈췄어요`, body: TO_CHECK };

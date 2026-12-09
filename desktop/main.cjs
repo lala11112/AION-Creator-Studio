@@ -26,11 +26,13 @@ app.setAppUserModelId('kr.aion.creatorstudio');
 // The last seven are the makers' own install pages (준비물 챙기기 › 직접 설치하기; studio/setup_tools.py SPEC `page`).
 const EXTERNAL_HOSTS = new Set(['fal.ai', 'console.cloud.google.com', 'developers.google.com', 'studio.youtube.com', 'www.youtube.com',
   'code.claude.com', 'github.com', 'antigravity.google', 'www.gyan.dev', 'gitforwindows.org', 'docs.astral.sh', 'obsproject.com']);
-// Files the screens may ask for: footage for a cut, a voice take for a line, a style guide for a series.
+// Files the screens may ask for: footage for a cut, a voice take for a line, a style guide for a series, a 3D model
+// (or one of its animations) for a series' game.
 const FILE_KINDS = {
   media: {title:'컷에 쓸 영상·사진 선택', filters:[{name:'영상·사진', extensions:['mp4','mov','mkv','webm','avi','m4v','png','jpg','jpeg','webp']}]},
   audio: {title:'대사 녹음 파일 선택', filters:[{name:'녹음', extensions:['wav','mp3','m4a','aac','flac','ogg','mp4','mov','webm']}]},
   document: {title:'채널 스타일 문서 선택', filters:[{name:'문서', extensions:['md','txt']}]},
+  model: {title:'3D 모델 파일 선택', filters:[{name:'3D 모델', extensions:['glb','fbx']}]},
 };
 let window, backend, launch, closing = false, dirty = false;
 const sessionPath = path.join(profile, `backend-${crypto.randomUUID()}.json`);

@@ -62,7 +62,7 @@ class Game:
         self.editor = True
         self.minimized = False
         self.obs_up = False     # whether an obs64.exe process runs: never this PC's real state
-        self.pauses = []
+        self.pauses, self.lapses, self.keepers = [], [], []
 
     def agent(self, prompt, cwd, *, mcp_config_path, cancel=None, on_event=None, **options):
         self.prompts.append(prompt)
@@ -87,7 +87,10 @@ class Game:
 
     def wait(self, game, request_id, timeout=120, cancel=None, poll=.5):
         if request_id == 'tests':
-            return self.test_results.pop(0)
+            result = self.test_results.pop(0)
+            if isinstance(result, Exception):   # Unity did not answer
+                raise result
+            return result
         request = self.captures[-1]
         return {'id': 'cap', 'ok': True, 'output': request['output'], 'frames': 360, 'demoRan': True,
                 'uiHidden': bool(request.get('hideUi')), 'unityVersion': '6000.3.22f1', 'recorderVersion': '5.1.7'}
@@ -97,7 +100,37 @@ class Game:
                           wait=self.wait, obs=lambda scene: ObsRecorder(lambda: self.obs, scene),
                           editor_open=lambda game: self.editor, editor_minimized=lambda game: self.minimized, claude_ready=lambda: True,
                           mcp_config=lambda game: {'mcpServers': {}}, obs_running=lambda: self.obs_up,
-                          pause=self.pauses.append)
+                          pause=self.pauses.append, lapse=self.lapse, dialogs=self.dialogs)
+
+    def dialogs(self, root, told):
+        # The keeper of Unity's question boxes (unity_dialogs.Keeper), without a window: it answers one on the way in.
+        game = self
+
+        class Keeper:
+            answered = [{'title': 'The open scene(s) have been modified externally', 'button': 'Reload', 'note': ''}]
+
+            def __enter__(self):
+                game.keepers.append(['in', str(root)])
+                told('바깥에서 바뀐 씬을 유니티가 다시 불러오게 했어요.')
+                return self
+
+            def __exit__(self, *_):
+                game.keepers[-1].append('out')
+                return False
+        return Keeper()
+
+    def lapse(self, root, output, ffmpeg):
+        # The fast-forward film of the editor's window (winshot.WindowLapse), without a window.
+        game = self
+
+        class Lapse:
+            def start(self):
+                game.lapses.append(str(output))
+                return {'startedAt': 'start', 'startedEpoch': 1.0, 'previousScene': None, 'lapse': True}
+
+            def stop(self, started):
+                return {'path': str(output), 'stoppedAt': 'stop', 'frames': 40}
+        return Lapse()
 
 
 PASS = {'ok': True, 'passed': 14, 'failed': 0, 'error': '', 'failures': ''}
@@ -176,6 +209,26 @@ class BuildFlowTest(unittest.TestCase):
         self.assertNotIn('s3', project['production']['scenes'])  # waits until the preview is decided
         self.assertIn('기둥 뒤는 안전하겠죠', self.game.prompts[0])
 
+    def test_unitys_question_boxes_are_answered_for_as_long_as_a_run_lasts(self):
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        said = []
+        real = self.studio.jobs.submit
+
+        def submit(kind, work, *args, **kwargs):
+            return real(kind, lambda progress, cancel: work(lambda at, text='': (said.append(text), progress(at, text))[1], cancel),
+                        *args, **kwargs)
+        self.studio.jobs.submit = submit
+        done = self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual(done['result'], {'scenes': 1, 'dialogs': ['The open scene(s) have been modified externally']})
+        # Kept from before the series' models go in until the clip is filmed, and let go when the run ends.
+        self.assertEqual(self.game.keepers, [['in', str(self.repo), 'out']])
+        self.assertIn('유니티 대화상자 · 바깥에서 바뀐 씬을 유니티가 다시 불러오게 했어요.', said)
+        self.assertEqual(self.scene('s1')['status'], 'preview')
+        # Filming a clip again is a run in the editor too.
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}))
+        self.assertEqual(self.game.keepers, [['in', str(self.repo), 'out'], ['in', str(self.repo), 'out']])
+
     def choose_game_ai(self, game):
         empty = {'ai': '', 'model': '', 'effort': ''}
         self.studio.set_settings({'ai': {'main': 'claude', 'model': '', 'effort': '',
@@ -234,6 +287,110 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(head(self.repo), self.start)
         self.assertIn('AION 실패한 시도', git(self.repo, 'stash', 'list'))
         self.assertEqual(record['stash'], 'stash@{0}')
+
+    def stopped_after_the_ai(self, plan=None):
+        """A scene the AI finished, whose test run never came back: Unity had a box open and answered nothing."""
+        self.game.plans = [plan or self.game.write('shrine.txt')]
+        self.game.test_results = [Invalid("'editor status' did not complete: 모달 대화상자가 열려 있습니다: Save Scene")]
+        self.run_job(self.service.start(self.pid, {}))
+        return self.scene('s1')
+
+    def test_a_kept_attempt_is_taken_up_again_without_the_ai(self):
+        record = self.stopped_after_the_ai()
+        self.assertEqual((record['status'], record['stash']), ('needs_check', 'stash@{0}'))
+        # What the AI said of its work is kept with the attempt: its demo is what the clip runs.
+        self.assertEqual((record['demoMenu'], record['model'], record['summary'], record['demoSeconds'] > 0),
+                         ('하이작/첫 결투/자동 시연/기둥', 'claude-opus-5-5', 'shrine.txt 추가', True))
+        self.assertFalse((self.repo / 'shrine.txt').exists())
+        # Taken up: no AI, the tests once, then the commit and the clip as after a build.
+        self.game.test_results = [PASS]
+        job = self.service.resume(self.pid, {'sceneId': 's1'})
+        self.assertEqual((job['kind'], job['resourceId']), ('production-resume', 'game'))
+        self.assertEqual(self.run_job(job)['result'], {'sceneId': 's1', 'status': 'preview'})
+        record = self.scene('s1')
+        self.assertEqual(len(self.game.prompts), 1)
+        self.assertEqual((record['status'], record['commit']), ('preview', head(self.repo)))
+        self.assertEqual(git(self.repo, 'log', '-1', '--format=%s'), 'AION 장면 1: 기둥')
+        self.assertTrue((self.repo / 'shrine.txt').is_file())
+        self.assertTrue(is_clean(self.repo))
+        self.assertEqual(git(self.repo, 'stash', 'list'), '')
+        self.assertEqual((record['error'], record['stash'], record['tests']), (None, None, {'passed': 14, 'failed': 0}))
+        self.assertEqual(record['clip']['demoMenu'], '하이작/첫 결투/자동 시연/기둥')
+        self.assertEqual(self.game.captures[0]['demoMenu'], '하이작/첫 결투/자동 시연/기둥')
+        self.assertEqual(self.game.keepers[-1], ['in', str(self.repo), 'out'])
+        # From here it is a scene like any other: accepted, and its change can be undone.
+        self.service.decide(self.pid, {'sceneId': 's1', 'decision': 'accept'})
+        self.assertEqual(self.scene('s1')['status'], 'done')
+
+    def test_a_kept_attempt_that_fails_its_tests_is_kept_again(self):
+        self.stopped_after_the_ai()
+        self.game.test_results = [FAIL]
+        done = self.run_job(self.service.resume(self.pid, {'sceneId': 's1'}))
+        self.assertEqual(done['result'], {'sceneId': 's1', 'status': 'needs_check'})
+        record = self.scene('s1')
+        self.assertEqual((record['status'], record['stash']), ('needs_check', 'stash@{0}'))
+        self.assertIn('이어서 확인했지만 테스트를 통과하지 못했어요', record['error'])
+        self.assertIn('PillarBlocks', record['error'])
+        self.assertTrue(is_clean(self.repo))
+        self.assertEqual(head(self.repo), self.start)
+        self.assertEqual(len(git(self.repo, 'stash', 'list').splitlines()), 1)
+        self.assertEqual(self.game.captures, [])
+        # Unity not answering again keeps it the same way, and it can be taken up once more.
+        self.game.test_results = [Invalid('유니티가 답하지 않아요'), PASS]
+        self.run_job(self.service.resume(self.pid, {'sceneId': 's1'}))
+        self.assertEqual((self.scene('s1')['status'], self.scene('s1')['error']), ('needs_check', '유니티가 답하지 않아요'))
+        self.run_job(self.service.resume(self.pid, {'sceneId': 's1'}))
+        self.assertEqual((self.scene('s1')['status'], self.scene('s1')['error']), ('preview', None))
+
+    def test_taking_up_is_refused_when_nothing_is_kept_or_the_game_moved_on(self):
+        with self.assertRaisesRegex(Invalid, '장면을 찾지 못했어요'):
+            self.service.resume(self.pid, {'sceneId': 's1'})
+        self.stopped_after_the_ai()
+        self.game.editor = False
+        with self.assertRaises(ToolClosed):
+            self.service.resume(self.pid, {'sceneId': 's1'})
+        self.game.editor = True
+        # The game changed after the attempt was kept: it may not fit any more.
+        (self.repo / 'other.txt').write_text('손으로 고침', encoding='utf-8')
+        with self.assertRaisesRegex(Invalid, '보관한 뒤에 게임이 바뀌어서'):
+            self.service.resume(self.pid, {'sceneId': 's1'})
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-q', '-m', '손으로 고침')
+        with self.assertRaisesRegex(Invalid, '보관한 뒤에 게임이 바뀌어서'):
+            self.service.resume(self.pid, {'sceneId': 's1'})
+        self.assertEqual(len(git(self.repo, 'stash', 'list').splitlines()), 1)
+        # A scene that stopped with nothing kept (the AI changed no file) has nothing to take up.
+        self.studio.store.mutate(self.pid, lambda project: project['production']['scenes']['s1'].update(stash=None))
+        with self.assertRaisesRegex(Invalid, '보관해 둔 시도가 있는 장면만'):
+            self.service.resume(self.pid, {'sceneId': 's1'})
+
+    def test_an_attempt_kept_before_demos_were_remembered_finds_its_demo_in_its_own_files(self):
+        def shrine():
+            (self.repo / 'Editor').mkdir()
+            # The menu's path is a constant here, as the AI often writes it.
+            (self.repo / 'Editor' / '신사 시연.cs').write_text(
+                '[MenuItem("Tools/정리")]\nstatic void Tidy() {}\npublic const string MenuPath = "딸깍/네온 신사";\n'
+                '[MenuItem(MenuPath)]\nstatic void Run() {}\n', encoding='utf-8')
+            (self.repo / 'Editor' / '글자.cs').write_text('string label = "딸깍/메뉴가 아닌 글자";', encoding='utf-8')
+            (self.repo / 'start.txt').write_text('[MenuItem("딸깍/코드가 아닌 파일")]', encoding='utf-8')
+            return {'ok': True, 'summary': '신사를 세웠어요', 'changed': True, 'demoMenu': '딸깍/네온 신사', 'model': 'm', 'turns': 1}
+        self.stopped_after_the_ai(shrine)
+
+        def older(project):
+            for key in ('demoMenu', 'stashNote', 'demoSeconds', 'model'):
+                project['production']['scenes']['s1'].pop(key)
+        self.studio.store.mutate(self.pid, older)
+        self.game.test_results = [PASS]
+        self.run_job(self.service.resume(self.pid, {'sceneId': 's1'}))
+        record = self.scene('s1')
+        self.assertEqual((record['status'], record['clip']['demoMenu']), ('preview', '딸깍/네온 신사'))
+        self.assertEqual(record['demoSeconds'], self.game.captures[0]['seconds'])
+        # A clip filmed without its demo (the record lost it) finds the demo in the scene's commit when filmed again.
+        self.studio.store.mutate(self.pid, lambda project: project['production']['scenes']['s1'].update(demoMenu=None))
+        self.run_job(self.service.reshoot(self.pid, {'sceneId': 's1', 'showUi': True}))
+        record = self.scene('s1')
+        self.assertEqual((record['demoMenu'], record['clip']['demoMenu'], self.game.captures[-1]['demoMenu']),
+                         ('딸깍/네온 신사',) * 3)
 
     def test_an_os_error_mid_attempt_still_stashes_and_needs_check(self):
         def broken():
@@ -622,13 +779,19 @@ class BuildFlowTest(unittest.TestCase):
         self.assertIn('없으면 `딸깍/` 아래에 새로 만든다.', game.prompts[0])
         self.assertIn('유니티 프로젝트는 저장소의 맨 위 폴더다.', game.prompts[0])
 
-    def test_dev_recording_needs_a_chosen_obs_scene(self):
+    def test_dev_recording_without_an_obs_scene_films_the_editor_window(self):
         # Real run 11/4: with no scene chosen, OBS recorded its current scene — another game on the user's screen.
+        # So without a chosen scene OBS is never asked: the editor's own window is filmed fast-forward instead.
         self.studio.settings['obsScene'] = ''
-        with self.assertRaises(Invalid) as caught:
-            self.service.start(self.pid, {})
-        self.assertIn('OBS 장면', str(caught.exception))
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
         self.assertEqual(self.game.obs.calls, [])
+        recording = self.scene('s1')['recording']
+        self.assertEqual(self.game.lapses, [recording['path']])
+        self.assertTrue(recording['lapse'])
+        self.assertTrue(Path(recording['path']).name.startswith('scene-1-dev-'))
+        self.assertEqual(self.scene('s1')['status'], 'preview')
 
     def test_dev_recording_needs_the_unity_window_open(self):
         # OBS records a minimized Unity window as black frames (seen on 11/4).
@@ -689,11 +852,12 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(self.game.pauses, [2])
         self.assertEqual(self.scene('s1')['status'], 'preview')
 
-    def test_missing_obs_scene_is_not_retried(self):
+    def test_missing_obs_scene_does_not_wait_for_obs(self):
         self.game.obs_up = True
         self.studio.settings['obsScene'] = ''
-        with self.assertRaisesRegex(Invalid, 'OBS 장면'):
-            self.service.start(self.pid, {})
+        self.game.plans = [self.game.write('pillar.txt')]
+        self.game.test_results = [PASS]
+        self.run_job(self.service.start(self.pid, {}))
         self.assertEqual(self.game.pauses, [])
 
     def test_obs_already_recording_is_left_alone(self):

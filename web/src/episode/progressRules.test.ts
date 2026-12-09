@@ -25,7 +25,7 @@ describe("progressRules", () => {
   });
 
   it("knows every AI wait and speaks Korean", () => {
-    for (const action of ["topic-suggest", "recipe-suggest", "episode-draft", "voice-tts", "footage-capture", "episode-render", "production-start", "production-reshoot"]) {
+    for (const action of ["topic-suggest", "recipe-suggest", "episode-draft", "voice-tts", "footage-capture", "episode-render", "production-start", "production-reshoot", "production-resume"]) {
       expect(EXPECTED[action].seconds).toBeGreaterThan(0);
     }
     expect(koreanMessage("Codex is working")).toBe("AI에게 요청을 보냈어요");
@@ -63,6 +63,9 @@ describe("progressRules", () => {
     expect(expectedFor("production-start", "unity").title).toBe("AI가 게임을 고치는 중이에요");
     expect(expectedFor("production-start").title).toBe("AI가 게임을 고치는 중이에요");
     expect(expectedFor("production-reshoot", "python").title).toBe(EXPECTED["production-reshoot"].title);
+    // Taking up a kept attempt is not the AI at work, and its time is its own (never a scene's measured time).
+    expect(expectedFor("production-resume", "unity", { typical: 900, low: 600, high: 1500 } as never))
+      .toEqual({ seconds: 240, label: "3~5분", title: "AI가 만든 것을 테스트하고 찍는 중이에요" });
   });
 
   it("tells each game kind its own scene time, measured in the 2026-12-06 runs (review 2)", () => {

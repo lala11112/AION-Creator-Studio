@@ -18,6 +18,8 @@ export const EXPECTED: Record<string, Expected> = {
   // A Unity scene, measured in the two real runs of 2026-12-06.
   "production-start": { seconds: 660, label: "장면마다 8~16분", title: "AI가 게임을 고치는 중이에요" },
   "production-reshoot": { seconds: 30, label: "20초 안팎", title: "장면 영상을 다시 찍는 중이에요" }, // one clip, as footage-capture
+  // The tests and the clip of an attempt that was kept; no AI runs (one real run, 2026-12-09).
+  "production-resume": { seconds: 240, label: "3~5분", title: "AI가 만든 것을 테스트하고 찍는 중이에요" },
 };
 /** A simple (Python) game's scene, measured the same night. */
 const PYTHON_SCENE: Expected = { seconds: 150, label: "장면마다 2~4분", title: "AI가 게임을 만드는 중이에요" };

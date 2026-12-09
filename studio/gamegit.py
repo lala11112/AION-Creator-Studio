@@ -49,6 +49,40 @@ def commit_all(repo, message):
     return head(repo)
 
 
+def restore_attempt(repo, message):
+    """Put the newest attempt kept under this message (stash_attempt) back onto a clean tree and take it off the
+    stash. Invalid when none is kept, or when it does not go on: what did go on is then kept again."""
+    kept = [line.split('\t', 1) for line in _git(repo, 'stash', 'list', '--format=%gd%x09%gs').stdout.splitlines()]
+    ref = next((one[0] for one in kept if len(one) == 2 and one[1].endswith(message)), None)
+    if not ref:
+        raise Invalid('보관해 둔 시도를 찾지 못했어요. [다시 시도]로 다시 만들어 주세요.')
+    if _git(repo, 'stash', 'pop', ref, check=False).returncode != 0:
+        _git(repo, 'stash', 'push', '-u', '-m', message + ' (얹다 만 것)', check=False)
+        raise Invalid('보관해 둔 시도를 지금 게임에 얹지 못했어요. [다시 시도]로 다시 만들어 주세요.')
+
+
+def changed_files(repo, commit=None):
+    """Paths, from the repository's top, that differ from the last commit: changed, new and untracked ones. With a
+    commit: the paths that commit changed."""
+    if commit:
+        return [path for path in _git(repo, 'diff', '--name-only', '-z', f'{commit}^', commit).stdout.split('\0') if path]
+    listed = _git(repo, '--no-optional-locks', 'status', '--porcelain', '-z', '-uall').stdout.split('\0')
+    paths, at = [], 0
+    while at < len(listed):
+        entry = listed[at]
+        if len(entry) > 3:
+            paths.append(entry[3:])
+            at += 1 if entry[0] in 'RC' else 0    # a renamed file's old name follows it
+        at += 1
+    return paths
+
+
+def committed_text(repo, path, commit='HEAD'):
+    """A file as a commit (the last one, unless named) has it; '' when the commit has no such file."""
+    done = _git(repo, 'show', f'{commit}:{path}', check=False)
+    return done.stdout if done.returncode == 0 else ''
+
+
 def config_fingerprint(repo):
     """What git would run on its own: .git/config (filters, fsmonitor, signing...) and the hooks folder.
 

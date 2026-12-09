@@ -18,6 +18,7 @@ from . import unity_drive
 from .store import CUT_CAMERAS, Invalid, atomic_json, now, uid
 
 SIZE = (1920, 1080)
+TALL_SIZE = (1080, 1920)   # the same demo filmed upright, for the Shorts (build._film)
 PACKAGE_JSON = Path('Packages') / 'com.haijak.aion-capture' / 'package.json'
 # A demo is a menu item under one of these, and nothing else is ever run for a capture. 하이작/ is the first game's;
 # 딸깍/ is what a project the app made is told to use (unity_project.py).
@@ -138,8 +139,9 @@ def submit_capture(game_path, request):
     if menu and not demo_menu_ok(menu):
         raise Invalid('자동 시연 메뉴는 하이작/ 또는 딸깍/ 아래 메뉴만 쓸 수 있어요.')
     Path(output).parent.mkdir(parents=True, exist_ok=True)
+    size = TALL_SIZE if tuple(request.get('size') or ()) == TALL_SIZE else SIZE
     return _post(game_path, {'id': uid(), 'kind': 'capture', 'scene': request.get('scene') or '', 'camera': request['camera'],
-                             'seconds': float(seconds), 'width': SIZE[0], 'height': SIZE[1], 'fps': FPS, 'output': output,
+                             'seconds': float(seconds), 'width': size[0], 'height': size[1], 'fps': FPS, 'output': output,
                              'demoMenu': menu, 'createdAt': now(), **({'hideUi': True} if request.get('hideUi') else {})})
 
 

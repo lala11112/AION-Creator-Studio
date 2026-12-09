@@ -108,10 +108,10 @@ export default function PublishCard({ context, job, latest, onMakeAgain }: {
             <Copy text={title} />
           </div>
         ))}
-        <strong>설명과 태그</strong>
+        <strong>설명과 태그{latest?.chapters?.length ? <small className="ep-muted"> 유튜브 챕터도 같이 들어 있어요</small> : null}</strong>
         <div className="ep-publish-line">
-          <span className="ep-publish-desc">{descriptionText(words)}</span>
-          <Copy text={descriptionText(words)} />
+          <span className="ep-publish-desc">{descriptionText(words, latest?.chapters)}</span>
+          <Copy text={descriptionText(words, latest?.chapters)} />
         </div>
         <div className="ep-links">
           <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("episode-publish")}>

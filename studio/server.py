@@ -13,7 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from . import ai_router, manual, setup_tools, toolopen, unity_cli
+from . import ai_router, manual, setup_tools, toolopen, unity_cli, unitypackage
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -36,6 +36,7 @@ from .publish import PublishService
 from .footage import FootageService
 from .home import HomeService
 from .materials import MaterialsService
+from .models3d import Models3D
 from .production import CREATOR
 from .series_store import SeriesStore
 from .voice import VoiceService
@@ -52,7 +53,7 @@ CONTENT_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; c
 
 
 # The YouTube finish of an episode video (assemble.py): all on unless switched off.
-FINISH_FLAGS = ('videoFinish', 'videoBgm', 'videoHook', 'videoShorts')
+FINISH_FLAGS = ('videoFinish', 'videoBgm', 'videoHook', 'videoShorts', 'videoLongform')
 
 
 class Studio:
@@ -87,6 +88,8 @@ class Studio:
         self.voice = VoiceService(self)
         self.lines = LineService(self)
         self.tts = TtsService(self)
+        self.models3d = Models3D(self)
+        self.models3d.recover()   # a model the closed app was making can be made again or removed
         self.footage = FootageService(self)
         self.materials = MaterialsService(self)
         self.assembly = EpisodeAssembler(self)
@@ -724,6 +727,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if method == 'POST' and len(parts) == 4 and parts[3] == 'play':
                     # Opens a window: only on a press (a Python series' [▶ 해보기] / [▶ 직접 해보기]).
                     return self.json(app.home.play(parts[2], self.data()))
+                if len(parts) >= 4 and parts[3] == 'models':
+                    # The series' 3D models (models3d.py). Only [만들기] spends money, and only the amount it was shown.
+                    series_id = identifier(parts[2])
+                    if method == 'GET' and len(parts) == 4:
+                        return self.json(app.models3d.listing(series_id))
+                    if method == 'POST' and len(parts) == 4:
+                        return self.json(app.models3d.add(series_id, self.data()))
+                    if method == 'POST' and len(parts) == 5 and parts[4] == 'import':
+                        return self.json(app.models3d.import_files(series_id, self.data()))
+                    if method == 'PUT' and len(parts) == 5:
+                        return self.json(app.models3d.update(series_id, identifier(parts[4]), self.data()))
+                    if len(parts) == 6:
+                        model_id = identifier(parts[4])
+                        if method == 'GET' and parts[5] == 'image':
+                            return self.file(app.models3d.concept_path(series_id, model_id))
+                        if method == 'POST' and parts[5] == 'make':
+                            return self.json(app.models3d.make(series_id, model_id, self.data()), 202)
+                        if method == 'POST' and parts[5] == 'release':
+                            self.data()
+                            return self.json(app.models3d.release(series_id, model_id))
+                        if method == 'POST' and parts[5] == 'remove':
+                            self.data()
+                            return self.json(app.models3d.remove(series_id, model_id))
+            if method == 'GET' and parts == ['api', 'asset-packs']:
+                # The Asset Store packages Unity already downloaded to this PC. Reads file names only.
+                folder = unitypackage.store_folder()
+                return self.json({'packs': unitypackage.cached(folder), 'folder': str(folder or '')})
             if method == 'GET' and parts == ['api', 'fonts']:
                 return self.json({'fonts':font_catalog()})
             if method == 'GET' and parts == ['api', 'connections']:
@@ -883,6 +913,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json(app.build.decide(pid, data))
                     if action == 'production-reshoot':
                         return self.json({'job': app.build.reshoot(pid, data)}, 202)
+                    if action == 'production-resume':
+                        return self.json({'job': app.build.resume(pid, data)}, 202)
                     if action == 'tool-open':
                         # Only which program: the engine finds this game's editor or OBS itself, never a given path.
                         return self.json(app.toolopen.open(pid, data.get('tool'), self.server.tool_starter))

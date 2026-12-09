@@ -11,10 +11,11 @@ script they were written for), 'asked': fingerprint (the script the AI was last 
 """
 import hashlib
 import json
+import subprocess
 import unicodedata
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageStat
 
 from . import ai_router, bgm_library
 from .ai import AIError
@@ -39,6 +40,13 @@ FIELDS = ('"hook": the words shown big over the first two seconds of the video, 
           '"description": 2 sentences, at most 150 characters, saying what was built. "tags": 3-5 search words without '
           '"#". Promise only what the scenes show: no invented numbers, reactions or results. ')
 THUMB_SIZE = (1280, 720)
+# The thumbnail's words lie over its lower left, and a game's camera keeps what matters in the middle of the frame:
+# the frame is drawn larger, its middle to the right of the words, and is chosen by what then stays clear of them.
+THUMB_ZOOM, THUMB_MIDDLE = 1.4, .7
+SHOW = (160, 90)        # the size a frame is judged at for the thumbnail
+SHOW_PART = (.29, .14, .71, .86)   # the part of the frame that ends up beside the words (left, top, right, bottom)
+SHOW_FRAMES = 24        # how many frames of the result are looked at
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 NAVY, YELLOW, WHITE = (27, 27, 58), (255, 216, 77), (255, 255, 255)
 
 
@@ -191,14 +199,48 @@ def _font(size):
     return ImageFont.truetype(str(BUNDLED / 'Pretendard-Black.ttf'), size)
 
 
+def showiness(picture):
+    """How well a frame would carry a thumbnail (higher is better): the colour and the detail in the part the words
+    leave free. A dark frame, a white flash and a smear of movement all come out low."""
+    part = picture.convert('RGB').resize(SHOW).crop((round(SHOW[0] * SHOW_PART[0]), round(SHOW[1] * SHOW_PART[1]),
+                                                     round(SHOW[0] * SHOW_PART[2]), round(SHOW[1] * SHOW_PART[3])))
+    _, strong, bright = part.convert('HSV').split()
+    colour = ImageStat.Stat(ImageChops.multiply(strong, bright)).mean[0] / 255
+    edges = part.convert('L').filter(ImageFilter.FIND_EDGES)
+    detail = ImageStat.Stat(edges.crop((1, 1, edges.width - 1, edges.height - 1))).mean[0] / 255
+    return colour + 2 * detail
+
+
+def showiest(path, start, length, ffmpeg='ffmpeg'):
+    """The second of a video, within `length` seconds from `start`, whose frame would carry a thumbnail best. None
+    when it cannot be told: the thumbnail then keeps the moment it had."""
+    if length <= 0:
+        return None
+    try:
+        done = subprocess.run(
+            [str(ffmpeg), '-v', 'error', '-ss', f'{max(0, start):.3f}', '-t', f'{length:.3f}', '-i', str(path), '-an', '-vf',
+             f'fps={SHOW_FRAMES / length:.4f},scale={SHOW[0]}:{SHOW[1]}', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'],
+            capture_output=True, timeout=120, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    size = SHOW[0] * SHOW[1] * 3
+    frames = [done.stdout[at:at + size] for at in range(0, len(done.stdout) - size + 1, size)]
+    if done.returncode != 0 or not frames:
+        return None
+    scores = [showiness(Image.frombytes('RGB', SHOW, frame)) for frame in frames]
+    return start + scores.index(max(scores)) * length / SHOW_FRAMES
+
+
 def draw_thumbnail(frame, words, chip, target):
-    """A 1280 x 720 JPEG: the frame filling it, darker where the words go, the words big at the lower left (first line
-    yellow, tilted a little), and `chip` (like "3편") in a yellow label at the top left; '' for no label."""
+    """A 1280 x 720 JPEG: the frame filling it and a little larger, its middle to the right of the words, darker where
+    the words go, the words big at the lower left (first line yellow, tilted a little), and `chip` (like "3편") in a
+    yellow label at the top left; '' for no label."""
     width, height = THUMB_SIZE
     image = Image.open(frame).convert('RGB')
-    scale = max(width / image.width, height / image.height)
+    scale = max(width / image.width, height / image.height) * THUMB_ZOOM
     image = image.resize((max(width, round(image.width * scale)), max(height, round(image.height * scale))), Image.LANCZOS)
-    left, top = (image.width - width) // 2, (image.height - height) // 2
+    left = max(0, min(image.width - width, round(image.width / 2 - width * THUMB_MIDDLE)))
+    top = (image.height - height) // 2
     image = ImageEnhance.Contrast(ImageEnhance.Color(image.crop((left, top, left + width, top + height))).enhance(1.25)).enhance(1.08)
     # Darker towards the lower left, so the words read on any picture.
     ramp = Image.new('L', (256, 1))

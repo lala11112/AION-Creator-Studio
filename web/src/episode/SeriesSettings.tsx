@@ -2,19 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Series, SeriesOverview } from "./episodeTypes";
 import Dialog from "./ui/Dialog";
+import GameKit from "./GameKit";
+import { kitOf, kitSaveBody, type KitFields } from "./gameKitRules";
 import { KIND_LABELS, PYTHON_LINE, gameKindOf, seriesSaveBody, type GameKind } from "./seriesRules";
 import Disclosure from "./ui/Disclosure";
 
 type Fields = Pick<Series, "name" | "description" | "creatorName" | "materialsPath" | "styleDocPath" | "mediaRoot" | "gameProjectPath" | "obsScene">;
 
 /** Settings of one series. What most people need comes first (name, what it is about, the materials folder);
- *  the speaker name, style guide, media folder and game connection wait in a fold. A new series is made in
- *  SetupWizard, one question at a time. */
+ *  the speaker name, style guide, media folder and game connection wait in a fold, and under a Unity game what the
+ *  series brings into it (GameKit). A new series is made in SetupWizard, one question at a time. */
 export default function SeriesSettings({ series, onClose, onSaved }: {
   series: Series; onClose: () => void; onSaved: (overview: SeriesOverview) => void;
 }) {
   const [fields, setFields] = useState<Fields>({ ...series });
   const [kind, setKind] = useState<GameKind>(gameKindOf(series));
+  // The filming switch and the chosen Asset Store packages (GameKit); the series' 3D models are saved as they change.
+  const [kit, setKit] = useState<KitFields>(() => kitOf(series));
   const gameOpen = kind !== "";
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -36,7 +40,7 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
     setSaving(true);
     setError("");
     try {
-      onSaved(await api<SeriesOverview>(`/api/series/${encodeURIComponent(series.id)}`, "PUT", seriesSaveBody(fields, kind)));
+      onSaved(await api<SeriesOverview>(`/api/series/${encodeURIComponent(series.id)}`, "PUT", { ...seriesSaveBody(fields, kind), ...kitSaveBody(kind, kit) }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -94,8 +98,9 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
             <label className="ep-field">
               개발 과정 녹화용 OBS 장면
               <input value={fields.obsScene} maxLength={120} placeholder="AION 개발 녹화" onChange={set("obsScene")} />
-              <small>AI가 게임을 고칠 때 이 장면으로 바꿔 녹화해요. 개발 과정 컷이 있으면 꼭 정해야 해요.</small>
+              <small>AI가 게임을 고칠 때 이 장면으로 바꿔 녹화해요. 비워 두면 OBS 없이 유니티 창만 빨리 감기로 찍어요.</small>
             </label>
+            <GameKit seriesId={series.id} kit={kit} onChange={setKit} />
           </>
         )}
       </Disclosure>

@@ -195,6 +195,31 @@ button.ep-chip:hover:not(:disabled) { transform: translateY(-2px); }
 .ep-warnlist span { flex: 1; }
 .ep-warnlist .ep-link { flex: none; }
 .ep-voices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+/* 게임 재료 in a Unity series' settings: the filming switch, the packages Unity downloaded as a checklist, and the
+   series' 3D models as cards (picture, what it is, where it stands, its buttons) over the forms that add one. */
+.ep-kit, .ep-kit-part { display: grid; gap: 12px; }
+.ep-kit-part { padding-top: 14px; border-top: 1.5px dashed var(--hair); }
+.ep-kit h4 { margin: 0; font-size: 14.5px; font-weight: 900; }
+.ep-kit .ep-warn { font-weight: 700; color: var(--check-ink); }
+.ep-kit-packs { display: grid; gap: 10px; max-height: 216px; overflow-y: auto; padding: 12px 14px; border: 1.5px solid var(--hair); border-radius: 14px; background: var(--soft); }
+.ep-kit-note { padding: 10px 14px; border: 2px dashed var(--ink); border-radius: 14px; background: #fff; font-weight: 700; line-height: 1.5; word-break: keep-all; }
+.ep-kit-models { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ep-model { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 16px; background: #fff; }
+.ep-model.ready { background: var(--mint-soft); }
+.ep-model.working { background: var(--violet-soft); box-shadow: var(--shadow-sm); }
+.ep-model-pic { display: grid; place-items: center; width: 72px; height: 72px; border: 2px solid var(--ink); border-radius: 12px; background: var(--soft); object-fit: cover; font-size: 30px; }
+.ep-model-body { display: grid; gap: 6px; min-width: 0; }
+.ep-model-body strong { font-weight: 900; overflow-wrap: anywhere; }
+.ep-model-body small { font-weight: 600; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.ep-model-body .ep-chip { font-size: 12.5px; }
+.ep-model-body .ep-btn { padding: 8px 14px; font-size: 14px; }
+.ep-model-run { display: grid; gap: 6px; font-weight: 700; }
+.ep-kit-quote { flex: 1; min-width: 200px; font-weight: 700; line-height: 1.5; word-break: keep-all; }
+.ep-kit-quote small { font-weight: 600; color: var(--muted); }
+.ep-kit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.ep-kit-form .wide { grid-column: 1 / -1; }
+.ep-kit-moves { display: flex; flex-wrap: wrap; gap: 6px; }
+.ep-kit-start { justify-self: start; }
 
 /* ---------- Mascot ---------- */
 .ep-mascot { flex: none; max-width: none; user-select: none; filter: drop-shadow(3px 4px 0 rgba(43, 37, 64, .2)); animation: ep-pop .5s var(--spring) both, ep-bob 2.6s ease-in-out .5s infinite; }

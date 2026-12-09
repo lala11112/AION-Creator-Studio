@@ -6,7 +6,8 @@ import type { EpisodeContext } from "./EpisodeApp";
 import type { EpisodeProject, FootageCut, Production, VoiceLine } from "./episodeTypes";
 import JobProgress, { type JobView } from "./JobProgress";
 import {
-  TRY_LABEL, type ToolId, acceptLabel, boardState, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild, noticeParts, objectParticle,
+  RESUME_HINT, RESUME_LABEL, TRY_LABEL, type ToolId, acceptLabel, boardState, canResume, checkPrimary, doneNotice, isLastScene, jobScene, needsBuild,
+  noticeParts, objectParticle,
   readinessProblems, recordOf, reshootChoice, rowNeedsSettings, rowTool, sceneDetails, sceneLinks, sceneListHint, showsReshootLink,
   startLabel, statusLabel, statusOf, stoppedText, toolIsReady, toolOfCode, toolOpenLabel, toolOpeningText, toolReadyText, uiNotice,
   undoLabel,
@@ -30,6 +31,8 @@ const TOOL_POLL_TICKS = 75;
 /** The job (and the request) that films a scene clip again; every other job on this screen is the AI at work. */
 const FILMING = "production-reshoot";
 const FILMING_NOTE = `${expectedFor(FILMING).title} · 보통 ${expectedFor(FILMING).label} 걸려요`;
+/** The job that takes up a stopped scene's kept attempt: the tests and the clip, without the AI. */
+const RESUMING = "production-resume";
 const fileName = (path: string) => path.split(/[\\/]/).pop();
 
 /** Production. A game series shows one state at a time with one dark button: waiting, the AI at work, a scene clip
@@ -172,6 +175,24 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
       setBusy(false);
     }
   }
+  /** Take up a stopped scene whose attempt was kept: no AI runs, the app tests, commits and films what is there. */
+  async function resume(sceneId: string) {
+    setBusy(true);
+    setError("");
+    setTool(null);
+    setToolNote("");
+    try {
+      const { job: started } = await api<{ job: Job }>(path(RESUMING), "POST", { sceneId });
+      setJob({ id: started.id, view: { action: RESUMING, fraction: 0, message: started.message ?? "", startedAt: Date.now(), status: started.status } });
+      follow(started.id, RESUMING);
+    } catch (e) {
+      setError((e as Error).message);
+      const closed = toolOfCode((e as ApiError).code);
+      if (closed) setTool({ id: closed, phase: "closed" });
+    } finally {
+      setBusy(false);
+    }
+  }
   /** Ask the engine to open Unity (this game's editor) or OBS. Only this press opens it; the engine picks what. */
   async function openTool(id: ToolId) {
     setError("");
@@ -278,8 +299,8 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
   return (
     <main className="ep-page narrow">
       {board.state === "running" && job && (
-        <StepHero compact mood="filming" say="AI가 만드는 동안 저는 전부 찍고 있어요!"
-          title={<>AI가 장면 {board.number}{objectParticle(board.number ?? 1)} 만들고 있어요 <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
+        <StepHero compact mood="filming" say={job.view.action === RESUMING ? "AI가 만들어 둔 걸 테스트하고 찍을게요!" : "AI가 만드는 동안 저는 전부 찍고 있어요!"}
+          title={<>{job.view.action === RESUMING ? `장면 ${board.number}${objectParticle(board.number ?? 1)} 이어서 확인하고 있어요` : `AI가 장면 ${board.number}${objectParticle(board.number ?? 1)} 만들고 있어요`} <span className="ep-chip quiet">{board.position} / {board.total}</span></>}>
           <JobProgress job={job.view} kind={python ? "python" : "unity"} sceneTime={production.sceneTime} />
           {!python && <p className="ep-muted">유니티는 잠시 만지지 말아 주세요</p>}
           <button className="ep-link" onClick={stop}>■ 멈추기</button>
@@ -349,7 +370,9 @@ export default function BoardStep({ context }: { context: EpisodeContext }) {
               {python ? "다시 만들기" : "다시 시도"} <Arrow />
             </button>
           </div>
+          {canResume(python ? "python" : "unity", record) && <p className="ep-muted">{RESUME_HINT}</p>}
           <div className="ep-links">
+            {canResume(python ? "python" : "unity", record) && <button className="ep-link" disabled={busy} onClick={() => resume(scene.id)}>{RESUME_LABEL}</button>}
             <button className="ep-link" disabled={busy} onClick={() => decide(scene.id, "revert")}>이 장면 건너뛰기</button>
           </div>
         </StepHero>

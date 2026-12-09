@@ -117,9 +117,44 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(caption_chunks('가' * 40, 24), ['가' * 40])  # a single word is never cut
 
     def test_every_switch_is_on_until_it_is_switched_off(self):
-        self.assertEqual(finish_switches({}), {'on': True, 'bgm': True, 'hook': True, 'shorts': True})
-        self.assertEqual(finish_switches({'videoHook': False}), {'on': True, 'bgm': True, 'hook': False, 'shorts': True})
-        self.assertEqual(finish_switches({'videoFinish': False}), {'on': False, 'bgm': False, 'hook': False, 'shorts': False})
+        self.assertEqual(finish_switches({}), {'on': True, 'bgm': True, 'hook': True, 'shorts': True, 'long': True})
+        self.assertEqual(finish_switches({'videoHook': False}), {'on': True, 'bgm': True, 'hook': False, 'shorts': True, 'long': True})
+        self.assertEqual(finish_switches({'videoFinish': False}), {'on': False, 'bgm': False, 'hook': False, 'shorts': False, 'long': False})
+
+    def test_the_thumbnail_frame_is_the_one_that_shows_most_beside_the_words(self):
+        def frame(paint):
+            picture = Image.new('RGB', (640, 360), (8, 8, 20))
+            paint(picture)
+            return picture
+
+        def figure(left):
+            def paint(picture):
+                for step in range(6):   # a striped, coloured figure
+                    picture.paste((240, 60, 90) if step % 2 else (60, 220, 240), (left + step * 20, 90, left + step * 20 + 20, 300))
+            return paint
+
+        dark = frame(lambda picture: None)
+        flash = frame(lambda picture: picture.paste((250, 250, 250), (0, 0, 640, 360)))
+        middle, corner = frame(figure(260)), frame(figure(0))
+        # A figure in the middle of the frame (it ends up beside the words) beats a dark frame, a white flash and
+        # the same figure at the far left, which the words would cover.
+        self.assertGreater(publish.showiness(middle), max(publish.showiness(dark), publish.showiness(flash), publish.showiness(corner)))
+        with tempfile.TemporaryDirectory() as folder:
+            film = Path(folder) / 'film.mp4'
+            subprocess.run([str(FFMPEG), '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=10:d=2', '-f', 'lavfi', '-i',
+                            'testsrc2=s=320x180:r=10:d=2', '-filter_complex', '[0:v][1:v]concat=n=2:v=1[v]', '-map', '[v]',
+                            '-pix_fmt', 'yuv420p', str(film)], check=True)
+            # Two dark seconds, then two of a colourful picture: the frame is taken from the second half.
+            self.assertGreaterEqual(publish.showiest(film, 0, 4, FFMPEG), 2)
+            self.assertIsNone(publish.showiest(Path(folder) / 'gone.mp4', 0, 4, FFMPEG))
+            self.assertIsNone(publish.showiest(film, 0, 0, FFMPEG))
+            # The middle of the frame is drawn to the right of the words, larger: a figure there stays in view.
+            shot = Path(folder) / 'shot.png'
+            middle.save(shot)
+            with Image.open(publish.draw_thumbnail(shot, '2단 점프', '3편', Path(folder) / 'drawn.jpg')) as drawn:
+                reds = sum(1 for x in range(820, 1280, 8) for y in range(0, 720, 8)
+                           if drawn.getpixel((x, y))[0] > 180 and drawn.getpixel((x, y))[2] < 150)
+                self.assertGreater(reds, 20)
 
     def test_the_thumbnail_is_a_youtube_sized_picture_with_the_words(self):
         with tempfile.TemporaryDirectory() as folder:
