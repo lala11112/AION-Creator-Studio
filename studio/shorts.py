@@ -20,6 +20,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .fonts import BUNDLED
+from .media import X264, h264_args, software_again
 
 W, H, FPS, DRAWN_FPS = 1080, 1920, 60, 30
 INK, PAPER, VIOLET, SUN, PINK, MINT, NIGHT, WHITE = '#2b2540', '#fff8f1', '#6a58ea', '#ffd84d', '#ff7eb6', '#5fe0b7', '#17122b', '#ffffff'
@@ -706,8 +707,14 @@ def _run(command, cwd, cancel=None, stdin=None):
     return done
 
 
-def make(plan, target, work, ffmpeg='ffmpeg', probe=None, progress=None, cancel=None):
-    """Make the Shorts file at `target`. probe(path) → seconds. Returns {'duration', 'parts'}."""
+def make(plan, target, work, ffmpeg='ffmpeg', probe=None, progress=None, cancel=None, encoder=X264):
+    """Make the Shorts file at `target`. probe(path) → seconds. Returns {'duration', 'parts'}. encoder:
+    media.h264_encoder's choice; the parts are joined by copying, so when NVENC fails anywhere the Shorts is made again
+    with libx264 from the start."""
+    return software_again(lambda chosen: _make(plan, target, work, ffmpeg, probe, progress, cancel, chosen), encoder, cancel)
+
+
+def _make(plan, target, work, ffmpeg, probe, progress, cancel, encoder):
     work = Path(work) / 'shorts'
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
@@ -730,7 +737,7 @@ def make(plan, target, work, ffmpeg='ffmpeg', probe=None, progress=None, cancel=
         inputs, graph = footage_command(part, plan, lengths)
         name = f'part-{index:02d}.mp4'
         _run([ffmpeg, '-v', 'error', '-y', *inputs, '-filter_complex', graph, '-map', '[v]', '-an', '-t', f'{part["length"]:.3f}',
-              '-r', str(FPS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-pix_fmt', 'yuv420p', name], work, cancel)
+              '-r', str(FPS), *h264_args(encoder, 14), '-pix_fmt', 'yuv420p', name], work, cancel)
         listing.append(f"file '{name}'")
         progress(.45 * (index + 1) / len(parts))
     (work / 'parts.txt').write_text('\n'.join(listing), encoding='utf-8')
@@ -749,7 +756,7 @@ def make(plan, target, work, ffmpeg='ffmpeg', probe=None, progress=None, cancel=
     process = subprocess.Popen(
         [ffmpeg, '-v', 'error', '-y', '-i', 'footage.mp4', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', f'{W}x{H}', '-r', str(DRAWN_FPS),
          '-i', '-', '-i', 'sound.wav', '-filter_complex', '[0:v][1:v]overlay=0:0:format=auto:eof_action=repeat[v]', '-map', '[v]',
-         '-map', '2:a', '-t', f'{total:.3f}', '-r', str(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p',
+         '-map', '2:a', '-t', f'{total:.3f}', '-r', str(FPS), *h264_args(encoder, 17, 'medium'), '-pix_fmt', 'yuv420p',
          '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(target)],
         cwd=str(work), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, creationflags=NO_WINDOW)
     try:
@@ -763,8 +770,13 @@ def make(plan, target, work, ffmpeg='ffmpeg', probe=None, progress=None, cancel=
         process.wait(timeout=900)
     except BaseException:
         process.kill()
+        process.wait()  # let go of the files before a second try clears the folder
         raise
     finally:
+        try:
+            process.stdin.close()
+        except OSError:  # ffmpeg is gone: the frames still in the pipe have nowhere to go
+            pass
         log.close()
     if process.returncode != 0:
         raise RuntimeError('쇼츠 영상 조립에 실패했어요: ' + (work / 'mux.log').read_text('utf-8', 'replace').strip()[-400:])

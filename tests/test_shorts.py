@@ -5,10 +5,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
 from studio import shorts, winshot
+from studio.media import NVENC, X264
 
 FFMPEG = shutil.which('ffmpeg')
 
@@ -176,6 +178,36 @@ class MakeTest(unittest.TestCase):
             self.assertIn('audio', streams)
             self.assertAlmostEqual(probe(folder / 'out' / 'shorts.mp4'), result['duration'], delta=.2)
             self.assertEqual(seen[-1], 1)
+
+    def test_nvenc_failing_at_the_last_step_makes_the_shorts_again_with_libx264(self):
+        # The parts are joined by copying, so a second try makes every part again with the one encoder.
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            made = plan(folder, scenes=2)
+            for scene in made['scenes']:
+                subprocess.run([FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=270x480:r=30:d=9', '-c:v', 'libx264',
+                                '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', scene['tall']], check=True)
+            subprocess.run([FFMPEG, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=320x180:r=30:d=6', '-c:v', 'libx264',
+                            '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', str(folder / 'dev.mp4')], check=True)
+
+            def probe(path):
+                out = subprocess.run([shutil.which('ffprobe'), '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+                                      str(path)], capture_output=True, text=True, check=True)
+                return float(out.stdout.strip())
+            real, asked = shorts.h264_args, []
+
+            def h264_args(encoder, crf, speed='veryfast'):
+                asked.append((encoder, crf))
+                if encoder == NVENC:  # the parts come out (as libx264 would make them), the finished Shorts does not
+                    return ['-c:v', 'no_such_encoder'] if crf == 17 else real(X264, crf, 'ultrafast')
+                return real(encoder, crf, speed)
+            with mock.patch.object(shorts, 'h264_args', h264_args):
+                result = shorts.make(made, folder / 'out' / 'shorts.mp4', folder / 'work', FFMPEG, probe, None, threading.Event(),
+                                     NVENC)
+            parts = len(result['parts'])
+            self.assertEqual(asked, [(NVENC, 14)] * parts + [(NVENC, 17)] + [(X264, 14)] * parts + [(X264, 17)])
+            self.assertAlmostEqual(probe(folder / 'out' / 'shorts.mp4'), result['duration'], delta=.2)
+            self.assertIn(b'x264 - core', (folder / 'out' / 'shorts.mp4').read_bytes())
 
 
 class WindowLapseTest(unittest.TestCase):

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 
 
@@ -244,6 +245,40 @@ def _write_ass(path, scenes, style, width, height, layout=None):
         handle.write(text)
 
 
+NVENC, X264 = "h264_nvenc", "libx264"
+# NVENC's fast p2 preset: a 3:40 episode (video, Shorts and thumbnail) rendered in 96 s where libx264 took 134-139 s,
+# on a Ryzen 7 9700X with an RTX 4080 SUPER (FFmpeg 9.0.2, 2026-12-10). The slower presets make smaller files but win
+# less (p4: 111 s), and p5 was slower than libx264 veryfast itself.
+NVENC_PRESET = "p2"
+# Each libx264 setting the app encodes with (CRF, preset) → the largest p2 constant quality that still scored at least
+# libx264's VMAF and PSNR on every sample of the app's own pictures: Unity game footage, the editor's fast-forward
+# film, a drawn card and the 60 fps Shorts. NVENC's scale is not CRF's, and for a picture that is never worse its files
+# come out larger: that episode's video by 25 %, its Shorts by 80 %.
+NVENC_CQ = {(14, "veryfast"): 20, (16, "veryfast"): 22, (17, "medium"): 21, (20, "veryfast"): 25, (23, "veryfast"): 29}
+
+
+def h264_args(encoder, crf, speed="veryfast"):
+    """FFmpeg's H.264 video settings at about libx264's `crf` and `speed`: libx264 itself, or NVENC at the constant
+    quality measured to match it."""
+    if encoder == NVENC:
+        # No bitrate target (-b:v 0): the quality alone decides, whatever an FFmpeg version's default bitrate is.
+        return ["-c:v", NVENC, "-preset", NVENC_PRESET, "-tune", "hq", "-rc", "vbr", "-cq", str(NVENC_CQ[crf, speed]),
+                "-b:v", "0"]
+    return ["-c:v", X264, "-preset", speed, "-crf", str(crf)]
+
+
+def software_again(make, encoder, cancel=None):
+    """make(encoder), and when NVENC fails at it, make(libx264) once more: the graphics card may make a render faster,
+    never fail it. A file put together from parts (concat -c copy) must have every part from one encoder, so make()
+    is the whole of such a file."""
+    try:
+        return make(encoder)
+    except (RuntimeError, OSError):
+        if encoder != NVENC or (cancel is not None and cancel.is_set()):
+            raise
+        return make(X264)
+
+
 class MediaEngine:
     def __init__(self, ffmpeg=None, ffprobe=None, config_path=None):
         self.config = {}
@@ -257,6 +292,7 @@ class MediaEngine:
         self.ffmpeg = str(ffmpeg or self.config.get("ffmpeg") or shutil.which("ffmpeg") or r"C:\ffmpeg\bin\ffmpeg.exe")
         self.ffprobe = str(ffprobe or self.config.get("ffprobe") or shutil.which("ffprobe") or r"C:\ffmpeg\bin\ffprobe.exe")
         self._encoder = None
+        self._encoder_lock = threading.Lock()
 
     def _run(self, args, *, cwd=None, cancel=None, progress=None, duration=None, progress_range=(0, 1), report_path=None):
         _cancelled(cancel)
@@ -351,18 +387,22 @@ class MediaEngine:
         found = re.findall(r"\bI:\s+(-?\d+(?:\.\d+)?) LUFS", done.stderr or "")
         return float(found[-1]) if done.returncode == 0 and found else None
 
-    def _video_encoder(self, cancel=None):
-        if self._encoder is None:
-            # Listing encoders alone does not establish that a working GPU exists.
-            try:
-                self._run([self.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=0.1",
-                           "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"], cancel=cancel)
-                self._encoder = "h264_nvenc"
-            except RuntimeError:
-                _cancelled(cancel)
-                self._encoder = "libx264"
-        return (["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if self._encoder == "h264_nvenc"
-                else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
+    def h264_encoder(self, cancel=None):
+        """NVENC when this PC's FFmpeg can encode on an NVIDIA graphics card, else libx264. Found once per engine (one
+        real frame through NVENC: listing encoders alone does not establish that a working GPU exists) and kept for
+        every render after it; parallel jobs wait for the one look."""
+        with self._encoder_lock:
+            if self._encoder is None:
+                # NVENC refuses pictures under about 145 x 49, so the test frame is well over that (a 64 x 64 frame
+                # failed on an RTX 4080 SUPER and kept every render on the processor).
+                try:
+                    self._run([self.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.1",
+                               "-frames:v", "1", "-c:v", NVENC, "-f", "null", "-"], cancel=cancel)
+                    self._encoder = NVENC
+                except RuntimeError:
+                    _cancelled(cancel)
+                    self._encoder = X264
+            return self._encoder
 
     def preview(self, path: Path, output_dir: Path, progress=None, cancel=None) -> dict:
         """Create a browser proxy from the actual source picture, never from a scene.
@@ -370,6 +410,10 @@ class MediaEngine:
         The first audio stream is retained when available. Proxies have no captions,
         narration substitution, timeline edits, or relationship to render readiness.
         """
+        return software_again(lambda encoder: self._preview(path, output_dir, progress, cancel, encoder),
+                              self.h264_encoder(cancel), cancel)
+
+    def _preview(self, path, output_dir, progress, cancel, encoder):
         _cancelled(cancel)
         source = Path(path).resolve()
         if progress:
@@ -387,13 +431,12 @@ class MediaEngine:
         work.mkdir()
         partial, final = work / "preview.partial.mp4", work / "preview.mp4"
         try:
-            encoder = self._video_encoder(cancel)
             # Dynamic iw/ih refer to the source after FFmpeg's automatic rotation.
             # This fits inside 1280x720 without enlarging smaller sources.
             filters = ("scale=w='min(1280,iw)':h='min(720,ih)':"
                        f"force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps={fps}")
             command = [self.ffmpeg, "-v", "error", "-n", "-i", source, "-map", "0:v:0",
-                       "-vf", filters, *encoder, "-pix_fmt", "yuv420p"]
+                       "-vf", filters, *h264_args(encoder, 20), "-pix_fmt", "yuv420p"]
             if info["audioStreams"]:
                 command += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
             else:
@@ -421,7 +464,7 @@ class MediaEngine:
             partial.rename(final)
             result = {"path": str(final), "duration": encoded["duration"],
                       "validation": {"fullDecode": "passed", "inputHashesPreserved": True},
-                      "sourceSha256": source_hash, "sha256": _sha(final), "encoder": self._encoder,
+                      "sourceSha256": source_hash, "sha256": _sha(final), "encoder": encoder,
                       "width": encoded["width"], "height": encoded["height"], "frameRate": encoded["frameRate"],
                       "metadataPath": str(work / "preview.json")}
             with (work / "preview.json").open("x", encoding="utf-8") as handle:
@@ -433,9 +476,15 @@ class MediaEngine:
         except BaseException:
             partial.unlink(missing_ok=True)
             final.unlink(missing_ok=True)
+            if encoder == NVENC:  # made again with libx264 (or cancelled): nothing of this try is kept
+                shutil.rmtree(work, ignore_errors=True)
             raise
 
     def render(self, project: dict, resolve_asset, output_dir: Path, progress=None, cancel=None) -> dict:
+        return software_again(lambda encoder: self._render(project, resolve_asset, output_dir, progress, cancel, encoder),
+                              self.h264_encoder(cancel), cancel)
+
+    def _render(self, project, resolve_asset, output_dir, progress, cancel, encoder):
         _cancelled(cancel)
         if progress:
             progress(0, "Checking local media")
@@ -525,7 +574,7 @@ class MediaEngine:
             _write_ass(work / "captions.ass", selected, style, width, height, layout)
             from .fonts import prepare_render_fonts
             prepare_render_fonts(style.get('fontFamily', 'Pretendard'), work / 'fonts')
-            encoder = self._video_encoder(cancel)
+            video = h264_args(encoder, 20)
             clips = []
             for index, scene in enumerate(selected):
                 _cancelled(cancel)
@@ -584,7 +633,7 @@ class MediaEngine:
                 filters += ["[orig][voice]amix=inputs=2:normalize=0:duration=longest[mix]"]
                 clip = work / f"scene-{index:04d}.mp4"
                 command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[mix]", "-map", "[duck]",
-                            *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                            *video, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                             "-t", str(seconds), clip]
                 self._run(command, cwd=work, cancel=cancel, progress=progress, duration=seconds, progress_range=(low, high))
                 clips.append(clip)
@@ -635,7 +684,7 @@ class MediaEngine:
                                   f"color=c={colour}:s={width}x{bar['height']}:r=30[bar];"
                                   f"[base][bar]overlay=x='-w+w*t/{_fixed(total)}':y={bar['y']}:shortest=1," + picture_filter)
             command += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", "-vf", picture_filter,
-                        *encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                        *video, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-t", str(total), "-movflags", "+faststart", partial]
             if progress:
                 progress(.6, "Mixing voice and background music; burning captions")
@@ -657,7 +706,7 @@ class MediaEngine:
             partial.rename(final)
             result = {"path": str(final), "duration": info["duration"], "sha256": _sha(final),
                       "validation": {"fullDecode": "passed", "inputHashesPreserved": True},
-                      "encoder": self._encoder, "metadataPath": str(work / "render.json"),
+                      "encoder": encoder, "metadataPath": str(work / "render.json"),
                       **({"loudness": {"target": target, "measured": measured, "gain": gain}} if target is not None else {})}
             metadata = {**result, "createdAt": datetime.now(timezone.utc).isoformat(), "projectId": project.get("id"),
                         "width": width, "height": height, "fps": 30, "sceneCount": len(selected),
@@ -674,6 +723,8 @@ class MediaEngine:
         except BaseException:
             partial.unlink(missing_ok=True)
             final.unlink(missing_ok=True)
+            if encoder == NVENC:  # made again with libx264 (or cancelled): nothing of this try is kept
+                shutil.rmtree(work, ignore_errors=True)
             raise
 
     def transcribe(self, path: Path, output_dir: Path, progress=None, cancel=None, audio_stream=0) -> dict:

@@ -9,12 +9,26 @@ import threading
 import unittest
 
 try:
-    from studio.media import MediaEngine
+    from studio.media import NVENC, NVENC_CQ, X264, MediaEngine, h264_args
 except ImportError:
     MediaEngine = None
 
 FFMPEG = Path(shutil.which("ffmpeg") or r"C:\ffmpeg\bin\ffmpeg.exe")
 FFPROBE = Path(shutil.which("ffprobe") or r"C:\ffmpeg\bin\ffprobe.exe")
+
+
+def real_nvenc():
+    """Whether this PC's FFmpeg encodes on an NVIDIA graphics card (asked of FFmpeg itself, not of the engine)."""
+    if FFMPEG.is_file():
+        done = subprocess.run([str(FFMPEG), "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.1", "-frames:v", "1",
+                               "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True)
+        return done.returncode == 0
+    return False
+
+
+def made_by_x264(path):
+    # libx264 writes its settings into the stream ("x264 - core ..."); NVENC writes nothing of the kind.
+    return b"x264 - core" in Path(path).read_bytes()
 
 
 @unittest.skipUnless(FFMPEG.is_file(), "real FFmpeg is required")
@@ -250,6 +264,86 @@ class MediaTests(unittest.TestCase):
         result = engine.render(self.project, self.assets.__getitem__, self.root / "renders")
         self.assertEqual(result["encoder"], "libx264")
         self.assertEqual(result["validation"]["fullDecode"], "passed")
+        self.assertTrue(made_by_x264(result["path"]))
+
+    def test_h264_settings_match_each_crf_on_either_encoder(self):
+        self.assertEqual(h264_args(X264, 14), ["-c:v", "libx264", "-preset", "veryfast", "-crf", "14"])
+        self.assertEqual(h264_args(X264, 17, "medium"), ["-c:v", "libx264", "-preset", "medium", "-crf", "17"])
+        # Every libx264 setting the app encodes with (media, assemble, longform, shorts) has its NVENC quality.
+        for crf, speed in ((14, "veryfast"), (16, "veryfast"), (17, "medium"), (20, "veryfast"), (23, "veryfast")):
+            args = h264_args(NVENC, crf, speed)
+            self.assertEqual(args[:2], ["-c:v", "h264_nvenc"])
+            self.assertEqual(args[args.index("-rc") + 1], "vbr")  # constant quality, no bitrate target
+            self.assertEqual(args[args.index("-cq") + 1], str(NVENC_CQ[crf, speed]))
+            self.assertEqual(args[args.index("-b:v") + 1], "0")
+        veryfast = [NVENC_CQ[crf, "veryfast"] for crf in (14, 16, 20, 23)]
+        self.assertEqual(veryfast, sorted(veryfast))  # a lower CRF, a lower CQ
+        # NVENC's numbers are not libx264's: the same number would make a far bigger file than asked for.
+        self.assertTrue(all(cq > crf for (crf, _), cq in NVENC_CQ.items()))
+
+    def test_gpu_check_uses_a_frame_nvenc_accepts_and_is_made_once(self):
+        checks = []
+
+        class GpuEngine(MediaEngine):
+            def _run(self, args, **kwargs):
+                if "h264_nvenc" in args and "null" in args:
+                    checks.append(args)
+                    size = next(a for a in args if str(a).startswith("color=s=")).split("=")[2].split(":")[0]
+                    width, height = map(int, size.split("x"))
+                    if width < 145 or height < 49:  # what NVENC itself refuses
+                        raise RuntimeError("Frame Dimension less than the minimum supported value")
+                    return ""
+                return super()._run(args, **kwargs)
+        engine = GpuEngine(FFMPEG, FFPROBE, config_path=self.config)
+        found = []
+        threads = [threading.Thread(target=lambda: found.append(engine.h264_encoder())) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        found.append(engine.h264_encoder())
+        self.assertEqual(found, [NVENC] * 5)
+        self.assertEqual(len(checks), 1)
+
+    def test_nvenc_failing_in_a_render_makes_it_again_with_libx264(self):
+        class FailingGpuEngine(MediaEngine):
+            tries = []
+
+            def _run(self, args, **kwargs):
+                if "h264_nvenc" in args and "null" in args:
+                    return ""  # the check passes: a card is there
+                if "h264_nvenc" in args:
+                    self.tries.append(args)
+                    raise RuntimeError("Local media operation failed: Synthetic NVENC failure (OpenEncodeSessionEx failed)")
+                return super()._run(args, **kwargs)
+        engine = FailingGpuEngine(FFMPEG, FFPROBE, config_path=self.config)
+        output = self.root / "gpu-failed"
+        result = engine.render(self.project, self.assets.__getitem__, output)
+        self.assertEqual(result["encoder"], "libx264")
+        self.assertEqual(result["validation"]["fullDecode"], "passed")
+        self.assertTrue(made_by_x264(result["path"]))
+        self.assertEqual(len(engine.tries), 1)  # NVENC was tried first
+        self.assertEqual(list(output.iterdir()), [Path(result["path"]).parent])  # nothing left of the failed try
+        preview = engine.preview(self.assets["mkv"], self.root / "gpu-failed-preview")
+        self.assertEqual(preview["encoder"], "libx264")
+        self.assertEqual(len(engine.tries), 2)
+        cancel = threading.Event()
+        cancel.set()
+        with self.assertRaisesRegex(RuntimeError, "cancel"):  # a cancelled render is not made again
+            engine.render(self.project, self.assets.__getitem__, self.root / "gpu-cancelled", cancel=cancel)
+        self.assertFalse((self.root / "gpu-cancelled").exists())
+
+    @unittest.skipUnless(real_nvenc(), "an NVIDIA graphics card with NVENC is required")
+    def test_render_and_preview_use_nvenc_when_the_card_is_there(self):
+        self.assertEqual(self.engine.h264_encoder(), NVENC)
+        result = self.engine.render(self.project, self.assets.__getitem__, self.root / "gpu-renders")
+        self.assertEqual(result["encoder"], NVENC)
+        self.assertEqual(result["validation"]["fullDecode"], "passed")
+        self.assertEqual(self.engine.probe(Path(result["path"]))["videoCodec"], "h264")
+        self.assertFalse(made_by_x264(result["path"]))
+        preview = self.engine.preview(self.assets["mkv"], self.root / "gpu-preview")
+        self.assertEqual(preview["encoder"], NVENC)
+        self.assertFalse(made_by_x264(preview["path"]))
 
     def test_background_music_ducks_beneath_voice_and_recovers_after_voice(self):
         self.project["scenes"][0]["duration"] = 2.5

@@ -10,13 +10,14 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
 from studio import ai_router, longform
 from studio.assemble import shown_span
 from studio.fonts import prepare_render_font
-from studio.media import MediaEngine
+from studio.media import NVENC, X264, MediaEngine
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, now
 from studio.voice import voice_lines
@@ -143,6 +144,20 @@ class CardsTest(unittest.TestCase):
         stop.set()
         with self.assertRaises(RuntimeError):
             longform.write(self.root / 'stopped.mp4', .5, draw, str(FFMPEG), self.root, stop)
+
+    def test_a_card_nvenc_fails_at_is_drawn_again_for_libx264(self):
+        seconds, draw = longform.chapter(1, 3, '첫 장면', longform.backdrop())
+        real, asked = longform.h264_args, []
+
+        def h264_args(encoder, crf, speed='veryfast'):
+            asked.append((encoder, crf))
+            return ['-c:v', 'no_such_encoder'] if encoder == NVENC else real(encoder, crf, speed)
+        with mock.patch.object(longform, 'h264_args', h264_args):
+            target = longform.write(self.root / 'card.mp4', .5, draw, str(FFMPEG), self.root, encoder=NVENC)
+        self.assertEqual(asked, [(NVENC, 16), (X264, 16)])
+        info = MediaEngine(ffmpeg=FFMPEG).probe(target)
+        self.assertEqual((info['videoCodec'], info['width'], info['height']), ('h264', longform.W, longform.H))
+        self.assertGreaterEqual(info['duration'], .5)
 
     def test_the_tracks_of_an_arc_become_one_bed(self):
         tones = {}

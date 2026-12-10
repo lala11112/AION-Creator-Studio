@@ -31,6 +31,7 @@ from .ai import AIError
 from .capture import MAX_SECONDS, SCENE_CLIP_SECONDS
 from .footage import cut_plan, media_kind
 from .fonts import prepare_render_font
+from .media import X264, h264_args, software_again
 from .store import Invalid, now
 from .voice import voice_lines
 
@@ -502,7 +503,8 @@ class EpisodeAssembler:
         audio = work / f'{name}.wav'
         self._audio(audio, {'duration': seconds, 'parts': []}, [], work, cancel, self._sounds(sounds, cancel))
         length = max(seconds, self.studio.media.probe(audio)['duration'])
-        video = longform.write(work / f'{name}.mp4', length, draw, self.studio.media.ffmpeg, work, cancel)
+        video = longform.write(work / f'{name}.mp4', length, draw, self.studio.media.ffmpeg, work, cancel,
+                               self.studio.media.h264_encoder(cancel))
         return {'video': video, 'audio': audio, 'duration': length}
 
     def _cards(self, project, parts, scenes, pictures, finish, work, cancel):
@@ -717,7 +719,8 @@ class EpisodeAssembler:
                     target = folder / SHORTS_NAME
                     staged = shorts.make(plan, target, work, self.studio.media.ffmpeg,
                                          lambda path: self.studio.media.probe(path)['duration'],
-                                         lambda f, m=None: progress(.95 * f, SHORTS_MESSAGE), cancel)
+                                         lambda f, m=None: progress(.95 * f, SHORTS_MESSAGE), cancel,
+                                         self.studio.media.h264_encoder(cancel))
                     out['shorts'] = {'name': SHORTS_NAME, 'relativePath': target.relative_to(root).as_posix(),
                                      'duration': staged['duration'], 'size': target.stat().st_size, 'form': 'rewind'}
                 except Exception as exc:
@@ -832,19 +835,26 @@ class EpisodeAssembler:
         self._ffmpeg([*inputs, '-filter_complex', graph, '-map', '[out]', '-c:a', 'pcm_s16le', str(target)], work, cancel)
 
     def _picture(self, target, cuts, duration, font, work, cancel, dress=None):
+        # The cuts are joined by copying, so all of a scene's cuts come from one encoder: when NVENC fails at one of
+        # them, the whole scene is made again with libx264.
+        software_again(lambda encoder: self._cuts(target, cuts, duration, font, work, cancel, dress, encoder),
+                       self.studio.media.h264_encoder(cancel), cancel)
+
+    def _cuts(self, target, cuts, duration, font, work, cancel, dress, encoder):
         clips = []
         for i, (cut, frames) in enumerate(zip(cuts, frame_slots(duration, len(cuts)))):
             clip = work / f'{target.stem}-cut-{i}.mp4'
-            self._cut(clip, cut, frames / FPS, font, work, cancel, dress)
+            self._cut(clip, cut, frames / FPS, font, work, cancel, dress, encoder)
             clips.append(clip)
         listing = work / f'{target.stem}.txt'
         listing.write_text(''.join(f"file '{c.name}'\n" for c in clips), encoding='utf-8')
         self._ffmpeg(['-f', 'concat', '-safe', '0', '-i', listing.name, '-c', 'copy', str(target)], work, cancel)
 
-    def _cut(self, target, cut, seconds, font, work, cancel, dress=None):
+    def _cut(self, target, cut, seconds, font, work, cancel, dress=None, encoder=X264):
         size = (f'scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,'
                 f'setsar=1,fps={FPS}')
-        out = ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
+        # CRF 23 is libx264's own default, which the cuts always had.
+        out = [*h264_args(encoder, 23), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
                '-t', f'{seconds:.4f}', str(target)]
         silence = ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
         footage = cut and cut['footage'] if cut else None

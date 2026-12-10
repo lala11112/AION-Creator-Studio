@@ -11,15 +11,16 @@ import time
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 from PIL import ImageFont
 
-from studio import ai_router, fx
+from studio import ai_router, assemble, fx
 from studio.ai import AIError
 from studio.assemble import (CARD_FONT_SIZE, CARD_LINES, CARD_MARGIN, CARD_WIDTH, FPS, WIDTH, EpisodeAssembler, frame_slots,
                              scene_timeline, wrap_text)
 from studio.fonts import BUNDLED
-from studio.media import MediaEngine
+from studio.media import NVENC, X264, MediaEngine
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, now
 from studio.voice import voice_lines
@@ -220,6 +221,36 @@ class EpisodeRenderTest(unittest.TestCase):
             early, later, late = self.fitted(cut)
             self.assertGreater(later - early, 50, cut)   # past its end it shows its last picture
             self.assertLess(abs(late - later), 20, cut)  # and stays there
+
+    def test_a_scene_nvenc_fails_in_is_made_again_whole_with_libx264(self):
+        # Its cuts are joined by copying: a scene of NVENC and libx264 cuts would not decode, so both cuts are made again.
+        source = str(self.brightening())
+        cut = {'kind': 'file', 'source': 'manual', 'content': '', 'footage': {'source': 'file', 'path': source, 'media': 'video'}}
+        work = self.root / 'work'
+        work.mkdir()
+        real, asked = assemble.h264_args, []
+
+        def h264_args(encoder, crf, speed='veryfast'):
+            asked.append(encoder)
+            if encoder == NVENC:  # the first cut comes out (made as libx264 would), the second fails
+                return real(X264, crf, speed) if asked.count(NVENC) == 1 else ['-c:v', 'no_such_encoder']
+            return real(encoder, crf, speed)
+        self.studio.media._encoder = NVENC  # as on a PC with an NVIDIA card
+        with mock.patch.object(assemble, 'h264_args', h264_args):
+            self.studio.assembly._picture(work / 'scene-1.mp4', [cut, cut], 2.0, None, work, threading.Event())
+        self.assertEqual(asked, [NVENC, NVENC, X264, X264])
+        # Frame for frame the scene a PC without an NVIDIA card makes.
+        self.studio.media._encoder = X264
+        self.studio.assembly._picture(work / 'scene-2.mp4', [cut, cut], 2.0, None, work, threading.Event())
+
+        def frames(path):
+            done = subprocess.run([str(FFMPEG), '-v', 'error', '-xerror', '-i', str(path), '-map', '0:v:0', '-f', 'framemd5', '-'],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return [line.split(',')[-1] for line in done.stdout.splitlines() if not line.startswith('#')]
+        made = frames(work / 'scene-1.mp4')
+        self.assertGreaterEqual(len(made), 2 * FPS)
+        self.assertEqual(made, frames(work / 'scene-2.mp4'))
 
     def test_a_placeholder_card_keeps_its_text_inside_the_margins(self):
         work = self.root / 'work'

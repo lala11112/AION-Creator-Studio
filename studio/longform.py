@@ -21,6 +21,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from .media import X264, h264_args, software_again
 from .shorts import (INK, MINT, NIGHT, PAPER, PINK, SUN, VIOLET, WHITE, Stage, _font, _rgba, balanced, out_back, out_cubic,
                      pill, words, wrap)
 
@@ -503,14 +504,19 @@ def grab(source, at, target, ffmpeg='ffmpeg', cwd=None):
     return Path(target) if done.returncode == 0 and Path(target).is_file() else None
 
 
-def write(target, seconds, draw, ffmpeg='ffmpeg', cwd=None, cancel=None):
-    """A card as a video file: draw(u) for every frame, a few frames past `seconds` so it is never the shorter one."""
+def write(target, seconds, draw, ffmpeg='ffmpeg', cwd=None, cancel=None, encoder=X264):
+    """A card as a video file: draw(u) for every frame, a few frames past `seconds` so it is never the shorter one.
+    encoder: media.h264_encoder's choice; when NVENC fails, the card is drawn again for libx264."""
+    return software_again(lambda chosen: _write(target, seconds, draw, ffmpeg, cwd, cancel, chosen), encoder, cancel)
+
+
+def _write(target, seconds, draw, ffmpeg, cwd, cancel, encoder):
     count = math.ceil(seconds * FPS) + 3
     target = Path(target)
     log = target.with_suffix('.log').open('wb')
     process = subprocess.Popen(
         [ffmpeg, '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-', '-an',
-         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', str(target)],
+         *h264_args(encoder, 16), '-pix_fmt', 'yuv420p', str(target)],
         cwd=str(cwd) if cwd else None, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, creationflags=NO_WINDOW)
     try:
         for number in range(count):
