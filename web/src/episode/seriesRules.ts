@@ -14,6 +14,38 @@ export const activeSeries = (state: SeriesState): Series | null =>
 
 export type GameKind = "" | "python" | "unity";
 
+/** What a series lets the AI do by default (studio/series_store.py AI_FLAGS). */
+export type AiDefaults = { aiEdit: boolean; aiFinish: boolean; useFal: boolean };
+type AiSwitches = { fxSound?: boolean; fxScreen?: boolean; videoFinish?: boolean };
+
+/** The questions of a new series, in order. `only`: the game kinds that are asked (fal.ai makes things for a Unity
+ *  game; voices are asked for where they are made). */
+export const AI_ASKS: { key: keyof AiDefaults; icon: string; label: string; on: string; off: string; only?: GameKind[] }[] = [
+  { key: "aiEdit", icon: "✂️", label: "AI 편집", on: "영상을 만들 때 AI가 효과음과 화면 효과(확대·강조 글자)를 넣어요.", off: "효과 없이 깔끔하게 만들어요." },
+  { key: "aiFinish", icon: "🎬", label: "유튜브용 다듬기", on: "쇼츠용 세로 영상, 썸네일, 배경 음악, 제목까지 한 번에 만들어요.", off: "영상 한 편만 만들어요." },
+  { key: "useFal", icon: "🧊", label: "fal.ai로 만들기 (유료)", on: "3D 모델·효과음·음악·화면 그림을 fal.ai로 만들 수 있게 먼저 보여 줘요. 만들 때마다 금액을 보고 눌러야 결제돼요.",
+    off: "기본 도형과 앱에 든 무료 소리로 만들어요. 돈이 들지 않아요.", only: ["unity"] },
+];
+
+/** A new series' answers before anybody changed them: what the app's own settings do now, and fal.ai offered. */
+export const aiDefaultsOf = (series: Pick<Series, "aiEdit" | "aiFinish" | "useFal"> | null | undefined, settings: AiSwitches = {}): AiDefaults => ({
+  aiEdit: series?.aiEdit ?? (settings.fxSound === true || settings.fxScreen === true),
+  aiFinish: series?.aiFinish ?? settings.videoFinish !== false,
+  useFal: series?.useFal ?? true,
+});
+
+/** Whether the series was ever asked (one made before the question, or made from the lobby, was not). */
+export const aiAsked = (series: Pick<Series, "aiEdit" | "aiFinish" | "useFal">) =>
+  series.aiEdit !== undefined || series.aiFinish !== undefined || series.useFal !== undefined;
+
+/** The settings a screen reads, as one series sets them: same rule as studio/series_store.py settings_for. */
+export function settingsFor<T extends AiSwitches>(settings: T, series: Pick<Series, "aiEdit" | "aiFinish"> | null | undefined): T {
+  const out = { ...settings };
+  if (typeof series?.aiEdit === "boolean") Object.assign(out, { fxSound: series.aiEdit, fxScreen: series.aiEdit });
+  if (typeof series?.aiFinish === "boolean") out.videoFinish = series.aiFinish;
+  return out;
+}
+
 /** Same rule as studio/series_store.py game_kind: a game folder makes a Unity series (also one from before gameKind). */
 export function gameKindOf(series: Pick<Series, "gameProjectPath" | "gameKind"> | null | undefined): GameKind {
   if (series?.gameProjectPath) return "unity";

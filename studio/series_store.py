@@ -26,6 +26,10 @@ LEGACY_DESCRIPTION = '하이작이 AI와 함께 유니티 소울라이크 게임
 LEGACY_KEYS = ('gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene')
 # '' no game, 'python' a simple game the AI writes as one file, 'unity' a connected Unity project.
 GAME_KINDS = ('', 'python', 'unity')
+# What a series lets the AI do by default, asked when the series is made: aiEdit (sound and screen effects the AI
+# places in the finished video), aiFinish (the YouTube finish: Shorts, thumbnail, music) and useFal (paid fal.ai
+# requests: 3D models, sounds, pictures). Absent: the app's own settings decide, as before these existed.
+AI_FLAGS = ('aiEdit', 'aiFinish', 'useFal')
 
 
 def game_kind(series):
@@ -63,6 +67,15 @@ def clean_series(values, base=None):
         if not isinstance(values['clipUi'], bool):
             raise Invalid('장면 영상에 게임 화면 글자를 보일지 확인해 주세요.')
         series['clipUi'] = values['clipUi']
+    for key in AI_FLAGS:
+        if key not in values:
+            continue
+        if values[key] is None:
+            series.pop(key, None)      # back to the app's own settings
+        elif not isinstance(values[key], bool):
+            raise Invalid('시리즈의 AI 기본 설정을 확인해 주세요.')
+        else:
+            series[key] = values[key]
     if not series.get('name'):
         raise Invalid('시리즈 이름을 써 주세요.')
     series['creatorName'] = series.get('creatorName') or DEFAULT_CREATOR
@@ -76,6 +89,21 @@ def clean_series(values, base=None):
                           '다른 PC의 파일은 구글 드라이브·OneDrive 같은 동기화 폴더나 USB로 가져와요.')
         series[key] = value
     return series
+
+
+def settings_for(settings, series):
+    """The app's settings as one series sets them: its AI defaults win over the switches in the settings dialog."""
+    out, series = dict(settings or {}), series or {}
+    if isinstance(series.get('aiEdit'), bool):
+        out.update(fxSound=series['aiEdit'], fxScreen=series['aiEdit'])
+    if isinstance(series.get('aiFinish'), bool):
+        out['videoFinish'] = series['aiFinish']
+    return out
+
+
+def uses_fal(series):
+    """Whether the series offers paid fal.ai work first. A series never asked (older ones) does, as before."""
+    return (series or {}).get('useFal') is not False
 
 
 class SeriesStore:

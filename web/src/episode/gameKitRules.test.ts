@@ -187,6 +187,11 @@ describe("where a model stands", () => {
     expect(stepsLine(model({ kind: "character", status: "working", steps: { image: "done", mesh: "failed" } }))).toBe("컨셉 그림 완료 · 3D 모델 실패 · 뼈대와 움직임 아직");
     expect(stepsLine(model({ status: "ready", steps: { image: "done", mesh: "done" } }))).toBe("");
     expect(stepsLine(model({ source: "file", status: "ready" }))).toBe("");
+    // a request on its way while a job follows it is not something to go and check
+    const sending = model({ status: "working", steps: { image: "submitting" } });
+    expect(stepsLine(sending, "working")).toBe("컨셉 그림 보내는 중 · 3D 모델 아직");
+    expect(stepsLine(sending, "uncertain")).toBe("컨셉 그림 확인 필요 · 3D 모델 아직");
+    expect(stepsLine(sending)).toBe("컨셉 그림 확인 필요 · 3D 모델 아직");
   });
 });
 

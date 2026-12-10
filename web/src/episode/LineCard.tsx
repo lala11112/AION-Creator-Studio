@@ -12,7 +12,7 @@ export type CardMode = "view" | "edit" | "insert";
 /** One spoken line at a time: the same card on the lines view and the voice screen. Reading shows the scene, its
  *  accepted clip, the line said just before (dim) and this line. Pressing the line turns it into an input right
  *  there; taking a line out or putting one in shows up only then. The dark button never moves. */
-export default function LineCard({ project, lines, line, dim, me, position, mode, setMode, edits, allowInsert, locked = false, primary, links, children }: {
+export default function LineCard({ project, lines, line, dim, me, position, mode, setMode, edits, allowInsert, locked = false, primary, links, screen, children }: {
   project: EpisodeProject;
   lines: ScriptLine[];
   line: ScriptLine;
@@ -30,6 +30,8 @@ export default function LineCard({ project, lines, line, dim, me, position, mode
   /** Reading: the one dark button and the text buttons under it. */
   primary: ReactNode;
   links: ReactNode;
+  /** The lines view: the screen that goes with this line (LineScreen), in place of the bare clip. */
+  screen?: ReactNode;
   children?: ReactNode;
 }) {
   const [draft, setDraft] = useState("");
@@ -83,7 +85,7 @@ export default function LineCard({ project, lines, line, dim, me, position, mode
         <span className="ep-line-scene"><span className="ep-num">{line.sceneIndex + 1}</span><span>{scene?.title}</span></span>
         <span className="ep-chip quiet">{position}</span>
       </header>
-      {clip && <video key={clip} className="ep-preview ep-line-clip" src={mediaUrl(project.id, clip)} autoPlay muted loop playsInline />}
+      {screen ?? (clip && <video key={clip} className="ep-preview ep-line-clip" src={mediaUrl(project.id, clip)} autoPlay muted loop playsInline />)}
       {dim && <p className="ep-line-dim"><b>{speakerLabel(dim.speaker, me)}</b>{dim.text}</p>}
       <div className="ep-line-now">
         <span className={`ep-line-who${line.mine ? " me" : ""}`}>{speakerLabel(line.speaker, me)}</span>

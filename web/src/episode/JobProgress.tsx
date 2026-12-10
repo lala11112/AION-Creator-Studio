@@ -3,6 +3,10 @@ import type { SceneTime } from "./episodeTypes";
 import { mascotUrl } from "./Mascot";
 import { expectedFor, formatElapsed, koreanMessage, progressTitleShown, shownFraction, timeHint } from "./progressRules";
 import type { GameKind } from "./seriesRules";
+import WaitGame from "./WaitGame";
+
+/** A wait this long or longer offers the little game; a ten-second one is over before a round starts. */
+const GAME_FROM_SECONDS = 40;
 
 export type JobView = { action: string; fraction: number; message: string; startedAt: number; status?: string };
 
@@ -35,6 +39,8 @@ export default function JobProgress({ job, kind, heroTitle, sceneTime }: { job: 
         <span title={job.message}>{queued ? "앞선 작업이 끝나길 기다리는 중이에요" : koreanMessage(job.message) || "시작하는 중이에요"}</span>
         <span className="ep-muted">{queued ? "차례가 되면 바로 시작해요" : timeHint(elapsed, expected.seconds, expected.label, expected.measured)}</span>
       </div>
+      {/* Something to do during a long wait; it stays one quiet line until the user asks for it. */}
+      {expected.seconds >= GAME_FROM_SECONDS && <WaitGame />}
     </div>
   );
 }

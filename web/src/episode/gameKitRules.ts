@@ -177,12 +177,15 @@ export function costLine(model: Pick<Model3D, "usd" | "source">, phase: ModelPha
 export const removable = (model: Pick<Model3D, "status">) => model.status !== "working";
 export const STUCK = "만들다가 멈춘 것 같아요. 다시 만들면 이어서 해요. 빼는 것은 그 뒤에 할 수 있어요.";
 
-/** How far a model that was started got: "컨셉 그림 완료 · 3D 모델 결과 기다림". "" before anything was sent and once ready. */
-export function stepsLine(model: Pick<Model3D, "kind" | "steps" | "status" | "source">): string {
+/** How far a model that was started got: "컨셉 그림 완료 · 3D 모델 결과 기다림". "" before anything was sent and once ready.
+ *  While a job is making it (phase "working") a request on its way is "보내는 중": "확인 필요" is only for a request
+ *  nobody is following any more, which is what the phase "uncertain" says. */
+export function stepsLine(model: Pick<Model3D, "kind" | "steps" | "status" | "source">, phase?: ModelPhase): string {
   if (model.status === "ready" || model.source === "file") return "";
   const steps = stepsOf(model.kind);
   if (steps.every((step) => (model.steps?.[step] ?? "todo") === "todo")) return "";
-  return steps.map((step) => `${STEP_NAMES[step]} ${STEP_STATES[model.steps?.[step] ?? "todo"]}`).join(" · ");
+  const word = (state: ModelStepState) => (state === "submitting" && phase === "working" ? "보내는 중" : STEP_STATES[state]);
+  return steps.map((step) => `${STEP_NAMES[step]} ${word(model.steps?.[step] ?? "todo")}`).join(" · ");
 }
 
 // ---- 3D models: a new one ----

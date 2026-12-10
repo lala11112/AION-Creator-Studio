@@ -63,6 +63,7 @@ class Game:
         self.minimized = False
         self.obs_up = False     # whether an obs64.exe process runs: never this PC's real state
         self.pauses, self.lapses, self.keepers = [], [], []
+        self.playing, self.calmed = False, []   # the Editor's Play mode before a run, and each tidy after one
 
     def agent(self, prompt, cwd, *, mcp_config_path, cancel=None, on_event=None, **options):
         self.prompts.append(prompt)
@@ -100,7 +101,8 @@ class Game:
                           wait=self.wait, obs=lambda scene: ObsRecorder(lambda: self.obs, scene),
                           editor_open=lambda game: self.editor, editor_minimized=lambda game: self.minimized, claude_ready=lambda: True,
                           mcp_config=lambda game: {'mcpServers': {}}, obs_running=lambda: self.obs_up,
-                          pause=self.pauses.append, lapse=self.lapse, dialogs=self.dialogs)
+                          pause=self.pauses.append, lapse=self.lapse, dialogs=self.dialogs,
+                          play_stopped=lambda game: not self.playing, calm=self.calmed.append)
 
     def dialogs(self, root, told):
         # The keeper of Unity's question boxes (unity_dialogs.Keeper), without a window: it answers one on the way in.
@@ -402,6 +404,14 @@ class BuildFlowTest(unittest.TestCase):
         self.assertEqual(record['status'], 'needs_check')
         self.assertIn('events log is locked', record['error'])
         self.assertTrue(is_clean(self.repo))
+        self.assertEqual(len(self.game.calmed), 1)   # the Play mode the AI left on is stopped by the app
+
+    def test_a_play_mode_the_user_started_is_not_ended_and_a_finished_run_needs_no_tidy(self):
+        def broken():
+            raise OSError('events log is locked')
+        self.game.playing, self.game.plans = True, [broken]
+        self.run_job(self.service.start(self.pid, {}))
+        self.assertEqual((self.scene('s1')['status'], self.game.calmed), ('needs_check', []))
 
     def test_a_failed_stash_still_ends_the_scene_in_needs_check(self):
         from unittest.mock import patch

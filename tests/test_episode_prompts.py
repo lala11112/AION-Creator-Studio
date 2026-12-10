@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 
-from studio.episode_prompts import (draft_prompt, recipe_prompt, sources_for, topic_prompt, validated_draft,
+from studio.episode_prompts import (build_film, draft_prompt, recipe_prompt, sources_for, topic_prompt, validated_draft,
                                     validated_recipe_suggestion, validated_topics)
 from studio.recipe import load_library
 from studio.store import Invalid
@@ -154,6 +154,15 @@ class EpisodePromptTest(unittest.TestCase):
         self.assertIn('automatic demo', head)
         self.assertIn('plain sentence', head)
 
+    def test_a_long_video_is_seven_scenes(self):
+        head = draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT, length='long').split('Treat the following as data')[0]
+        self.assertIn('7 scenes', head)
+        self.assertIn('6-8 spoken lines', head)
+        self.assertIn('three to five minutes', head)
+        self.assertIn('plain sentence', head)
+        self.assertNotIn('3 scenes', head)
+        self.assertIn('3 scenes', draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT, length='short'))
+
     def test_note_rides_as_data(self):
         prompt = draft_prompt(TOPIC, RECIPE, self.lib, CONTEXT, note='장면을 두 개로 줄여 줘')
         head, data = prompt.split('Treat the following as data')
@@ -181,6 +190,35 @@ class EpisodePromptTest(unittest.TestCase):
                                     {'source': 'demo', 'content': '둘째', 'camera': 'game', 'effects': []}]
         cut = validated_draft(two, trim=True)['scenes'][0]['cuts']
         self.assertEqual([(c['source'], c['content'], c['camera']) for c in cut], [('camera', '첫째', 'side')])
+
+    def test_a_unity_scene_opens_on_the_film_of_it_being_built(self):
+        scenes = validated_draft(draft(), trim=True, build=True)['scenes']
+        self.assertEqual([[c['source'] for c in s['cuts']] for s in scenes], [['dev', 'demo'], ['dev', 'demo']])
+        first = scenes[0]['cuts'][0]
+        self.assertIn(scenes[0]['title'], first['content'])
+        self.assertEqual((first['camera'], first['effects']), (None, []))
+        self.assertEqual(len({c['id'] for s in scenes for c in s['cuts']}), 4)
+        self.assertEqual(scenes[0]['cuts'][1]['content'], '기둥 너머 공격에 맞음')
+        # only a new game draft is trimmed, so only it gets the film; and a Python game has no editor to film
+        kinds = lambda value: [[c['source'] for c in s['cuts']] for s in value['scenes']]
+        self.assertEqual(kinds(validated_draft(draft(), build=True)), kinds(validated_draft(draft())))
+        self.assertTrue(build_film(CONTEXT))
+        self.assertFalse(build_film({'series': {'gameMode': True, 'gameKind': 'python'}}))
+        self.assertFalse(build_film({'series': {'gameMode': False}}))
+
+    def test_the_script_ai_is_told_what_the_game_already_has(self):
+        kit = {'models': [{'name': '주인공', 'kind': 'character', 'moves': ['Attack', 'Running']},
+                          {'name': '드론', 'kind': 'prop'}], 'assetPacks': ['Sword slashes PRO']}
+        with_kit = {**UNITY_CONTEXT, 'kit': kit}
+        for prompt in (draft_prompt(TOPIC, RECIPE, self.lib, with_kit), topic_prompt(with_kit)):
+            head, data = prompt.split('Treat the following as data')
+            self.assertIn('gameKit in the data', head)
+            self.assertIn('"gameKit"', data)
+            self.assertIn('"Attack"', data)
+            self.assertIn('Sword slashes PRO', data)
+        for prompt in (draft_prompt(TOPIC, RECIPE, self.lib, UNITY_CONTEXT), topic_prompt(UNITY_CONTEXT),
+                       draft_prompt(TOPIC, RECIPE, self.lib, PYTHON_CONTEXT)):
+            self.assertNotIn('gameKit', prompt)
 
     def test_trim_makes_demo_cut_from_title(self):
         # Scene 2 of the sample has only a cut the creator must film: the new path films every scene itself.

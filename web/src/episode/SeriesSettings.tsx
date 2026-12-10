@@ -4,7 +4,8 @@ import type { Series, SeriesOverview } from "./episodeTypes";
 import Dialog from "./ui/Dialog";
 import GameKit from "./GameKit";
 import { kitOf, kitSaveBody, type KitFields } from "./gameKitRules";
-import { KIND_LABELS, PYTHON_LINE, gameKindOf, seriesSaveBody, type GameKind } from "./seriesRules";
+import SeriesAiAsk from "./SeriesAiAsk";
+import { KIND_LABELS, PYTHON_LINE, aiAsked, aiDefaultsOf, gameKindOf, seriesSaveBody, type AiDefaults, type GameKind } from "./seriesRules";
 import Disclosure from "./ui/Disclosure";
 
 type Fields = Pick<Series, "name" | "description" | "creatorName" | "materialsPath" | "styleDocPath" | "mediaRoot" | "gameProjectPath" | "obsScene">;
@@ -12,13 +13,16 @@ type Fields = Pick<Series, "name" | "description" | "creatorName" | "materialsPa
 /** Settings of one series. What most people need comes first (name, what it is about, the materials folder);
  *  the speaker name, style guide, media folder and game connection wait in a fold, and under a Unity game what the
  *  series brings into it (GameKit). A new series is made in SetupWizard, one question at a time. */
-export default function SeriesSettings({ series, onClose, onSaved }: {
-  series: Series; onClose: () => void; onSaved: (overview: SeriesOverview) => void;
+export default function SeriesSettings({ series, settings, onClose, onSaved }: {
+  series: Series; settings?: Parameters<typeof aiDefaultsOf>[1]; onClose: () => void; onSaved: (overview: SeriesOverview) => void;
 }) {
   const [fields, setFields] = useState<Fields>({ ...series });
   const [kind, setKind] = useState<GameKind>(gameKindOf(series));
   // The filming switch and the chosen Asset Store packages (GameKit); the series' 3D models are saved as they change.
   const [kit, setKit] = useState<KitFields>(() => kitOf(series));
+  // What the AI may do by default here. A series never asked keeps following the app's settings until a switch is touched.
+  const [ai, setAi] = useState<AiDefaults>(() => aiDefaultsOf(series, settings));
+  const [aiTouched, setAiTouched] = useState(aiAsked(series));
   const gameOpen = kind !== "";
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -40,7 +44,7 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
     setSaving(true);
     setError("");
     try {
-      onSaved(await api<SeriesOverview>(`/api/series/${encodeURIComponent(series.id)}`, "PUT", { ...seriesSaveBody(fields, kind), ...kitSaveBody(kind, kit) }));
+      onSaved(await api<SeriesOverview>(`/api/series/${encodeURIComponent(series.id)}`, "PUT", { ...seriesSaveBody(fields, kind), ...kitSaveBody(kind, kit), ...(aiTouched ? ai : {}) }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -74,6 +78,11 @@ export default function SeriesSettings({ series, onClose, onSaved }: {
       </label>
       {pathField("materialsPath", "자료 폴더", "다른 컴퓨터·휴대폰에서 찍은 파일이 들어오는 곳이에요. 구글 드라이브·OneDrive 동기화 폴더나 USB를 골라요.",
         "예: C:\\Users\\나\\Google Drive\\AION 자료", () => void pickFolder("materialsPath", "자료 폴더 선택"))}
+      <div className="ep-field">
+        <span>AI 기본 설정</span>
+        <SeriesAiAsk value={ai} kind={kind} onChange={(next) => { setAi(next); setAiTouched(true); }} />
+        <small>{aiTouched ? "이 시리즈는 앱 설정보다 여기서 정한 대로 해요." : "아직 정하지 않아서 앱 설정을 따라요. 스위치를 누르면 이 시리즈만의 설정이 돼요."}</small>
+      </div>
       <Disclosure title="자세한 설정" hint={extras || "내 이름 · 스타일 문서 · 게임 연결"} open={gameOpen}>
         <label className="ep-field">
           내 이름 (대본 화자)

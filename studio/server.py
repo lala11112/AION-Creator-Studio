@@ -37,8 +37,11 @@ from .footage import FootageService
 from .home import HomeService
 from .materials import MaterialsService
 from .models3d import Models3D
+from .needs import Needs
+from .screens import ScreenService
+from .sounds import Sounds
 from .production import CREATOR
-from .series_store import SeriesStore
+from .series_store import SeriesStore, settings_for
 from .voice import VoiceService
 from .obs import ObsPassword
 
@@ -90,6 +93,10 @@ class Studio:
         self.tts = TtsService(self)
         self.models3d = Models3D(self)
         self.models3d.recover()   # a model the closed app was making can be made again or removed
+        self.sounds = Sounds(self)
+        self.sounds.recover()
+        self.needs = Needs(self)
+        self.screens = ScreenService(self)
         self.footage = FootageService(self)
         self.materials = MaterialsService(self)
         self.assembly = EpisodeAssembler(self)
@@ -103,6 +110,10 @@ class Studio:
         if series is None:
             return self.settings.get(key) or ''
         return series.get(key) or ''
+
+    def settings_of(self, project):
+        """The settings a render of this episode reads: the app's, with its series' AI defaults over them."""
+        return settings_for(self.settings, self.series.of_project(project))
 
     def creator_of(self, project):
         """The speaker whose lines are mine (recorded, not TTS): the series' creator name."""
@@ -750,6 +761,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if method == 'POST' and parts[5] == 'remove':
                             self.data()
                             return self.json(app.models3d.remove(series_id, model_id))
+                if len(parts) >= 4 and parts[3] == 'sounds':
+                    # The series' music and sound effects (sounds.py). Only [만들기] spends money, for the amount shown.
+                    series_id = identifier(parts[2])
+                    if method == 'GET' and len(parts) == 4:
+                        return self.json(app.sounds.listing(series_id))
+                    if len(parts) == 6:
+                        sound_id = identifier(parts[4])
+                        if method == 'GET' and parts[5] == 'audio':
+                            return self.file(app.sounds.audio_path(series_id, sound_id))
+                        if method == 'POST' and parts[5] == 'make':
+                            return self.json(app.sounds.make(series_id, sound_id, self.data()), 202)
+                        if method == 'POST' and parts[5] == 'release':
+                            self.data()
+                            return self.json(app.sounds.release(series_id, sound_id))
+            if method == 'GET' and len(parts) == 5 and parts[:3] == ['api', 'sounds', 'free']:
+                # One of the app's own sounds, to listen to before choosing it: only ids its library lists.
+                return self.file(app.sounds.free_path(parts[3], parts[4]))
             if method == 'GET' and parts == ['api', 'asset-packs']:
                 # The Asset Store packages Unity already downloaded to this PC. Reads file names only.
                 folder = unitypackage.store_folder()
@@ -843,6 +871,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.json(app.episode.draft_state(pid))
                 if len(parts) == 4 and parts[3] == 'production' and method == 'GET':
                     return self.json(app.episode.production(pid))
+                if len(parts) == 5 and parts[3] == 'cut-sketch' and method == 'GET':
+                    return self.file(app.screens.path(pid, parts[4]))
                 if len(parts) == 4 and parts[3] == 'voice' and method == 'GET':
                     return self.json(app.voice.lines(pid))
                 if len(parts) == 4 and parts[3] == 'voice-tts-quote' and method == 'GET':
@@ -920,6 +950,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.json(app.toolopen.open(pid, data.get('tool'), self.server.tool_starter))
                     if action == 'line-edit':
                         return self.json(app.lines.edit(pid, data))
+                    if action == 'cut-edit':
+                        return self.json(app.screens.edit(pid, data))
+                    if action == 'cut-sketch':
+                        # Paid: only on a press, for the amount the button showed.
+                        return self.json({'job': app.screens.sketch(pid, data)}, 202)
+                    if action == 'cut-sketch-release':
+                        return self.json(app.screens.release(pid, data))
+                    if action == 'needs-suggest':
+                        return self.json({'job': app.needs.start(pid)}, 202)
+                    if action == 'needs-choose':
+                        return self.json(app.needs.choose(pid, data))
+                    if action == 'needs-decide':
+                        return self.json(app.needs.decide(pid))
                     if action == 'voice-tts':
                         return self.json({'job': app.tts.start(pid, data)}, 202)
                     if action == 'voice-tts-fetch':

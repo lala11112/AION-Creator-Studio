@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -30,6 +31,22 @@ def uid():
     return uuid.uuid4().hex
 
 
+REPLACE_TRIES, REPLACE_PAUSE = 60, .05   # three seconds
+
+
+def replace_file(temporary, path, pause=time.sleep):
+    """os.replace that waits out another reader. On Windows a file somebody has open cannot be replaced for that
+    instant (an antivirus scan, a sync or backup tool, a search indexer, a script reading it): one such instant ended
+    a scene's build six minutes in, because a job's progress could not be written (real run 12/9)."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            return os.replace(temporary, path)
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            pause(REPLACE_PAUSE)
+
+
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +56,7 @@ def atomic_json(path, value):
             json.dump(value, out, ensure_ascii=False, indent=2, allow_nan=False)
             out.flush()
             os.fsync(out.fileno())
-        os.replace(temporary, path)
+        replace_file(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

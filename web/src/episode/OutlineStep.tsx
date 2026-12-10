@@ -6,6 +6,7 @@ import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import JobProgress from "./JobProgress";
 import { firstSentence, outlineRows, outlineState, primaryAction } from "./outlineRules";
+import { asksPrep, prepPending } from "./prepRules";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { gameKindOf, isGameSeries } from "./seriesRules";
@@ -43,7 +44,7 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
   }, []);
 
   const state = outlineState(project, job.busy === "episode-draft");
-  const action = primaryAction(state, gameMode, gameKindOf(context.currentSeries));
+  const action = primaryAction(state, gameMode, gameKindOf(context.currentSeries), prepPending(context.currentSeries, episode));
 
   async function receive(body: object = {}) {
     setIncoming(null);
@@ -57,6 +58,8 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
   async function press() {
     if (state === "empty") return receive();
     if (state === "confirmed") return context.go("board");
+    // A Unity game first chooses what to make for these scenes (재료 고르기); its own button confirms and builds.
+    if (prepPending(context.currentSeries, episode)) return context.go("prep");
     const updated = await job.act("episode-confirm");
     if (!updated) return;
     // Only this press starts the build by itself; reopening the production screen never does.
@@ -109,6 +112,7 @@ export default function OutlineStep({ context }: { context: EpisodeContext }) {
           <div className="ep-links">
             <button className="ep-link" disabled={!!job.busy} onClick={() => setAgain(true)}>다시 받기</button>
             <button className="ep-link" onClick={() => context.go("lines")}>대본 보기</button>
+            {asksPrep(context.currentSeries) && episode.needs && <button className="ep-link" onClick={() => context.go("prep")}>재료 보기</button>}
           </div>
         )}
       </StepHero>

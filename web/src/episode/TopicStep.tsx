@@ -1,7 +1,8 @@
 import { useState, type CSSProperties } from "react";
 import { needsSettings } from "./aiRules";
 import type { EpisodeContext } from "./EpisodeApp";
-import { episodeOf } from "./episodeSteps";
+import { LONG_GAME_NOTE, VIDEO_LENGTHS, episodeOf } from "./episodeSteps";
+import type { VideoLength } from "./episodeTypes";
 import JobProgress from "./JobProgress";
 import { redraftAsks, redraftLoss, redraftQuestion } from "./scriptRules";
 import StepHero, { Arrow, SORRY } from "./ui/StepHero";
@@ -15,6 +16,7 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
   const episode = episodeOf(context.project);
   const job = useEpisodeJob(context);
   const [custom, setCustom] = useState(episode.topic?.custom ? episode.topic.title : "");
+  const [length, setLength] = useState<VideoLength>(episode.length ?? "short");
   const thinking = job.busy === "topic-suggest";
   const cards = episode.topicCandidates;
   const gameMode = isGameSeries(context.currentSeries);
@@ -26,11 +28,11 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
       // The topic of an episode that has an outline changes only when the new outline arrives (a failed draft
       // must not leave a finished episode with another topic).
       if (redraftAsks(project) && !window.confirm(redraftQuestion(redraftLoss(project), !!episode.confirmedAt))) return;
-      if (await job.begin("episode-draft", { replace: true, topic })) context.go("outline");
+      if (await job.begin("episode-draft", { replace: true, topic, length })) context.go("outline");
       return;
     }
     const updated = await job.act("topic-apply", topic);
-    if (updated && (await job.begin("episode-draft"))) context.go("outline", updated);
+    if (updated && (await job.begin("episode-draft", { length }))) context.go("outline", updated);
   }
   const typed = custom.trim();
   return (
@@ -44,6 +46,16 @@ export default function TopicStep({ context }: { context: EpisodeContext }) {
             // Enter that only finishes a Hangul syllable is not a press of the button.
             onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && typed && !job.busy && receive({ custom })} />
           <button className="ep-btn big cta" disabled={!typed || !!job.busy} onClick={() => receive({ custom })}>줄거리 받기 <Arrow /></button>
+        </div>
+        <div className="ep-row ep-length" role="radiogroup" aria-label="영상 길이">
+          <span className="ep-muted">영상 길이</span>
+          {VIDEO_LENGTHS.map((choice) => (
+            <button key={choice.id} type="button" role="radio" aria-checked={length === choice.id} disabled={!!job.busy}
+              className={`ep-chip${length === choice.id ? " on" : ""}`} title={choice.hint} onClick={() => setLength(choice.id)}>
+              {choice.label}
+            </button>
+          ))}
+          {length === "long" && gameMode && <small className="ep-muted">{LONG_GAME_NOTE}</small>}
         </div>
         {job.view ? <JobProgress job={job.view} /> : (
           <button className="ep-link" disabled={!!job.busy} onClick={() => job.start("topic-suggest")}>

@@ -14,6 +14,7 @@ from collections import OrderedDict
 from pathlib import Path, PurePosixPath
 
 from . import unitypackage
+from . import sounds as sound_kit
 from .models3d import GAME_FOLDER, LOOPING
 from .store import Invalid, atomic_json
 from .unity_drive import Editor, can_drive
@@ -101,6 +102,12 @@ def prepare(studio, series, root, cancel=None, folder=None, editor=None, pause=t
             out['models'], out['changed'] = done['models'], out['changed'] or done['changed']
         except OSError as error:
             out['notes'].append(f'3D 모델을 게임에 넣지 못했어요. {error}')
+    sounds = getattr(studio, 'sounds', None)
+    if sounds is not None:
+        try:
+            out['changed'] = sounds.place(series['id'], root)['changed'] or out['changed']
+        except OSError as error:
+            out['notes'].append(f'소리 파일을 게임에 넣지 못했어요. {error}')
     wanted = [root / GAME_FOLDER / model['name'] / f'{model["name"]}.prefab' for model in out['models']]
     if (out['changed'] or any(not path.is_file() for path in wanted)) and (editor is not None or can_drive(root)):
         say('유니티가 새 파일을 읽는 중 (처음에는 몇 분 걸려요)')
@@ -164,6 +171,25 @@ def _grouped(paths):
     return [f'{folder}: {", ".join(names)}' for folder, names in folders.items()]
 
 
+def summary(studio, series):
+    """What the series has for its game, for the AI that writes topics and scripts (brief() is the builder's): the
+    models that are made, a character with its moves, and the names of the packages picked. None when there is
+    neither. A script written without it said a rigged character 'has no bones' (real run 12/9)."""
+    series, models = series or {}, []
+    kit = getattr(studio, 'models3d', None)
+    if kit is not None and series.get('id'):
+        for model in kit.ready(series['id']):
+            item = {'name': model.get('label') or model['name'], 'kind': model['kind']}
+            moves = [clip['name'] for clip in (model.get('files') or {}).get('animations') or []]
+            if moves:
+                item['moves'] = moves
+            models.append(item)
+    packs = [Path(pack).stem for pack in series.get('assetPacks') or [] if isinstance(pack, str)]
+    if not models and not packs:
+        return None
+    return {**({'models': models} if models else {}), **({'assetPacks': packs} if packs else {})}
+
+
 def brief(studio, series, root, folder=None):
     """The work order's words about what the app put into the game ('' when there is nothing)."""
     root, series, parts = Path(root), series or {}, []
@@ -207,6 +233,16 @@ def brief(studio, series, root, folder=None):
             lines.append(f'- {pack["name"]}' + (f' ({pack["publisher"]})' if pack['publisher'] else '')
                          + f' — 폴더 {", ".join(pack["folders"][:3])}')
             lines.extend(f'  프리팹 {group}' for group in _grouped(pack['prefabs']))
+        parts.append('\n'.join(lines))
+    sounds = getattr(studio, 'sounds', None)
+    heard = sound_kit.in_game(sounds.ready(series['id']), root) if sounds is not None and series.get('id') else []
+    if heard:
+        lines = [f'소리 (폴더 {sound_kit.GAME_FOLDER})',
+                 '- AudioSource로 튼다. 효과음은 PlayOneShot, 배경 음악은 loop를 켜고 목소리를 가리지 않게 작게(볼륨 0.3 안팎) 튼다. '
+                 '파일은 고치거나 옮기지 않는다.']
+        for sound, path in heard:
+            kind = '배경 음악' if sound['kind'] == 'music' else '효과음'
+            lines.append(f'- {path} «{sound["label"]}» — {kind}, {sound["seconds"]:g}초' + (', 반복' if sound.get('loop') else ''))
         parts.append('\n'.join(lines))
     if not parts:
         return ''

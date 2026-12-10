@@ -1,6 +1,8 @@
 import { useState, type CSSProperties } from "react";
 import { api } from "../api";
 import type { SeriesOverview } from "./episodeTypes";
+import SeriesAiAsk from "./SeriesAiAsk";
+import { aiDefaultsOf, type AiDefaults } from "./seriesRules";
 import type { Mood } from "./Mascot";
 import { StageSay } from "../stage/WorkStage";
 import { Arrow } from "./ui/StepHero";
@@ -14,28 +16,36 @@ const KINDS = [
   { icon: "🎮", label: "게임 개발", name: "게임 개발 일지", description: "게임을 만드는 과정을 화면 녹화로 기록해요." },
 ];
 
-const ASKS: { mood: Mood; title: string; say: string; tone: [string, string] }[] = [
+/** The last question of every kind: what the AI may do by default in this series (SeriesAiAsk). */
+const AI_ASK = { mood: "pointing" as Mood, title: "AI를 어떻게 쓸까요?", say: "이 시리즈의 기본 설정이 돼요. 나중에 시리즈 설정에서 바꿀 수 있어요.",
+  tone: ["var(--violet)", "var(--violet-soft)"] as [string, string], ai: true };
+
+const ASKS: { mood: Mood; title: string; say: string; tone: [string, string]; ai?: boolean }[] = [
   { mood: "hello", title: "어떤 영상을 만들까요?", say: "시리즈 이름을 지어 주세요. 아래에서 골라도 돼요.", tone: ["var(--sun)", "var(--sun-soft)"] },
   { mood: "writing", title: "어떤 내용을 담나요?", say: "한두 문장이면 돼요. AI가 이걸 읽고 주제를 골라요.", tone: ["var(--pink)", "var(--pink-soft)"] },
   { mood: "folder", title: "찍은 파일은 어디에 모으나요?", say: "다른 컴퓨터나 휴대폰에서 찍은 파일이 들어오는 폴더예요. 나중에 정해도 돼요.", tone: ["var(--sky)", "var(--sky-soft)"] },
+  AI_ASK,
 ];
 
 /** A simple Python game series: its name and what the game is. Nothing is filmed elsewhere, so no folder question. */
 const PY_ASKS: typeof ASKS = [
   { ...ASKS[0], title: "어떤 게임을 만들까요?", say: "게임 이름을 지어 주세요." },
   { ...ASKS[1], title: "어떤 게임인가요?", say: "한두 문장이면 돼요. AI가 이걸 읽고 게임을 만들어요." },
+  AI_ASK,
 ];
 
-/** Making a series, one question per screen: its name, what it is about, where recorded files arrive.
+/** Making a series, one question per screen: its name, what it is about, where recorded files arrive, what the AI
+ *  may do by default.
  *  Everything else (speaker name, style guide, game connection) waits in the series settings. With
  *  kind="python" it makes a simple Python game series instead; the examples, which would pick another kind, hide. */
-export default function SetupWizard({ first, defaultCreator, kind, onClose, onCreated }: {
-  first: boolean; defaultCreator?: string; kind?: "python"; onClose: () => void; onCreated: (overview: SeriesOverview, name: string) => void;
+export default function SetupWizard({ first, defaultCreator, kind, settings, onClose, onCreated }: {
+  first: boolean; defaultCreator?: string; kind?: "python"; settings?: Parameters<typeof aiDefaultsOf>[1]; onClose: () => void; onCreated: (overview: SeriesOverview, name: string) => void;
 }) {
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [materialsPath, setMaterialsPath] = useState("");
+  const [ai, setAi] = useState<AiDefaults>(() => aiDefaultsOf(null, settings));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const desktop = window.aionDesktop;
@@ -53,7 +63,7 @@ export default function SetupWizard({ first, defaultCreator, kind, onClose, onCr
     setError("");
     try {
       const body = { name, description, materialsPath: materialsPath.trim(), ...(defaultCreator ? { creatorName: defaultCreator } : {}),
-        ...(python ? { gameKind: "python" } : {}) };
+        ...(python ? { gameKind: "python" } : {}), aiEdit: ai.aiEdit, aiFinish: ai.aiFinish };
       onCreated(await api<SeriesOverview>("/api/series", "POST", body), name.trim());
     } catch (e) {
       setError((e as Error).message);
@@ -65,8 +75,8 @@ export default function SetupWizard({ first, defaultCreator, kind, onClose, onCr
     if (last) void create();
     else setStep(step + 1);
   };
-  const label = saving ? "만드는 중…" : step === 0 ? "다음" : python ? "시작하기" : step === 1 ? (description.trim() ? "다음" : "건너뛰기")
-    : materialsPath.trim() ? "이 폴더로 시작하기" : "폴더는 나중에 · 시작하기";
+  const label = saving ? "만드는 중…" : last ? "이대로 시작하기" : step === 0 ? "다음" : step === 1 ? (description.trim() || python ? "다음" : "건너뛰기")
+    : materialsPath.trim() ? "다음" : "폴더는 나중에";
   return (
     <main className="ep-wizard" style={{ "--tone": ask.tone[0], "--tone-soft": ask.tone[1] } as CSSProperties}>
       <form className="ep-card ep-wizard-card" aria-label="시리즈 만들기" onSubmit={(e) => {
@@ -108,7 +118,8 @@ export default function SetupWizard({ first, defaultCreator, kind, onClose, onCr
                 : "예: 노트북으로 녹화한 수업 화면과 휴대폰으로 찍은 교실 모습으로 매주 한 편씩 정리해요."}
               onChange={(e) => setDescription(e.target.value)} />
           )}
-          {step === 2 && (
+          {ask.ai && <SeriesAiAsk value={ai} onChange={setAi} kind={python ? "python" : ""} />}
+          {step === 2 && !ask.ai && (
             <>
               {desktop?.chooseFolder && (
                 <button type="button" className={`ep-folder${materialsPath ? " picked" : ""}`} onClick={() => void pickFolder()}>

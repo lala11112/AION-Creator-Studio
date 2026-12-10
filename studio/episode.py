@@ -4,10 +4,10 @@ import json
 import time
 from datetime import datetime
 
-from . import ai_router
+from . import ai_router, gamekit
 from .ai_router import JOB_PARTS
-from .episode_prompts import (draft_prompt, game_mode, recipe_prompt, sources_for, topic_prompt, validated_draft,
-                              validated_recipe_suggestion, validated_topics)
+from .episode_prompts import (LENGTHS_OF_VIDEO, build_film, draft_prompt, game_mode, recipe_prompt, sources_for, topic_prompt,
+                              validated_draft, validated_recipe_suggestion, validated_topics)
 from .capture import unity_project_open, unity_root
 from .materials import for_prompt
 from .production import build_board, needs_game, process_running, python_readiness, readiness, scene_time
@@ -108,6 +108,10 @@ class EpisodeService:
             title = game_title(read_game(folder))
             context['game'] = {'path': '', 'status': f'Game title: {title}' if title else 'No game file yet: the first scene writes it.',
                                'recentCommits': summaries(folder)}
+        elif series.get('gameProjectPath'):
+            kit = gamekit.summary(self.studio, series)
+            if kit:
+                context['kit'] = kit
         return context
 
     def production(self, project_id):
@@ -201,7 +205,7 @@ class EpisodeService:
         ai_router.choose(self.studio, JOB_PARTS[action])
         snapshot = self.studio.store.get(project_id)
         episode = episode_of(snapshot)
-        note, carry = '', {}
+        note, carry, length = '', {}, 'short'
         if action == 'episode-draft':
             # A redraft may bring a new topic or mood (8.3). They are checked now and written only when the new
             # scenes arrive: a refused, failed or cancelled redraft must leave a finished episode as it was.
@@ -216,6 +220,10 @@ class EpisodeService:
             if not isinstance(note, str) or len(note.strip()) > 200:
                 raise Invalid('바라는 점은 200자 안쪽으로 써 주세요.')
             note = note.strip()
+            # How long the video is: asked on the topic screen and kept with the episode, so 다시 받기 keeps it.
+            length = data.get('length') or episode.get('length') or 'short'
+            if length not in LENGTHS_OF_VIDEO:
+                raise Invalid('영상 길이를 다시 골라 주세요.')
             if snapshot['scenes'] and data.get('replace') is not True:
                 raise Invalid('이미 장면이 있어요. 새 초안으로 바꾸려면 바꾸기를 확인해 주세요.')
             if snapshot['scenes']:
@@ -263,8 +271,9 @@ class EpisodeService:
             # The script's AI speaker is the AI that builds the game ("[Claude]", "[Codex]", "[Gemini]").
             builder = ai_router.SPEAKERS.get(ai_router.resolve(ai_router.effective(self.studio), 'game')['ai'], 'Claude')
             prompt = draft_prompt(carry.get('topic') or episode['topic'], carry.get('recipe') or episode['recipe'],
-                                  library, context, listed, note, builder)
-            draft = validated_draft(ask(prompt, progress, cancel), sources_for(context), ids, trim=game_mode(context))
+                                  library, context, listed, note, builder, length)
+            draft = validated_draft(ask(prompt, progress, cancel), sources_for(context), ids, trim=game_mode(context),
+                                    build=build_film(context))
             self.studio.check_cancel(cancel)
             scenes = [{**copy.deepcopy(DEFAULT_SCENE), **scene} for scene in draft['scenes']]
             def replace(project, ep):
@@ -283,8 +292,9 @@ class EpisodeService:
                 if 'recipe' in carry:
                     ep['recipe'] = copy.deepcopy(carry['recipe'])
                 # draftedAt: these scenes came from a draft, so an untouched outline may be replaced without asking.
-                ep.update(flow=draft['flow'], confirmedAt=None, draftedAt=now())
+                ep.update(flow=draft['flow'], confirmedAt=None, draftedAt=now(), length=length)
                 ep.pop('linesEditedAt', None)       # the edited lines went with the old scenes
+                ep.pop('needs', None)               # and so did what those scenes needed (needs.py)
             self._set(project_id, replace)
             return {'scenes': len(scenes), 'materials': len(draft['materials'])}
 

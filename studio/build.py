@@ -35,7 +35,7 @@ from .series_store import game_kind
 from .store import Invalid, atomic_json, now
 from .subscriptions import CLAUDE_EXE
 from .toolopen import ToolClosed
-from . import gamekit, unity_dialogs
+from . import gamekit, unity_dialogs, unity_drive
 from .unity_project import ready_repo
 from .workorder import work_order
 
@@ -132,6 +132,9 @@ class BuildTools:
     kit: Callable = field(default=gamekit.prepare)   # the series' asset packs and 3D models, into the game
     # Unity's own question boxes, answered while a run lasts so one of them does not stop it (unity_dialogs.py).
     dialogs: Callable = field(default=lambda root, told: unity_dialogs.Keeper(root, told))
+    # A run of the AI that ended on its way leaves no Play mode on, unless the user's own was on before it began.
+    play_stopped: Callable = field(default=lambda game: unity_drive.play_stopped(unity_root(game)))
+    calm: Callable = field(default=lambda game: unity_drive.calm(unity_root(game)))
     py_check: Callable = check_game
     py_film: Callable = film_game
     obs_running: Callable = field(default=lambda: process_running('obs64.exe'))
@@ -278,6 +281,13 @@ class BuildService:
             except Invalid as exc:
                 raise Invalid('게임에 넣은 3D 모델과 에셋을 git에 저장하지 못했어요. ' + str(exc)) from None
 
+    def _kit(self, project, series, root):
+        """The work order's words about what is in the game for this series, and what the creator chose for this
+        episode's own needs (needs.py): basic shapes where no model was made, the sounds that were picked."""
+        needs = getattr(self.studio, 'needs', None)
+        parts = [gamekit.brief(self.studio, series, root), needs.brief(project, root) if needs is not None else '']
+        return '\n\n'.join(part for part in parts if part)
+
     def _check_obs(self):
         """OBS's websocket answers. Its process exists a few seconds before the websocket does, so a running OBS is
         tried again (OBS_RETRIES more times, OBS_RETRY_SECONDS apart) before the start is refused."""
@@ -326,7 +336,7 @@ class BuildService:
             folder = self._media_root(project) / 'Sources' / f'{datetime.now():%Y-%m-%d}-aion-{project_id[:8]}'
             recorder = self.tools.lapse(unity_root(game), folder / f'scene-{index + 1}-dev-{datetime.now():%H%M%S}.mp4',
                                         self.studio.media.ffmpeg)
-        started, result, tests, error, failure = None, None, None, None, ''
+        started, result, tests, error, failure, ours = None, None, None, None, '', False
         git_config = config_fingerprint(game)  # compared before AION commits the agent's work
         try:
             if recorder:
@@ -343,8 +353,9 @@ class BuildService:
             root = unity_root(game)
             series = self.studio.series.of_project(project) or {}
             about = {'title': series.get('name') or '', 'prefix': demo_prefix(str(game)),
-                     'folder': '' if root == Path(game) else root.name, 'kit': gamekit.brief(self.studio, series, root),
+                     'folder': '' if root == Path(game) else root.name, 'kit': self._kit(project, series, root),
                      'show_ui': self._show_ui(project, scene_id)}
+            ours = self.tools.play_stopped(game)   # a Play mode that is on now is the user's: never ended
             for attempt in (1, 2):
                 self._put(project_id, scene_id, attempts=attempt)
                 order = work_order(project, scene, context, note=note, failure=failure, seconds=seconds, mcp=mcp_kind(servers),
@@ -364,6 +375,8 @@ class BuildService:
                 error = '테스트를 두 번 다 통과하지 못했어요. ' + (tests.get('error') or ('실행된 테스트가 0개예요.' if tests.get('ok') else ''))
         except Exception as exc:  # every failure (OSError, a CLI timeout...) takes the same stash + needs_check path
             error = str(exc)
+            if ours:
+                self.tools.calm(game)
         finally:
             if started is not None:
                 try:

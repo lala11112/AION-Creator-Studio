@@ -118,7 +118,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
           필요한 프로그램이 다 있는지 궁금하면 <button className="ep-link" type="button" onClick={onOpenSetup}>준비물 챙기기</button>를 눌러 봐요.
         </p>
       )}
-      <p className="ep-muted">앱 전체에 쓰는 설정이에요.</p>
+      <p className="ep-muted">앱 전체에 쓰는 설정이에요. 시리즈 설정에서 AI 기본 설정을 정한 시리즈는 아래 꾸미기·다듬기 스위치보다 그쪽을 따라요.</p>
 
       <label className="ep-toggle">
         <input type="checkbox" autoFocus checked={expertMode} onChange={(e) => setExpertMode(e.target.checked)} />
@@ -196,7 +196,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
               onChange={(e) => setFalKey(e.target.value)} />
             <button className="ep-btn ghost" disabled={!falKey.trim()} onClick={saveKey}>키 저장</button>
           </div>
-          <small>AI 목소리를 만들 때만 필요해요. 키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
+          <small>AI 목소리와 글로 만드는 3D 모델에 필요해요. 키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
         </div>
       </div>
 

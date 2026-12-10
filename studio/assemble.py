@@ -232,7 +232,7 @@ class EpisodeAssembler:
                 missing['cuts'] += sum(1 for c in cuts if not (c['footage'] and Path(c['footage']['path']).is_file()))
                 parts.append({'scene': scene, 'timeline': timeline, 'sources': sources, 'cuts': cuts, 'lines': own})
             finish = self._finish(project, progress, cancel)
-            on = fx.switches(self.studio.settings)
+            on = fx.switches(self.studio.settings_of(project))
             timelines = [p['timeline'] for p in parts]
             effects = self._effects(project, lines, timelines, on, refresh, progress, cancel) if any(on.values()) else None
             placed = effects['placed'] if effects and effects['placed'] and effects['placed']['items'] else None
@@ -582,7 +582,7 @@ class EpisodeAssembler:
         """What the YouTube finish adds to this episode, or None when it is switched off: the words in force, the
         music track ({..., 'path'} or None), and whether the opening and the vertical video are wanted. The AI is asked
         for the words once per script; 'asked' is what the project keeps of that (None when nobody was asked)."""
-        on = finish_switches(self.studio.settings)
+        on = finish_switches(self.studio.settings_of(project))
         if not on['on']:
             return None
         series, asked = self.studio.series.of_project(project), None

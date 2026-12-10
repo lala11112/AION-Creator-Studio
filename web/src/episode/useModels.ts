@@ -76,14 +76,15 @@ export function useModels(seriesId: string) {
 
   /** Make one model. `confirmUsd` is the amount its card showed, the model's own quoteUsd: the engine takes no other.
    *  This is the only call that spends money, and only a press reaches it. */
-  async function make(id: string, confirmUsd: number) {
+  async function make(id: string, confirmUsd: number, only?: "image") {
     if (following.current.has(id)) return;
     following.current.add(id);
     setError(null);
     setRuns((all) => ({ ...all, [id]: { fraction: 0, message: "", queued: true } }));
     let failed = "";
     try {
-      let job = await api<Job>(one(id, "make"), "POST", { confirmUsd });
+      // only: just the concept picture, to look at before the mesh is paid for (재료 고르기).
+      let job = await api<Job>(one(id, "make"), "POST", { confirmUsd, ...(only ? { only } : {}) });
       void read().catch(() => undefined);
       while (job.status === "queued" || job.status === "running") {
         await wait(1000);

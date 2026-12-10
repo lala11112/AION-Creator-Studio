@@ -241,7 +241,7 @@ function ModelCard({ model, listing, seriesId, models }: { model: Model3D; listi
   const paying = ask?.what === "pay" && action?.kind === "pay" && action.usd === ask.usd ? ask : null;
   const parts = owedLine(listing.prices, model);
   const spent = spentLine(model, phase);
-  const lines = [modelFacts(model), movesLine(model), stepsLine(model), costLine(model, phase)].filter(Boolean);
+  const lines = [modelFacts(model), movesLine(model), stepsLine(model, phase), costLine(model, phase)].filter(Boolean);
   const picture = `/api/series/${encodeURIComponent(seriesId)}/models/${encodeURIComponent(model.id)}/image?v=${encodeURIComponent(model.updatedAt ?? "")}`;
   function pay() {
     if (!paying || !payArmed(paying.at, Date.now())) return;

@@ -9,6 +9,8 @@ export const EXPECTED: Record<string, Expected> = {
   "recipe-suggest": { seconds: 25, label: "30초 안팎", title: "이번 편 레시피를 고르는 중이에요" },
   // The time of a short draft (3 scenes) is not measured yet; the numbers are those of the 7-scene drafts.
   "episode-draft": { seconds: 180, label: "2~4분", title: "줄거리를 쓰고 있어요" },
+  "needs-suggest": { seconds: 60, label: "1분 안팎", title: "장면에 필요한 재료를 찾는 중이에요" }, // not measured yet
+  "cut-sketch": { seconds: 25, label: "30초 안팎", title: "화면을 그림으로 그리는 중이에요" },
   "voice-tts": { seconds: 15, label: "줄마다 10초 안팎", title: "목소리를 만드는 중이에요" },
   "voice-tts-fetch": { seconds: 10, label: "10초 안팎", title: "TTS 결과를 가져오는 중이에요" },
   "footage-capture": { seconds: 30, label: "컷마다 20초 안팎", title: "유니티에서 촬영하는 중이에요" },

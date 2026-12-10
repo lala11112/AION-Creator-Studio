@@ -14,6 +14,7 @@ from decimal import Decimal
 from . import pcvoice
 from .episode import refuse_while_drafting
 from .fal import FalError
+from .spoken import spoken
 from .store import Invalid, now
 from .voice import voice_lines
 
@@ -35,12 +36,14 @@ ATTENTION = ('tts_submitting', FAILED)
 
 
 def estimate(texts, model):
-    """Price rounded up to a tenth of a cent, so the quote is never below the bill."""
-    usd = Decimal(sum(len(t) for t in texts)) * Decimal(MODELS[model]['usdPer1000']) / 1000
+    """Price rounded up to a tenth of a cent, so the quote is never below the bill. The voice is sent the line as
+    it is said (spoken.py), so that is what is counted."""
+    usd = Decimal(sum(len(spoken(t)) for t in texts)) * Decimal(MODELS[model]['usdPer1000']) / 1000
     return float(Decimal(math.ceil(usd * 1000)) / 1000)
 
 
 def payload(model, text, voice):
+    text = spoken(text)   # '3D' is read '쓰리디'; the captions keep the line as written
     if model == MINIMAX:
         return {'prompt': text, 'voice_setting': {'voice_id': voice}, 'language_boost': 'Korean', 'output_format': 'url'}
     return {'text': text, 'voice': voice, 'language_code': 'ko', 'output_format': 'mp3_44100_128'}
@@ -150,7 +153,7 @@ class TtsService:
                 try:
                     wav = work / 'pc-voice.wav'
                     try:
-                        pcvoice.synthesize(line['text'], wav, voice)
+                        pcvoice.synthesize(spoken(line['text']), wav, voice)
                         self.studio.voice.attach(project_id, key, wav, 'tts', {'model': PC_VOICE, 'voiceName': voice, 'usd': 0})
                     except Invalid:  # made, but unreadable or too short
                         raise pcvoice.PcVoiceError(pcvoice.FAILED) from None

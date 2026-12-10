@@ -20,7 +20,8 @@ import SeriesSection from "./SeriesSection";
 import SeriesSettings from "./SeriesSettings";
 import { setupNote, type SetupState } from "./setupRules";
 import SetupSheet from "./SetupSheet";
-import { activeSeries, episodesOf, isGameSeries, seriesOf } from "./seriesRules";
+import { activeSeries, aiAsked, episodesOf, isGameSeries, seriesOf, settingsFor } from "./seriesRules";
+import { SeriesAiDialog } from "./SeriesAiAsk";
 import SetupWizard from "./SetupWizard";
 import { seriesSlots } from "./slotRules";
 import StepView from "./StepView";
@@ -71,9 +72,9 @@ export type EpisodeContext = {
 const NO_SERIES: SeriesState = { activeId: null, defaultId: null, items: [] };
 const IDLE: TvPhase = { kind: "idle" };
 /** The colour of each step: its headline marks and its sparkles. */
-const TONE: Record<Step, string> = { series: "sun", topic: "teal", outline: "mint", recipe: "pink", script: "mint", lines: "mint", board: "sky", voice: "violet", final: "sun" };
+const TONE: Record<Step, string> = { series: "sun", topic: "teal", outline: "mint", recipe: "pink", script: "mint", lines: "mint", prep: "mint", board: "sky", voice: "violet", final: "sun" };
 /** The screens opened from the outline, named after it on the paper. */
-const UNDER: Partial<Record<Step, string>> = { recipe: "분위기", script: "대본", lines: "대사" };
+const UNDER: Partial<Record<Step, string>> = { recipe: "분위기", script: "대본", lines: "대사", prep: "재료" };
 /** The one line along the bottom of each work screen. */
 const TIPS: Record<Scene, string> = {
   wizard: "시리즈는 로비 위쪽의 시리즈 이름을 누르면 언제든 바꿀 수 있어요.",
@@ -82,6 +83,7 @@ const TIPS: Record<Scene, string> = {
   recipe: "어떤 분위기든 좋아요. 마음 가는 대로 골라 봐요.",
   script: "대본은 한 장면씩 편하게 고칠 수 있어요.",
   lines: "대사는 한 줄씩 넘기면서 볼 수 있어요.",
+  prep: "지금 기본 도형으로 가도, 나중에 시리즈 설정에서 3D 모델을 만들어 넣을 수 있어요.",
   board: "AI가 게임을 만드는 과정이 그대로 영상 소재가 돼요.",
   voice: "녹음이 부담스러우면 TTS 목소리로 채워도 돼요.",
   final: "한 편씩 쌓인 영상이 그대로 개발 포트폴리오가 돼요.",
@@ -100,6 +102,8 @@ export default function EpisodeApp() {
   const [seriesState, setSeriesState] = useState<SeriesState>(NO_SERIES);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const [editing, setEditing] = useState<Series | null>(null);
+  // A series made from the lobby (a connected or new Unity game) is asked once what the AI may do in it.
+  const [aiAsk, setAiAsk] = useState<Series | null>(null);
   /** The series wizard, if open: a plain series, or a simple Python game series. */
   const [wizard, setWizard] = useState<"" | "plain" | "python">("");
   const [flash, setFlash] = useState<string | null>(null);
@@ -137,7 +141,9 @@ export default function EpisodeApp() {
     keep(next.series);
     // The connected game's series is the one in use: an episode of another series is put away.
     if (project && seriesOf(next.series, project.seriesId)?.id !== next.series.activeId) setProject(null);
-    const name = activeSeries(next.series)?.name;
+    const made = activeSeries(next.series);
+    if (made && !aiAsked(made)) setAiAsk(made);
+    const name = made?.name;
     setFlash(name ? `«${name}» 게임이 연결됐어요! 이제 첫 편을 만들어 볼까요?` : null);
     setStep("series");
   });
@@ -315,7 +321,7 @@ export default function EpisodeApp() {
       setSettingsOpen(true);
     }, () => undefined);
   const context: EpisodeContext = {
-    project, settings, setProject, reload, createProject, openProject, go, openSettings, saveSettings,
+    project, settings: settingsFor(settings, currentSeries), setProject, reload, createProject, openProject, go, openSettings, saveSettings,
     setLeaveGuard: (guard) => {
       leaveGuard.current = guard;
     },
@@ -459,7 +465,7 @@ export default function EpisodeApp() {
             onHome={toLobby} onGo={(id) => go(id as Step)} onManual={() => setManual(true)} onSettings={() => openSettings()}>
             {error && <div className="ep-error" role="alert">{error}</div>}
             {seen.wizard ? (
-              <SetupWizard key={seen.wizard} first={!hasSeries} defaultCreator={currentSeries?.creatorName}
+              <SetupWizard key={seen.wizard} first={!hasSeries} defaultCreator={currentSeries?.creatorName} settings={settings}
                 kind={seen.wizard === "python" ? "python" : undefined} onClose={() => setWizard("")}
                 onCreated={(overview, name) => {
                   keep(overview);
@@ -488,10 +494,17 @@ export default function EpisodeApp() {
         )}
         {setupOpen && <SetupSheet onClose={() => setSetupOpen(false)} onState={onSetup} />}
         {editing && (
-          <SeriesSettings series={editing} onClose={() => setEditing(null)}
+          <SeriesSettings series={editing} settings={settings} onClose={() => setEditing(null)}
             onSaved={(overview) => {
               keep(overview);
               setEditing(null);
+            }} />
+        )}
+        {aiAsk && !editing && (
+          <SeriesAiDialog series={aiAsk} settings={settings} onClose={() => setAiAsk(null)}
+            onSaved={(overview) => {
+              keep(overview);
+              setAiAsk(null);
             }} />
         )}
         {past && inLobby && (

@@ -35,10 +35,10 @@ const POSE: Record<Mood, Pose> = {
 };
 
 /** Which screen the stage holds: a step of an episode, or the questions that make a series. */
-export type Scene = "wizard" | "topic" | "outline" | "recipe" | "script" | "lines" | "board" | "voice" | "final";
+export type Scene = "wizard" | "topic" | "outline" | "recipe" | "script" | "lines" | "prep" | "board" | "voice" | "final";
 export type Frame = { id: string; label: string; enabled: boolean };
 type SetName = "plan" | "make" | "voice" | "done";
-const SETS: Record<Scene, SetName> = { wizard: "plan", topic: "plan", outline: "plan", recipe: "plan", script: "plan", lines: "plan", board: "make", voice: "voice", final: "done" };
+const SETS: Record<Scene, SetName> = { wizard: "plan", topic: "plan", outline: "plan", recipe: "plan", script: "plan", lines: "plan", prep: "plan", board: "make", voice: "voice", final: "done" };
 /** What 별바람 says when the screen has nothing of its own to say. */
 const DEFAULT_SAY: Record<Scene, string> = {
   wizard: "차근차근 물어볼게요. 금방 끝나요!",
@@ -47,6 +47,7 @@ const DEFAULT_SAY: Record<Scene, string> = {
   recipe: "어떤 분위기가 좋을까요? 마음 가는 대로 골라 봐요.",
   script: "대본은 한 장면씩 편하게 고치면 돼요.",
   lines: "대사를 한 줄씩 넘겨 봐요.",
+  prep: "만들기 전에 재료부터 같이 골라요.",
   board: "만드는 과정은 제가 전부 찍어 둘게요!",
   voice: "이제 목소리를 입혀요. 한 줄씩 편하게 읽어 주세요!",
   final: "자막이랑 효과음은 제가 붙여 놨어요. 버튼 하나면 끝!",

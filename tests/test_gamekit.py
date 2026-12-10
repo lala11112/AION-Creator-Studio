@@ -383,6 +383,12 @@ class Models3DTests(unittest.TestCase):
         self.studio.series.update(self.sid, {'assetPacks': ['Hovl Studio/Particle Systems/Sword slashes.unitypackage',
                                                            'Gone/Away/Missing.unitypackage']})
         series = self.studio.series.get(self.sid)
+        # the script's AI hears of them before they are in the game: what is made and what is picked
+        self.assertEqual(gamekit.summary(self.studio, series),
+                         {'models': [{'name': '주인공', 'kind': 'character', 'moves': ['Idle', 'Slash']},
+                                     {'name': '도리이', 'kind': 'prop'}],
+                          'assetPacks': ['Sword slashes', 'Missing']})
+        self.assertIsNone(gamekit.summary(self.studio, self.studio.series.create({'name': '빈 시리즈'})))
         words = gamekit.brief(self.studio, series, self.game, store)
         self.assertIn('Hero «주인공» — 캐릭터, 키 1.7m', words)
         self.assertIn('움직임: Idle(반복) · Slash', words)

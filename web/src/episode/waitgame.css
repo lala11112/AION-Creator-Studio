@@ -1,0 +1,58 @@
+/* 별 받기 (WaitGame): a little game inside the AI wait card. It borrows the card's look from theme.css (ink lines,
+   pastel, heavy type) and keeps every rule of its own under ep-wg-. The lane's sizes (--wg-lane, --wg-ground,
+   --wg-hero) come from waitGameRules.ts through WaitGame.tsx, so the picture and the rules cannot drift apart. */
+.ep-wg-offer { justify-self: start; font-size: 13px; }
+
+.ep-wg { display: grid; gap: 6px; min-width: 0; padding-top: 8px; border-top: 2px dashed var(--hair); }
+.ep-wg-bar { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; font-size: 13.5px; font-weight: 800; }
+.ep-wg-bar strong { font-weight: 900; }
+.ep-wg-score { font-variant-numeric: tabular-nums; }
+.ep-wg-best { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ep-wg-fold { margin-left: auto; font-size: 13px; }
+
+/* The border sits outside the lane's own pixels (box-sizing is border-box everywhere), hence the 4px. */
+.ep-wg-lane { position: relative; height: calc(var(--wg-lane) + 4px); border: 2px solid var(--ink); border-radius: 14px; overflow: hidden; background: linear-gradient(var(--sky-soft), #fff 78%); user-select: none; -webkit-user-select: none; }
+/* A finger dragged sideways steers; dragged up or down it still scrolls the page. */
+.ep-wg-playing { touch-action: pan-y; }
+.ep-wg-ground { position: absolute; left: 0; right: 0; bottom: 0; height: var(--wg-ground); background: var(--mint); border-top: 2px solid var(--ink); }
+.ep-wg-cloud { position: absolute; font-size: 26px; line-height: 1; opacity: .6; pointer-events: none; animation: ep-wg-drift 14s ease-in-out infinite alternate; }
+.ep-wg-cloud-a { left: 9%; top: 10px; }
+.ep-wg-cloud-b { right: 13%; top: 30px; font-size: 20px; animation-duration: 19s; animation-direction: alternate-reverse; }
+
+/* ---------- A round ---------- */
+/* Placed by its middle: the rules count a faller's x and y there. */
+.ep-wg-fall { position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; display: grid; place-items: center; font-size: 21px; line-height: 1; pointer-events: none; will-change: transform; }
+/* left is 별바람's middle; the shoes sink a little into the grass so it stands on it. Position and mirroring use
+   translate and scale, which leaves transform free for the trot. */
+.ep-wg-hero { position: absolute; left: 0; bottom: calc(var(--wg-ground) - 3px); height: var(--wg-hero); width: auto; max-width: none; translate: -50% 0; pointer-events: none; filter: drop-shadow(2px 2px 0 rgba(43, 37, 64, .2)); }
+.ep-wg-run { animation: ep-wg-trot .26s ease-in-out infinite alternate; }
+.ep-wg-flip { scale: -1 1; }
+.ep-wg-pop { position: absolute; left: 0; bottom: calc(var(--wg-ground) + var(--wg-hero) + 2px); translate: -50% 0; font-size: 14px; font-weight: 900; color: var(--violet-deep); white-space: nowrap; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; pointer-events: none; animation: ep-wg-rise .7s var(--ease) forwards; }
+.ep-wg-bad { color: var(--danger); }
+
+/* ---------- Before and after a round ---------- */
+.ep-wg-rest { position: absolute; inset: 0 0 calc(var(--wg-ground) - 3px) 0; display: flex; justify-content: center; align-items: center; gap: 22px; padding: 0 10px; }
+.ep-wg-star { position: relative; flex: none; align-self: flex-end; padding: 0; border: none; background: none; line-height: 0; cursor: pointer; border-radius: 12px; }
+.ep-wg-rest-hero { height: var(--wg-hero); width: auto; max-width: none; filter: drop-shadow(2px 2px 0 rgba(43, 37, 64, .2)); animation: ep-wg-bob 2.6s ease-in-out infinite; }
+.ep-wg-rest-hero.ep-wg-hop { animation: ep-wg-hop .65s var(--spring); }
+/* The bubble grows to the left, away from the panel on 별바람's right, and takes two lines for a long cheer so it
+   still fits beside the panel in a narrow card. */
+.ep-wg-bubble { position: absolute; right: -18px; bottom: calc(100% + 13px); width: max-content; max-width: 112px; padding: 5px 10px; background: #fff; border: 2px solid var(--ink); border-radius: 12px; font-size: 12.5px; font-weight: 800; line-height: 1.3; color: var(--ink); text-align: center; word-break: keep-all; animation: ep-wg-in .25s var(--spring) both; }
+.ep-wg-bubble::after { content: ""; position: absolute; right: 29px; bottom: -6px; width: 8px; height: 8px; background: #fff; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); rotate: 45deg; }
+.ep-wg-panel { display: grid; justify-items: center; gap: 3px; min-width: 0; padding: 8px 16px; background: #fff; border: 2px solid var(--ink); border-radius: 14px; font-size: 12.5px; font-weight: 700; line-height: 1.4; text-align: center; word-break: keep-all; animation: ep-wg-in .3s var(--spring) both; }
+.ep-wg-panel strong { font-size: 15px; font-weight: 900; }
+.ep-wg-record { color: var(--violet-deep); font-weight: 900; }
+/* The app's button, at the size of this small panel. */
+.ep-wg .ep-wg-go { margin-top: 3px; padding: 4px 14px; font-size: 13.5px; border-width: 2px; border-radius: 10px; box-shadow: 2px 2px 0 var(--ink); }
+
+/* ---------- Motion ---------- */
+@keyframes ep-wg-drift { from { transform: translateX(-10px); } to { transform: translateX(14px); } }
+@keyframes ep-wg-trot { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-4px) rotate(4deg); } }
+@keyframes ep-wg-bob { 0%, 100% { transform: rotate(-2deg) translateY(0); } 50% { transform: rotate(0deg) translateY(-3px); } }
+@keyframes ep-wg-hop { 0%, 100% { transform: translateY(0) rotate(-2deg); } 35% { transform: translateY(-11px) rotate(5deg) scale(1.05); } 70% { transform: translateY(0) rotate(-5deg) scale(.97, 1.03); } }
+@keyframes ep-wg-rise { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-22px); } }
+@keyframes ep-wg-in { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
+/* The game itself still plays; only what moves for decoration stops. A "+1" then shows still for its moment. */
+@media (prefers-reduced-motion: reduce) {
+  .ep-wg-cloud, .ep-wg-run, .ep-wg-pop, .ep-wg-rest-hero, .ep-wg-rest-hero.ep-wg-hop, .ep-wg-bubble, .ep-wg-panel { animation: none; }
+}

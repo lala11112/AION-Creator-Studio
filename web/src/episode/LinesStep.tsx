@@ -4,10 +4,12 @@ import type { EpisodeContext } from "./EpisodeApp";
 import { episodeOf } from "./episodeSteps";
 import type { VoiceLine } from "./episodeTypes";
 import LineCard, { type CardMode } from "./LineCard";
+import LineScreen from "./LineScreen";
 import { allLines, endAction, keyAction, previousInScene, type ScriptLine } from "./lineRules";
 import { StageSay } from "../stage/WorkStage";
 import StepHero, { Arrow, SORRY } from "./ui/StepHero";
 import { useEpisodeJob } from "./useEpisodeJob";
+import { prepPending } from "./prepRules";
 import { isGameSeries } from "./seriesRules";
 import { useLineEdits } from "./useLineEdits";
 
@@ -39,7 +41,7 @@ export default function LinesStep({ context }: { context: EpisodeContext }) {
   const total = lines?.length ?? 0;
   const atEnd = total > 0 && index >= total;
   const line = lines && !atEnd ? lines[index] : null;
-  const end = endAction(!!episodeOf(project).confirmedAt, gameMode);
+  const end = endAction(!!episodeOf(project).confirmedAt, gameMode, prepPending(context.currentSeries, episodeOf(project)));
 
   function move(to: number) {
     edits.settle();
@@ -48,6 +50,7 @@ export default function LinesStep({ context }: { context: EpisodeContext }) {
   }
   async function finish() {
     if (end.go === "outline") return context.go("outline");
+    if (prepPending(context.currentSeries, episodeOf(project))) return context.go("prep");   // as the outline does
     const updated = await job.act("episode-confirm");
     if (!updated) return;
     if (gameMode) context.autoBuild.arm();      // the same press as the outline's [이대로 만들기]
@@ -87,10 +90,11 @@ export default function LinesStep({ context }: { context: EpisodeContext }) {
   return (
     <main className="ep-page narrow">
       {back}
-      {line && <StageSay mood="writing" text="대사를 한 줄씩 넘겨 봐요. 누르면 바로 고칠 수 있어요." />}
+      {line && <StageSay mood="writing" text="대사와 그때 화면을 같이 봐요. 누르면 바로 고칠 수 있어요." />}
       {line ? (
         <LineCard project={project} lines={lines} line={line} dim={previousInScene(lines, index)} me={context.currentSeries?.creatorName || "하이작"}
           position={`${index + 1} / ${total}`} mode={mode} setMode={setMode} edits={edits} allowInsert
+          screen={<LineScreen context={context} project={project} lines={lines} line={line} me={context.currentSeries?.creatorName || "하이작"} locked={edits.busy || mode !== "view"} />}
           primary={<button className="ep-btn big cta" disabled={edits.busy} onClick={() => move(index + 1)}>{index === total - 1 ? "다 봤어요" : "다음 줄"} <Arrow /></button>}
           links={(
             <>

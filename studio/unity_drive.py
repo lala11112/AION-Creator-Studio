@@ -178,6 +178,24 @@ class Editor:
                 continue
 
 
+def play_stopped(root, editor=None):
+    """Whether the Editor of a game the Unity CLI drives is out of Play mode. False when it cannot be asked."""
+    if editor is None and not can_drive(root):
+        return False
+    try:
+        return (editor or Editor(root)).play_mode() == 'stopped'
+    except Invalid:
+        return False
+
+
+def calm(root, editor=None):
+    """After a run of the AI that ended on its way (an error, [멈추기], a time limit): the Play mode it left on is
+    stopped, so the next press does not ask the user to stop a Play mode they never started (real run 12/9).
+    Only for a run that began out of Play mode (play_stopped): a game the user is playing is theirs. Never raises."""
+    if editor is not None or can_drive(root):
+        (editor or Editor(root)).settle()
+
+
 def run_tests(game_root, timeout=600, cancel=None, editor=None, pause=time.sleep):
     """The game's EditMode and PlayMode tests, as the capture package answers: ok, passed, failed, failures, error."""
     editor = editor or Editor(game_root)

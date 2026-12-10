@@ -56,9 +56,12 @@ LOOPING = {'Idle', 'Combat_Stance', 'Run_02', 'RunFast', 'Monster_Walk', 'Slow_O
 PIVOTS = ('bottom', 'center')
 KIT_ASSEMBLY = 'Aion.Models3D'
 BONE = re.compile(rb'([\x20-\x7e]{1,60})\x00\x01Model.{0,40}?LimbNode', re.S)
+# "보스가 한 손에 든다" in a prop's description drew the boss holding it, and the mesh was both (real run 12/9): the
+# words say the thing stands alone whoever the description says uses it.
 PROP_WORDS = ('{prompt}. A single game asset shown in a three-quarter front view, the whole object inside the frame with a '
-              'margin. Stylized 3D game asset render, clean shapes, matte materials. Isolated object on a plain flat light '
-              'gray background, soft even lighting, no shadow, no text.')
+              'margin. Only the object itself: nobody and nothing holds, wears or uses it in the picture, even when the '
+              'description says who does. Stylized 3D game asset render, clean shapes, matte materials. Isolated object '
+              'on a plain flat light gray background, soft even lighting, no shadow, no text.')
 CHARACTER_WORDS = ('Full-body character design for a 3D game: {prompt}. A humanoid with clearly separated arms and legs, '
                    'standing straight in a symmetric A-pose: arms straight and held about 40 degrees away from the body, '
                    'open empty hands, legs slightly apart, feet flat on the ground. Exact front view, the whole body '
@@ -327,7 +330,11 @@ class Models3D:
             raise Invalid('이 모델은 이미 만드는 중이에요.')
         if any((record or {}).get('state') == 'submitting' for record in (model.get('steps') or {}).values()):
             raise Invalid('fal.ai에 접수됐는지 모르는 요청이 있어요. fal.ai 대시보드에서 확인한 뒤 [다시 만들어도 돼요]를 눌러 주세요.')
-        usd = quote_usd(model)
+        # only='image': just the concept picture, to look at before the mesh (and its price) is decided.
+        only = (data or {}).get('only')
+        if only not in (None, 'image') or (only and 'image' not in owed(model)):
+            raise Invalid('이 모델은 그림을 이미 그렸어요.')
+        usd = step_price(model, 'image') if only else quote_usd(model)
         if (data or {}).get('confirmUsd') != usd:
             raise Invalid('금액이 바뀌었어요. 새 금액을 확인한 뒤 다시 눌러 주세요.')
         if not self.studio.fal.keys.status().get('connected'):
@@ -336,7 +343,7 @@ class Models3D:
 
         def run(progress, cancel):
             try:
-                self._run(series_id, model_id, progress, cancel)
+                self._run(series_id, model_id, progress, cancel, only)
             except Exception as exc:
                 self._change(series_id, model_id, lambda m: m.update(status='failed', error=str(exc)[:300]))
                 raise
@@ -403,7 +410,7 @@ class Models3D:
         client.download(url, part)
         part.replace(target)
 
-    def _run(self, series_id, model_id, progress, cancel):
+    def _run(self, series_id, model_id, progress, cancel, only=None):
         client, folder = self.client(), self.folder(series_id) / model_id
         model = self.get(series_id, model_id)
         count = len(steps_of(model))
@@ -421,6 +428,10 @@ class Models3D:
             self._fetch(client, picture, folder / name)
             files['concept'] = name
             self._change(series_id, model_id, lambda m: m.update(files=dict(files)))
+        if only == 'image':
+            # The picture is all that was asked and paid for: the model waits, as new, for its mesh.
+            self._change(series_id, model_id, lambda m: m.update(status='new', error=None))
+            return
         said('mesh')
         endpoint = CHARACTER if model['kind'] == 'character' else PROP
         mesh = mesh_result(model, self._answer(series_id, model_id, 'mesh', endpoint, mesh_payload(model, picture), client, cancel))

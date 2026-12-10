@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Summary } from "../types";
 import type { Series, SeriesState } from "./episodeTypes";
 import {
-  KIND_LABELS, PYTHON_LINE, activeSeries, episodeStage, episodesOf, gameKindOf, isGameSeries, materialsLine, seriesIcon, seriesOf,
+  AI_ASKS, KIND_LABELS, PYTHON_LINE, activeSeries, aiAsked, aiDefaultsOf, settingsFor, episodeStage, episodesOf, gameKindOf, isGameSeries, materialsLine, seriesIcon, seriesOf,
   seriesSaveBody, seriesSummary, showsGameStatus, shotListText,
 } from "./seriesRules";
 
@@ -118,5 +118,35 @@ describe("seriesSummary", () => {
   });
   it("turns markdown links into their text", () => {
     expect(seriesSummary("- [영상 기록](../x.md)은 저장소가 소유한다.")).toEqual(["영상 기록은 저장소가 소유한다."]);
+  });
+});
+
+describe("AI defaults of a series", () => {
+  it("starts from what the app does now and offers fal.ai", () => {
+    expect(aiDefaultsOf(null, {})).toEqual({ aiEdit: false, aiFinish: true, useFal: true });
+    expect(aiDefaultsOf(null, { fxSound: true, videoFinish: false })).toEqual({ aiEdit: true, aiFinish: false, useFal: true });
+    expect(aiDefaultsOf({ aiEdit: false, aiFinish: true, useFal: false }, { fxSound: true, videoFinish: false }))
+      .toEqual({ aiEdit: false, aiFinish: true, useFal: false });
+  });
+
+  it("knows a series that was never asked", () => {
+    expect(aiAsked({})).toBe(false);
+    expect(aiAsked({ useFal: false })).toBe(true);
+  });
+
+  it("lays a series' answers over the app's settings, and leaves the rest alone", () => {
+    const settings = { fxSound: false, fxScreen: true, videoFinish: true, videoBgm: true };
+    expect(settingsFor(settings, null)).toEqual(settings);
+    expect(settingsFor(settings, {})).toEqual(settings);
+    expect(settingsFor(settings, { aiEdit: true })).toEqual({ ...settings, fxSound: true, fxScreen: true });
+    expect(settingsFor(settings, { aiEdit: false, aiFinish: false })).toEqual({ fxSound: false, fxScreen: false, videoFinish: false, videoBgm: true });
+    expect(settings.fxScreen).toBe(true);        // the app's own settings are not changed
+  });
+
+  it("asks about fal.ai only for a Unity game", () => {
+    const asked = (kind: "" | "python" | "unity") => AI_ASKS.filter((a) => !a.only || a.only.includes(kind)).map((a) => a.key);
+    expect(asked("unity")).toEqual(["aiEdit", "aiFinish", "useFal"]);
+    expect(asked("python")).toEqual(["aiEdit", "aiFinish"]);
+    expect(asked("")).toEqual(["aiEdit", "aiFinish"]);
   });
 });

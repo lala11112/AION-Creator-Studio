@@ -168,6 +168,82 @@ def fx_answer(prompt):
     return {'cues': cues}
 
 
+NEEDS_MARKER = "List what this episode's game scenes need"   # studio.needs.PROMPT
+NEEDS = {'items': [
+    {'kind': 'model', 'name': 'StarCoin', 'label': '반짝이는 별', 'modelKind': 'prop', 'height': 0.6, 'scenes': [1, 2],
+     'why': '주인공이 모으는 별이 화면 한가운데 계속 보여요. 기본 도형이면 그냥 노란 공으로 보여요.',
+     'look': 'a chunky golden five-pointed star coin, glossy, cartoon style, game collectible'},
+    {'kind': 'model', 'name': 'JumpHero', 'label': '점프하는 주인공', 'modelKind': 'character', 'height': 1.4, 'scenes': [1, 2, 3],
+     'why': '모든 장면에 나오는 주인공이에요. 캡슐보다 캐릭터가 있어야 2단 점프가 눈에 들어와요.',
+     'look': 'a small round robot hero with big eyes and springy legs, bright blue, cartoon style'},
+    {'kind': 'music', 'name': 'StageTheme', 'label': '신나는 배경 음악', 'seconds': 30, 'free': 'bright', 'scenes': [1, 2, 3],
+     'why': '게임 장면이 조용하면 심심해요. 통통 튀는 음악이 점프 박자와 잘 맞아요.',
+     'look': 'upbeat chiptune platformer loop, bouncy bass, bright lead, 120 bpm, instrumental'},
+    {'kind': 'sfx', 'name': 'JumpSound', 'label': '점프 소리', 'seconds': 1, 'free': 'pop1', 'scenes': [1, 2],
+     'why': '점프할 때마다 소리가 나야 2단 점프가 두 번이라는 게 귀로도 들려요.',
+     'look': 'short springy cartoon jump boing'},
+    {'kind': 'sfx', 'name': 'StarPickup', 'label': '별 먹는 소리', 'seconds': 1, 'free': 'pickup', 'scenes': [2, 3],
+     'why': '별을 모을 때 반짝 소리가 나면 보는 사람도 모으는 재미를 느껴요.',
+     'look': 'bright sparkling coin pickup chime'},
+]}
+
+
+class FakeFal:
+    """fal.ai for the practice app (control file `fal-on`): every request is answered at once with a file made here.
+    Nothing is sent and nothing is paid."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def submit(self, endpoint, payload):
+        return {'requestId': 'practice', 'statusUrl': f'https://practice.fal.media/{endpoint}/status',
+                'responseUrl': f'https://practice.fal.media/{endpoint}/result'}
+
+    def status(self, status_url):
+        time.sleep(1.2)
+        return {'status': 'COMPLETED'}
+
+    def result(self, response_url):
+        if 'sound-effects' in response_url or 'music' in response_url:
+            return {'audio': {'url': 'https://practice.fal.media/sound.wav'}}
+        if 'nano-banana' in response_url:
+            return {'images': [{'url': 'https://practice.fal.media/picture.png'}]}
+        return {'game_glb': {'url': 'https://practice.fal.media/model.glb'}, 'model_glb': {'url': 'https://practice.fal.media/model.glb'}}
+
+    def download(self, url, destination):
+        kind = url.rsplit('.', 1)[-1]
+        Path(destination).write_bytes(self.files[kind])
+
+
+def practice_files():
+    """A picture, a sound and an (empty) model for FakeFal, made with the standard library."""
+    import io
+    import math
+    import struct
+    import wave
+    import zlib
+    width, height = 480, 270
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            near = math.hypot(x - width / 2, y - height / 2) < 70
+            rows += bytes((255, 214, 90) if near else (70 + y // 4, 60 + y // 6, 140 + x // 8))
+    chunk = lambda tag, data: struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
+    png = bytes([137, 80, 78, 71, 13, 10, 26, 10]) + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + \
+        chunk(b'IDAT', zlib.compress(bytes(rows), 6)) + chunk(b'IEND', b'')
+    sound = io.BytesIO()
+    with wave.open(sound, 'wb') as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(22050)
+        out.writeframes(b''.join(struct.pack('<h', int(9000 * math.sin(i * (.12 + i / 60000)) * max(0, 1 - i / 11025))) for i in range(11025)))
+    text = b'{"asset":{"version":"2.0"}} '
+    text += b' ' * (-len(text) % 4)
+    glb = struct.pack('<4sII', b'glTF', 2, 20 + len(text)) + struct.pack('<I4s', len(text), b'JSON') + text
+    return {'png': png, 'wav': sound.getvalue(), 'glb': glb}
+
+
 def git(folder, *args):
     done = subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True, encoding='utf-8', errors='replace',
                           creationflags=NO_WINDOW)
@@ -335,6 +411,8 @@ def main():
             wait_flag(f'hold-{part}', cancel, AIError('cancelled', code='cancelled'))
             if part == 'topic':
                 return TOPICS
+            if part == 'draft' and prompt.startswith(NEEDS_MARKER):
+                return NEEDS
             if part == 'draft':
                 found = re.search(r'"topic":\s*\{[^}]*?"title":\s*"([^"]+)"', prompt, re.S)
                 title = found.group(1) if found else ''
@@ -441,6 +519,10 @@ def main():
     with InstanceLock(data):
         studio = Studio(data)
         unity_stand_in(studio, game, control, template, wait_flag)
+        if (control / 'fal-on').exists():
+            fal = FakeFal(practice_files())
+            studio.models3d.client = studio.sounds.client = studio.screens.client = lambda: fal
+            studio.fal.keys.status = lambda: {'connected': True, 'last4': '0000'}
         server = make_server(studio, args.port, web_root=args.repo.resolve() / 'web' / 'dist')
 
         def commands():

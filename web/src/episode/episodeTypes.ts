@@ -57,6 +57,37 @@ export type EpisodeState = {
   linesEditedAt?: string | null;
   /** Set when the scenes arrived as a draft. Scenes without it (older episodes, the old editor) may be hand-made. */
   draftedAt?: string | null;
+  /** How long the video is, as picked on the topic screen; a redraft keeps it. Absent: short. */
+  length?: VideoLength | null;
+  /** What the scenes need and what was chosen for each; gone when a new draft replaces the scenes. */
+  needs?: Needs | null;
+};
+
+export type VideoLength = "short" | "long";
+
+export type NeedKind = "model" | "music" | "sfx";
+/** studio/needs.py: one thing the episode's game scenes need that the game does not have yet. `choice` is the
+ *  creator's: make (fal.ai), basic (basic shapes, a free sound) or not chosen yet. `refId` is the series' model or
+ *  sound it became. */
+export type NeedItem = {
+  id: string; kind: NeedKind; name: string; label: string; why: string; look: string; scenes: number[];
+  choice: "make" | "basic" | null; refId: string | null;
+  modelKind?: ModelKind; height?: number; seconds?: number; free?: string | null;
+};
+export type Needs = { items: NeedItem[]; askedAt: string | null; decidedAt: string | null };
+/** studio/screens.py: the picture of one cut, drawn from `content` (the cut's words then). */
+export type CutSketch = { request?: { state?: string; usd?: number }; file?: string; content?: string; at?: string };
+
+/** studio/sounds.py public(): music or a sound effect of a series, made by fal.ai or one of the app's own. */
+export type GameSound = {
+  id: string; name: string; label: string; prompt: string; kind: "music" | "sfx"; seconds: number; loop: boolean;
+  status: "new" | "working" | "failed" | "ready"; source: "fal" | "free"; free: string | null; file: string | null;
+  error: string | null; step: ModelStepState; usd: number; quoteUsd: number;
+};
+export type FreeSound = { id: string; name: string; use: string; seconds: number };
+/** GET /api/series/{id}/sounds. */
+export type SoundListing = {
+  sounds: GameSound[]; falConnected: boolean; needKey: string; free: { music: FreeSound[]; sfx: FreeSound[] }; gameFolder: string;
 };
 
 export type EpisodeScene = {
@@ -104,6 +135,8 @@ export type EpisodeProject = {
   scenes: EpisodeScene[];
   episode?: EpisodeState;
   production?: { scenes: Record<string, SceneBuild> };
+  /** Pictures of cuts, by cut id. */
+  sketches?: Record<string, CutSketch>;
   [key: string]: unknown;
 };
 
@@ -144,6 +177,12 @@ export type Series = {
   assetPacks?: string[];
   /** Unity only: scene clips are filmed with the game's own text (health bars, combo numbers) on screen. Missing means off. */
   clipUi?: boolean;
+  /** What the series lets the AI do by default, asked when it is made (studio/series_store.py AI_FLAGS). Missing: the
+   *  app's own settings decide. aiEdit: effects the AI places in the video. aiFinish: Shorts, thumbnail, music.
+   *  useFal: paid fal.ai work (3D models, sounds, pictures) is offered first. */
+  aiEdit?: boolean;
+  aiFinish?: boolean;
+  useFal?: boolean;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -273,7 +312,7 @@ export type HomeHook = {
 };
 
 /** recipe, script and lines are opened from the outline; they are not steps of the header. */
-export type Step = "series" | "topic" | "outline" | "recipe" | "script" | "lines" | "board" | "voice" | "final";
+export type Step = "series" | "topic" | "outline" | "recipe" | "script" | "lines" | "prep" | "board" | "voice" | "final";
 
 /** studio/voice.py: one spoken line = one audio file (my take or a character's TTS). */
 export type VoiceLine = {

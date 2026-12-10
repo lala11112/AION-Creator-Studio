@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STEPS, canEnter, firstOpenStep, litStep, stepLabel } from "./episodeSteps";
+import { LONG_GAME_NOTE, STEPS, VIDEO_LENGTHS, canEnter, episodeOf, firstOpenStep, litStep, stepLabel } from "./episodeSteps";
 import type { EpisodeProject } from "./episodeTypes";
 
 const project = (episode: Partial<EpisodeProject["episode"]> = {}, scenes = 0): EpisodeProject => ({
@@ -81,5 +81,12 @@ describe("stepLabel", () => {
     expect(stepLabel(board, true)).toBe("제작");
     expect(stepLabel(board, false)).toBe("촬영 목록");
     expect(stepLabel(STEPS[0], false)).toBe("시리즈");
+  });
+  it("asks how long the video is with the two sizes the engine drafts", () => {
+    expect(VIDEO_LENGTHS.map((choice) => choice.id)).toEqual(["short", "long"]);   // studio/episode_prompts.py LENGTHS_OF_VIDEO
+    expect(VIDEO_LENGTHS[1].label).toContain("3~5분");
+    expect(LONG_GAME_NOTE).toContain("한두 시간");
+    expect(episodeOf(project()).length ?? "short").toBe("short");
+    expect(episodeOf(project({ length: "long" })).length).toBe("long");
   });
 });

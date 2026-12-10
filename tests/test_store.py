@@ -2,9 +2,11 @@ import io
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
-from studio.store import ProjectStore, Conflict, Invalid
+from studio import store as store_module
+from studio.store import ProjectStore, Conflict, Invalid, atomic_json
 
 
 class StoreTests(unittest.TestCase):
@@ -16,6 +18,26 @@ class StoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_a_file_someone_is_reading_is_written_a_moment_later(self):
+        # Windows refuses to replace a file another program has open; the write waits instead of failing the job.
+        path = Path(self.temp.name) / 'jobs-test' / 'one.json'
+        atomic_json(path, {'progress': .1})
+        real, refused = store_module.os.replace, []
+
+        def busy(source, target):
+            if len(refused) < 3:
+                refused.append(target)
+                raise PermissionError(5, '액세스가 거부되었습니다')
+            return real(source, target)
+
+        with mock.patch.object(store_module.os, 'replace', busy), mock.patch.object(store_module, 'REPLACE_PAUSE', 0):
+            atomic_json(path, {'progress': .5})
+        self.assertEqual((len(refused), json.loads(path.read_text(encoding='utf-8'))), (3, {'progress': .5}))
+        with mock.patch.object(store_module.os, 'replace', side_effect=PermissionError(5, '액세스가 거부되었습니다')),                 mock.patch.object(store_module, 'REPLACE_PAUSE', 0), self.assertRaises(PermissionError):
+            atomic_json(path, {'progress': .9})   # still refused after the wait: said, not swallowed
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'progress': .5})
+        self.assertEqual([item.name for item in path.parent.iterdir()], ['one.json'])   # no temporary file left
 
     def test_concurrent_edit_is_rejected_and_original_script_survives(self):
         first = self.store.get(self.project['id'])

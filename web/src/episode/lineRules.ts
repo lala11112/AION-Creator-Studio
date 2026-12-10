@@ -57,9 +57,9 @@ export function inverse(op: LineOp, before: ScriptLine[], key: string | null): L
 }
 
 /** The end card's one button: the outline's own button until the episode is confirmed, then the way back. */
-export function endAction(confirmed: boolean, gameMode: boolean): { label: string; hint?: string; go: "build" | "outline" } {
+export function endAction(confirmed: boolean, gameMode: boolean, prep = false): { label: string; hint?: string; go: "build" | "outline" } {
   if (confirmed) return { label: "줄거리로", go: "outline" };
-  return { ...primaryAction("ready", gameMode)!, go: "build" };
+  return { ...primaryAction("ready", gameMode, "", prep)!, go: "build" };
 }
 
 /** Who can say a new line: me first, then the people already speaking in this episode. No new names here. */

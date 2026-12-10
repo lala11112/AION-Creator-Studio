@@ -13,6 +13,7 @@ from studio.media import MediaEngine
 from studio.pcvoice import PcVoiceError
 from studio.server import Studio
 from studio.store import DEFAULT_SCENE, Invalid
+from studio.spoken import spoken
 from studio.tts import PC_VOICE, TtsService, estimate, payload
 from studio.voice import voice_lines
 
@@ -91,6 +92,20 @@ class TtsTest(unittest.TestCase):
         self.assertEqual(estimate(['기둥을 세웠어요'], MINIMAX), .001)
         self.assertEqual(payload(MINIMAX, '안녕', 'Casual_Guy')['language_boost'], 'Korean')
         self.assertEqual(payload(ELEVEN, '안녕', 'Brian')['language_code'], 'ko')
+
+    def test_the_voice_is_sent_the_line_as_it_is_said(self):
+        line = '저는 3D 모델링을 못 해요. 그래서 fal.ai에 맡겼어요.'
+        said = '저는 쓰리디 모델링을 못 해요. 그래서 팔 에이아이에 맡겼어요.'
+        self.assertEqual(spoken(line), said)
+        self.assertEqual(payload(ELEVEN, line, 'Brian')['text'], said)
+        self.assertEqual(payload(MINIMAX, line, 'Casual_Guy')['prompt'], said)
+        self.assertEqual(estimate([line], ELEVEN), estimate([said], ELEVEN))   # the quote counts what is sent
+        for written, read in (('HP가 0이에요', '에이치피가 0이에요'), ('NPC와 FPS', '엔피씨와 에프피에스'), ('AI가 UI를 고쳐요', '에이아이가 유아이를 고쳐요'),
+                              ('Claude Code와 Unity', '클로드 코드와 유니티'), ('Sword slashes PRO', 'Sword slashes 프로'),
+                              ('2D에서 3D로', '투디에서 쓰리디로')):
+            self.assertEqual(spoken(written), read)
+        for same in ('기둥을 세웠어요', 'WIN! MAX 콤보', 'MY SKY', 'email을 보내요', 'detail', 'MAIN', ''):
+            self.assertEqual(spoken(same), same)
 
     def test_settings_hold_model_and_character_voices(self):
         saved = self.studio.set_settings({'provider': 'codex', 'ttsModel': ELEVEN, 'ttsVoices': {'Claude': 'Brian'}})

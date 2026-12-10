@@ -314,7 +314,7 @@ class PublishService:
         auto = (bgm_library.pick(library, (project.get('episode') or {}).get('recipe')) or {}).get('id') if library else None
         return {'words': words, 'number': self.number(project), 'limits': {k: LIMITS[k] for k in ('hook', 'thumbnail')},
                 'bgm': {'choice': words['bgm'], 'auto': auto, 'tracks': tracks,
-                        'on': self.studio.settings.get('videoBgm') is not False},
+                        'on': self.studio.settings_of(project).get('videoBgm') is not False},
                 'changedAt': changed_at(project)}
 
     def _refuse_while_rendering(self, project_id):

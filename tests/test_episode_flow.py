@@ -140,8 +140,10 @@ class EpisodeFlowTest(unittest.TestCase):
         project = self.project()
         self.assertEqual(project['episode']['flow'], DRAFT['flow'])
         scene = project['scenes'][0]
-        # A new draft of a game series keeps one cut per scene that AION films itself (the dev cut is dropped).
-        self.assertEqual((scene['title'], scene['mainFun'], len(scene['cuts'])), ('기둥 너머의 공격', 'laugh', 1))
+        # A new draft of a Unity series: the app's own film of the build, then the one cut of the AI's that AION
+        # films itself (the AI's own dev cut is dropped).
+        self.assertEqual((scene['title'], scene['mainFun'], [c['source'] for c in scene['cuts']]),
+                         ('기둥 너머의 공격', 'laugh', ['dev', 'demo']))
         self.assertTrue(scene['script'].startswith('[하이작]'))
         with self.assertRaises(Invalid):
             self.studio.episode.start(self.pid, 'episode-draft', {})
@@ -245,7 +247,7 @@ class EpisodeFlowTest(unittest.TestCase):
         self.studio.episode.apply(self.pid, 'episode-confirm', {})
         result = self.studio.episode.production(self.pid)
         self.assertEqual([t['kind'] for t in result['board']['scenes'][0]['tasks']],
-                         ['implement', 'capture', 'record'])  # no recording of the AI at work in a new draft
+                         ['implement', 'dev_record', 'capture', 'record'])  # a Unity scene opens on the film of its build
         self.assertEqual([r['id'] for r in result['readiness']], ['unity', 'obs', 'ai', 'git'])
         self.assertIsNone(result['job'])  # no production run in progress
         # No game project is set, so no editor can hold it open (a Unity MCP CLI named unity.exe must not count).
@@ -284,15 +286,28 @@ class EpisodeFlowTest(unittest.TestCase):
         self.assertIsNone(self.project()['episode']['recipe'])
         self.assertEqual(self.ai.prompts, [])
 
+    def test_the_length_picked_sizes_the_draft_and_stays_with_the_episode(self):
+        self.ready_to_draft()
+        with self.assertRaises(Invalid):
+            self.studio.episode.start(self.pid, 'episode-draft', {'length': 'endless'})
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'length': 'long'}))
+        self.assertIn('7 scenes', self.ai.prompts[-1])
+        self.assertEqual(self.project()['episode']['length'], 'long')
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'note': '더 웃기게'}))
+        self.assertIn('7 scenes', self.ai.prompts[-1])   # 다시 받기 keeps the length
+        self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'replace': True, 'length': 'short'}))
+        self.assertIn('3 scenes', self.ai.prompts[-1])
+        self.assertEqual(self.project()['episode']['length'], 'short')
+
     def test_note_reaches_the_draft_prompt(self):
         self.ready_to_draft()
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {'note': '  장면 둘만  '}))
         self.assertIn('"creatorWish": "장면 둘만"', self.ai.prompts[-1])
 
-    def test_new_game_draft_has_one_capture_cut_per_scene(self):
+    def test_new_unity_draft_has_the_build_film_and_one_capture_cut_per_scene(self):
         self.ready_to_draft()
         self.wait(self.studio.episode.start(self.pid, 'episode-draft', {}))
-        self.assertEqual([[c['source'] for c in s['cuts']] for s in self.project()['scenes']], [['demo']])
+        self.assertEqual([[c['source'] for c in s['cuts']] for s in self.project()['scenes']], [['dev', 'demo']])
 
     def drafted(self):
         """A confirmed episode with scenes: what a redraft must not damage."""

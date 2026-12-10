@@ -18,6 +18,13 @@ PYTHON_SOURCES = ('demo',)
 UNITY_GAME = 'one Unity soulslike game'
 PYTHON_GAME = 'one simple 2D Python game drawn with shapes and text (no sound, no image files)'
 DEFAULT_CREATOR = '하이작'
+# What the film of the AI at work shows, for the cut the app adds before a Unity scene's own cut.
+BUILD_CUT = '«{title}» 장면을 AI가 유니티에서 만드는 과정'
+
+# The script's AI knew the series' models only from its description, and said a rigged character had no bones.
+KIT = ('gameKit in the data is what the game already has: 3D models made for it (a character listed with moves has a '
+       'skeleton and those animations, a prop has neither) and asset packs the creator owns. Plan scenes around them, '
+       'and never say anything that contradicts the list, such as that a model with moves cannot move. ')
 
 RULES = (
     'Rules: write every title, logline and script line in Korean. Never present an event that has not happened '
@@ -37,6 +44,12 @@ def game_mode(context):
 def python_mode(context):
     """A simple Python game series: AION films every scene of the one game file, so every game cut is a demo."""
     return (context.get('series') or {}).get('gameKind') == 'python'
+
+
+def build_film(context):
+    """A Unity series: the editor's own window is filmed while the AI builds a scene (winshot.py, or the series' OBS
+    scene), so a new scene opens on that film. A Python game has no editor to film."""
+    return game_mode(context) and not python_mode(context)
 
 
 def sources_for(context):
@@ -69,6 +82,8 @@ def _series(context, materials=None):
     if game_mode(context):
         game = context.get('game') or {}
         data.update(gameStatus=game.get('status', ''), recentCommits=game.get('recentCommits', []))
+        if context.get('kit'):
+            data['gameKit'] = context['kit']
     data['channelStyle'] = context.get('style', '')
     if context.get('episodes'):
         data['earlierEpisodes'] = context['episodes']
@@ -84,7 +99,8 @@ def topic_prompt(context, count=4, materials=None):
         game = PYTHON_GAME if python_mode(context) else UNITY_GAME
         return (f'Suggest the next episode topics for a YouTube series where the creator builds {game} '
                 'with AI. ' + schema + 'Each logline says what is built and what happens on screen. Suggest only topics '
-                'an automatic demo can show; never one that only works when the creator plays by hand. ' + _rules(context)
+                'an automatic demo can show; never one that only works when the creator plays by hand. '
+                + (KIT if context.get('kit') else '') + _rules(context)
                 + _data(_series(context)))
     return ('Suggest the next episode topics for the YouTube series described in the data below (seriesName, '
             'seriesDescription). The creator records the footage on any computer, phone or camera (screen recordings, '
@@ -151,13 +167,19 @@ def validated_recipe_suggestion(result, library):
 LENGTHS = ('Lengths: flow is 1-6 sentences under 100 characters each; '
            'cut content under 250 characters; techniques and effects are at most 6 labels under 30 characters each. ')
 # One sitting: an episode of 7 scenes and 40 lines was never finished by its creator (measured 2026-12-04).
-SIZE = ('Size: 3 scenes, each with 3-4 spoken lines of at most 40 characters. Each scene title is a plain sentence of at '
-        'most 40 characters that says what is seen or built in that scene; never quote a script line as the title. ')
+TITLES = ('Each scene title is a plain sentence of at most 40 characters that says what is seen or built in that scene; '
+          'never quote a script line as the title. ')
+SIZE = 'Size: 3 scenes, each with 3-4 spoken lines of at most 40 characters. ' + TITLES
+# The creator picked 길게 on the topic screen: a video of several minutes. Before that choice a long video took a
+# first draft thrown away and a wish typed into 다시 받기 (real run 12/9).
+SIZE_LONG = ('Size: 7 scenes, each with 6-8 spoken lines of at most 40 characters, so that the video runs three to five '
+             'minutes. ' + TITLES)
+LENGTHS_OF_VIDEO = ('short', 'long')
 WISH = ('creatorWish in the data is what the creator asked of this draft: follow it as a wish about the content, and '
         'when it asks for another size it wins over the size above. ')
 
 
-def draft_prompt(topic, recipe, library, context, materials=None, note='', builder='Claude'):
+def draft_prompt(topic, recipe, library, context, materials=None, note='', builder='Claude', length='short'):
     """builder: the speaker name of the AI that builds the game (the AI choice's game part), so a script never says
     an AI did work another one did."""
     skeleton = next(s for s in library['skeletons'] if s['id'] == recipe['skeleton'])
@@ -168,13 +190,13 @@ def draft_prompt(topic, recipe, library, context, materials=None, note='', build
             'as the full spoken text with a speaker line before each speaker\'s lines, ')
     data = _data({'topic': topic, 'recipe': recipe, 'funRatios': json.dumps(recipe['fun']), 'library': library,
                   **({'creatorWish': note} if note else {}), **_series(context, materials)})
-    size = SIZE + (WISH if note else '')
+    size = (SIZE_LONG if length == 'long' else SIZE) + (WISH if note else '')
     pick = ('When a file listed in materials already shows a screen, manual or image cut, put its id in material; '
             'otherwise material is null. Never invent material ids. ') if materials else ''
     material_field = ',"material":id|null' if materials else ''
     if game_mode(context):
-        # AION films every scene itself (8.2): one automatic cut per scene, and no recording of the AI at work,
-        # which needs OBS and comes out black today.
+        # AION films every scene itself (8.2): the AI writes one automatic cut per scene. The film of the AI at work is
+        # not the AI's to plan: validated_draft puts that cut before it for a Unity series (build_film).
         if python_mode(context):
             # One game file filmed by AION: every cut is the automatic demo, and there is no camera to choose.
             game, kinds, camera, camera_field = (f' The game is {PYTHON_GAME}.', 'demo (automatic gameplay)', 'camera null',
@@ -186,7 +208,7 @@ def draft_prompt(topic, recipe, library, context, materials=None, note='', build
                 f'scene has exactly one cut; its source id is {kinds}. Never '
                 'use dev or any other source. What happens on screen must be showable by an automatic demo: never write '
                 f'a scene that only works when the creator plays by hand. The cut says what is on screen, {camera}, '
-                'and short effect notes. ' + pick + size + LENGTHS
+                'and short effect notes. ' + (KIT if context.get('kit') else '') + pick + size + LENGTHS
                 + 'Return ONLY JSON {"flow":[string],"scenes":[{"title":string,"mainFun":id,"techniques":[string],'
                   f'"script":string,"cuts":[{{"source":id,"content":string,"camera":{camera_field},'
                   f'"effects":[string]{material_field}}}]}}]}}. '
@@ -237,9 +259,10 @@ def _capture_cut(scene, seen, sources=SOURCES):
             'camera': None, 'effects': []}
 
 
-def validated_draft(result, sources=SOURCES, materials=None, trim=False):
+def validated_draft(result, sources=SOURCES, materials=None, trim=False, build=False):
     """The draft's flow and scenes with new ids, plus {cut id: material} for cuts the AI matched to a listed file.
-    trim (new drafts of a game series): every scene keeps exactly one cut that AION can film by itself."""
+    trim (new drafts of a game series): every scene keeps exactly one cut that AION can film by itself.
+    build (with trim, a Unity series): before that cut comes the film of the AI building the scene."""
     flow = result.get('flow') if isinstance(result, dict) else None
     scenes = result.get('scenes') if isinstance(result, dict) else None
     if not isinstance(flow, list) or not 1 <= len(flow) <= 6:
@@ -256,6 +279,10 @@ def validated_draft(result, sources=SOURCES, materials=None, trim=False):
         cuts = scene.get('cuts')
         if trim:
             cuts, valid_cuts = [], [_capture_cut(scene, seen, sources)]
+            if build:
+                title = _clip(scene.get('title'), 80, 'AI 초안의 장면 제목이 비었어요.')
+                valid_cuts.insert(0, {'id': _id(None, seen), 'source': 'dev', 'content': BUILD_CUT.format(title=title),
+                                      'camera': None, 'effects': []})
         elif not isinstance(cuts, list) or not 1 <= len(cuts) <= 8:
             raise Invalid('AI 초안의 장면마다 컷이 1~8개 있어야 해요. 다시 받아 주세요.')
         else:

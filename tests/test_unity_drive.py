@@ -175,6 +175,23 @@ class UnityDriveTest(unittest.TestCase):
         # Their Play mode is not ended for them, and nothing else was touched.
         self.assertEqual((self.cli.play, self.cli.keys()), ('playing', ['editor status']))
 
+    def test_a_run_that_ended_on_its_way_leaves_no_play_mode_on(self):
+        game = self.root / 'game'
+        self.assertTrue(unity_drive.play_stopped(game, editor=self.editor))
+        self.cli.play = 'playing'   # the AI was trying its demo when the run ended
+        self.assertFalse(unity_drive.play_stopped(game, editor=self.editor))
+        unity_drive.calm(game, editor=self.editor)
+        self.assertEqual((self.cli.play, self.cli.keys()[-2:]), ('stopped', ['editor.playmode stop', 'editor set_auto_tick']))
+        # A game the CLI does not drive (no package in it) is neither asked nor touched; an Editor that is gone reads as
+        # not stopped, so nothing of it is ended.
+        before = len(self.cli.calls)
+        self.assertFalse(unity_drive.play_stopped(game))
+        unity_drive.calm(game)
+        self.cli.gone = True
+        self.assertFalse(unity_drive.play_stopped(game, editor=self.editor))
+        unity_drive.calm(game, editor=self.editor)
+        self.assertEqual(len(self.cli.calls), before)
+
     def test_tests_that_never_end_are_cancelled(self):
         self.cli.statuses = [{'status': 'running'}]
         result = self.checked(timeout=0)
