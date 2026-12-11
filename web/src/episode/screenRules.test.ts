@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { Cut } from "./episodeTypes";
-import { cutAt, cutPlace, editable, hasCamera, offersSketch, screenProblem, sketchState } from "./screenRules";
+import { cutAt, cutPlace, editable, hasCamera, offersSketch, pictureModel, screenProblem, sketchState } from "./screenRules";
+
+const MODELS = [
+  { id: "google/nano-banana-3", name: "Nano Banana 3", maker: "Google", usd: 0.05, note: "", default: true },
+  { id: "blackforestlabs/flux-3.1/text-to-image", name: "FLUX 3.1", maker: "Black Forest Labs", usd: 0.03, note: "", default: false },
+];
+
+describe("pictureModel", () => {
+  it("is the saved model, else the engine's default, else none", () => {
+    expect(pictureModel({ imageModel: "blackforestlabs/flux-3.1/text-to-image", imageModels: MODELS })?.usd).toBe(0.03);
+    expect(pictureModel({ imageModels: MODELS })?.name).toBe("Nano Banana 3");
+    expect(pictureModel({ imageModel: "gone/model", imageModels: MODELS })?.name).toBe("Nano Banana 3");
+    expect(pictureModel({ imageModel: "google/nano-banana-3" })).toBeNull();
+  });
+});
 
 const cut = (id: string, source: Cut["source"] = "demo"): Cut => ({ id, source, content: `화면 ${id}`, camera: "game", effects: [] });
 const line = (key: string, text: string, sceneId = "s1") => ({ key, sceneId, text });

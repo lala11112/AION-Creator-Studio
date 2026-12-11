@@ -13,7 +13,7 @@ import secrets
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit, quote
 
-from . import ai_router, manual, setup_tools, toolopen, unity_cli, unitypackage
+from . import ai_router, images, manual, setup_tools, toolopen, unity_cli, unitypackage
 from .ai import AIService, AIError, MODEL_ID
 from .fal import FalVideoService, FalError, RESOLUTIONS, DURATIONS, spent_usd
 from .jobs import JobManager
@@ -126,12 +126,15 @@ class Studio:
     def public_settings(self):
         return {k: v for k, v in self.settings.items() if k != 'apiKey'} | {'apiConfigured': bool(self.settings.get('apiKey')),
                                                                              'obsPasswordSet': self.obs_password.is_set(),
-                                                                             'ai': ai_router.effective(self), 'aiLegacy': self.ai_legacy}
+                                                                             'ai': ai_router.effective(self), 'aiLegacy': self.ai_legacy,
+                                                                             'imageModel': images.chosen(self.settings),
+                                                                             'imageModels': images.listing()}
 
     def set_settings(self, values):
         with self.settings_lock:
             allowed = {'provider', 'codexPath', 'model', 'apiKey', 'apiModel', 'uiFontFamily', 'chatProvider',
-                       'activeChannelProfileId', 'lastProjectId', 'gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene', 'ttsModel'}
+                       'activeChannelProfileId', 'lastProjectId', 'gameProjectPath', 'styleDocPath', 'mediaRoot', 'obsScene', 'ttsModel',
+                       'imageModel'}
             flags = {'channelTemplateEnabled', 'previewCheck', 'expertMode', 'fxSound', 'fxScreen', *FINISH_FLAGS}
             maps = {'ttsVoices'}
             updated = {**self.settings, **{k: v for k, v in values.items() if k in allowed | flags | maps}}
@@ -155,6 +158,8 @@ class Studio:
                 raise Invalid('영상 다듬기 설정을 확인해 주세요.')
             if updated.get('ttsModel') and updated['ttsModel'] not in TTS_MODELS:
                 raise Invalid('TTS 모델을 다시 골라 주세요.')
+            if 'imageModel' in values:
+                images.check(updated['imageModel'])
             voices = updated.get('ttsVoices', {})
             if not isinstance(voices, dict) or len(voices) > 20 or any(
                     not isinstance(k, str) or not isinstance(v, str) or not 0 < len(k) <= 20 or not 0 < len(v) <= 60

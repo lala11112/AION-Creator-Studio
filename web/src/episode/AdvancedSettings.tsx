@@ -3,7 +3,9 @@ import { api } from "../api";
 import type { Settings } from "../types";
 import { aiChanged, NO_AI, type AiBlock } from "./aiRules";
 import AiSettings from "./AiSettings";
-import type { VoiceLine } from "./episodeTypes";
+import type { ImageModel, VoiceLine } from "./episodeTypes";
+import { usdText } from "./gameKitRules";
+import { pictureModel } from "./screenRules";
 import Dialog from "./ui/Dialog";
 import Disclosure from "./ui/Disclosure";
 import { asksVoiceNames, PC_VOICE } from "./voiceRules";
@@ -27,6 +29,10 @@ export type EpisodeSettings = Settings & {
   videoHook?: boolean;
   videoShorts?: boolean;
   videoLongform?: boolean;
+  /** The picture model that draws a cut's sketch and a 3D model's concept picture; the engine's default
+   *  (Nano Banana 3) when none was saved. `imageModels` is what the engine offers (studio/images.py). */
+  imageModel?: string;
+  imageModels?: ImageModel[];
 };
 
 const TTS_MODELS = [
@@ -56,6 +62,9 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
   const [videoShorts, setVideoShorts] = useState(settings.videoShorts !== false);
   const [videoLongform, setVideoLongform] = useState(settings.videoLongform !== false);
   const [ttsModel, setTtsModel] = useState(settings.ttsModel ?? TTS_MODELS[0].id);
+  const imageModels = settings.imageModels ?? [];
+  const [imageModel, setImageModel] = useState(pictureModel(settings)?.id ?? "");
+  const drawer = imageModels.find((m) => m.id === imageModel);
   // One voice per speaker: the open episode's speakers plus any saved before. Mine comes last and is used only
   // when I ask for TTS instead of recording.
   const [voices, setVoices] = useState<Record<string, string>>({ ...(settings.ttsVoices ?? {}) });
@@ -85,7 +94,8 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
       const ttsVoices = Object.fromEntries(Object.entries(voices).map(([s, v]) => [s, v.trim()]).filter(([, v]) => v));
       // The AI block is sent only when changed, so an earlier user who never touches it keeps today's AIs.
       const changed = aiChanged(settings.ai ?? NO_AI, ai) ? { ai } : {};
-      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, fxSound, fxScreen, videoFinish, videoBgm, videoHook, videoShorts, videoLongform, ttsModel, ttsVoices, ...changed }));
+      const picture = imageModel ? { imageModel } : {};
+      onSaved(await api<EpisodeSettings>("/api/settings", "PUT", { provider: settings.provider, expertMode, previewCheck, fxSound, fxScreen, videoFinish, videoBgm, videoHook, videoShorts, videoLongform, ttsModel, ttsVoices, ...picture, ...changed }));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -167,6 +177,22 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
         )}
       </div>
 
+      {imageModels.length > 0 && (
+        <div className="ep-dialog-sect">
+          <h3>🎨 그림 모델</h3>
+          <label className="ep-field">
+            그림을 그리는 AI
+            <select value={imageModel} onChange={(e) => setImageModel(e.target.value)}>
+              {imageModels.map((m) => (
+                <option key={m.id} value={m.id}>{m.name} ({m.maker}) · 한 장 {usdText(m.usd)}{m.default ? " · 기본" : ""}</option>
+              ))}
+            </select>
+            {drawer && <small className="ep-muted">{drawer.note}</small>}
+          </label>
+          <small className="ep-muted">대사 옆 화면 그림과 3D 모델의 컨셉 그림을 이 모델로 그려요. fal.ai 키가 있어야 하고, 누를 때마다 값을 먼저 보여 줘요.</small>
+        </div>
+      )}
+
       <div className="ep-dialog-sect">
         <h3>🤖 AI 목소리 (TTS)</h3>
         <label className="ep-field">
@@ -196,7 +222,7 @@ export default function AdvancedSettings({ settings, projectId, onClose, onSaved
               onChange={(e) => setFalKey(e.target.value)} />
             <button className="ep-btn ghost" disabled={!falKey.trim()} onClick={saveKey}>키 저장</button>
           </div>
-          <small>AI 목소리와 글로 만드는 3D 모델에 필요해요. 키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
+          <small>AI 목소리, 그림, 글로 만드는 3D 모델에 필요해요. 키는 이 PC의 Windows 보안 저장소에만 보관돼요.</small>
         </div>
       </div>
 

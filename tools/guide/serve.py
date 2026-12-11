@@ -206,7 +206,8 @@ class FakeFal:
     def result(self, response_url):
         if 'sound-effects' in response_url or 'music' in response_url:
             return {'audio': {'url': 'https://practice.fal.media/sound.wav'}}
-        if 'nano-banana' in response_url:
+        from studio import images
+        if any(f'/{model}/' in response_url for model in images.MODELS):   # whichever picture model is chosen
             return {'images': [{'url': 'https://practice.fal.media/picture.png'}]}
         return {'game_glb': {'url': 'https://practice.fal.media/model.glb'}, 'model_glb': {'url': 'https://practice.fal.media/model.glb'}}
 

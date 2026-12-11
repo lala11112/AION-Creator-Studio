@@ -130,7 +130,7 @@ function AddForm({ listing, busy, error, onAdd }: {
       <div className="ep-row wide">
         <span className="ep-kit-quote">
           {quote !== null
-            ? <>만들 때 <b>{usdText(quote)}</b>가 들어요 ({partsLine(listing.prices, draft.kind, stepsOf(draft.kind))}). 더하기만 해서는 돈이 들지 않아요.</>
+            ? <>만들 때 <b>{usdText(quote)}</b>가 들어요 ({partsLine(listing.prices, draft.kind, stepsOf(draft.kind))}). 더하기만 해서는 돈이 들지 않아요.{listing.imageModel && <small> 컨셉 그림 모델: {listing.imageModel}</small>}</>
             : "더하기만 해서는 돈이 들지 않아요. 값은 [만들기]를 누르면 먼저 보여 줘요."}
           {quote !== null && listing.priceAsOf && <small> fal.ai 값, {listing.priceAsOf} 기준</small>}
         </span>

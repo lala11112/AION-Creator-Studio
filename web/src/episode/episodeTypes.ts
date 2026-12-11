@@ -227,13 +227,17 @@ export type Model3D = {
   createdAt?: string;
   updatedAt?: string;
 };
-/** USD per request; the mesh step is `prop` or `character` by the model's kind. */
+/** USD per request; the mesh step is `prop` or `character` by the model's kind. `image` is the chosen picture model's. */
 export type ModelPrices = { image: number; prop: number; character: number; rig: number };
+/** One picture model the settings offer (studio/images.py listing). */
+export type ImageModel = { id: string; name: string; maker: string; usd: number; note: string; default: boolean };
 /** GET /api/series/{id}/models, and the answer of every instant change to the list. */
 export type ModelListing = {
   models: Model3D[];
   prices: ModelPrices;
   priceAsOf: string;
+  /** The picture model that draws the concept pictures (settings › 그림 모델). */
+  imageModel?: string;
   falConnected: boolean;
   /** The engine's sentence for a PC without a fal key. */
   needKey: string;

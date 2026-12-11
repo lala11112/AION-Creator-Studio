@@ -1,10 +1,15 @@
-import type { CameraPreset, Cut, CutSketch, EpisodeScene, Series } from "./episodeTypes";
+import type { CameraPreset, Cut, CutSketch, EpisodeScene, ImageModel, Series } from "./episodeTypes";
 
 /** What is on screen while a line is spoken (studio/screens.py): the cut's words, changed right beside the line, and
  *  a picture of it. */
 export const SCREEN_LIMIT = 300;
-/** One picture (studio/models3d.py PRICES.image). */
-export const SKETCH_USD = 0.04;
+
+/** The picture model the settings chose (studio/images.py chosen): the saved one, else the default. Null when the
+ *  engine sent no list, and then nothing is offered for money. */
+export function pictureModel(settings: { imageModel?: string; imageModels?: ImageModel[] }): ImageModel | null {
+  const models = settings.imageModels ?? [];
+  return models.find((m) => m.id === settings.imageModel) ?? models.find((m) => m.default) ?? null;
+}
 
 export const CAMERA_NAMES: { id: CameraPreset; label: string }[] = [
   { id: "game", label: "게임 카메라" }, { id: "side", label: "측면" }, { id: "top", label: "위쪽" },

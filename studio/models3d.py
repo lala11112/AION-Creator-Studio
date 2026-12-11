@@ -3,7 +3,8 @@
 A model is made in steps, each one paid request saved before the app waits for it (as tts.py does), so a lost
 connection is recovered by fetching that same request, never by paying again:
 
-  image   the words become one concept picture (a prop from three quarters; a character from the front in an A-pose)
+  image   the words become one concept picture (a prop from three quarters; a character from the front in an A-pose),
+          drawn by the picture model chosen in the settings (images.py)
   mesh    the picture becomes a textured mesh: a prop a game-ready GLB, a character a low-poly humanoid
   rig     characters only: a skeleton, walking and running, and up to ten moves from Meshy's animation library
 
@@ -20,14 +21,16 @@ import threading
 import time
 from pathlib import Path
 
-from . import models3d_unity
+from . import images, models3d_unity
 from .fal import FalError
 from .store import Invalid, atomic_json, identifier, now, uid
 
-IMAGE, PROP, CHARACTER, RIG = ('google/nano-banana-2.1', 'speridlabs/idol/max', 'meshy/t2.5/image-to-3d',
+# IMAGE is the default picture model; the one in use is the settings' (images.chosen).
+IMAGE, PROP, CHARACTER, RIG = (images.DEFAULT, 'speridlabs/idol/max', 'meshy/t2.5/image-to-3d',
                                'meshy/rigging/multi-animation')
-# USD per request (fal pricing, checked 2026-12-08). The picture is billed by size; this is a 1K picture rounded up.
-PRICES = {'image': .04, 'prop': .20, 'character': .80, 'rig': .80}
+# USD per request (fal pricing, checked 2026-12-08). The picture's price is the chosen model's (images.price); this
+# one is the default model's.
+PRICES = {'image': images.MODELS[images.DEFAULT]['usd'], 'prop': .20, 'character': .80, 'rig': .80}
 PRICE_AS_OF = '2026-12-08'
 KINDS = ('prop', 'character')
 MAX_MODELS = 40
@@ -109,8 +112,8 @@ def steps_of(model):
     return STEPS if model['kind'] == 'character' else STEPS[:2]
 
 
-def step_price(model, step):
-    return PRICES[model['kind'] if step == 'mesh' else step]
+def step_price(model, step, prices=PRICES):
+    return prices[model['kind'] if step == 'mesh' else step]
 
 
 def owed(model):
@@ -119,14 +122,13 @@ def owed(model):
     return [step for step in steps_of(model) if (done.get(step) or {}).get('state') not in ('pending', 'done')]
 
 
-def quote_usd(model):
-    return round(sum(step_price(model, step) for step in owed(model)), 2)
+def quote_usd(model, prices=PRICES):
+    return round(sum(step_price(model, step, prices) for step in owed(model)), 2)
 
 
-def image_payload(model):
+def image_payload(model, endpoint=IMAGE):
     words = (CHARACTER_WORDS if model['kind'] == 'character' else PROP_WORDS).format(prompt=model['prompt'].rstrip('. '))
-    return {'prompt': words, 'aspect_ratio': '3:4' if model['kind'] == 'character' else '1:1', 'resolution': '1K',
-            'num_images': 1}
+    return images.payload(endpoint, words, '3:4' if model['kind'] == 'character' else '1:1')
 
 
 def mesh_payload(model, image_url):
@@ -185,7 +187,7 @@ def _suffix(url, allowed, default):
     return f'.{tail}' if f'.{tail}' in allowed else default
 
 
-def public(model):
+def public(model, prices=PRICES):
     """A model as the screen sees it: no request addresses."""
     out = {key: copy.deepcopy(model.get(key)) for key in ('id', 'name', 'label', 'prompt', 'kind', 'height', 'moves', 'turn',
                                                          'pivot', 'status', 'source', 'error', 'files', 'createdAt',
@@ -193,7 +195,7 @@ def public(model):
     done = model.get('steps') or {}
     out['steps'] = {step: (done.get(step) or {}).get('state') or 'todo' for step in steps_of(model)}
     out['usd'] = round(sum((record or {}).get('usd') or 0 for record in done.values()), 2)
-    out['quoteUsd'] = quote_usd(model) if model.get('source') != 'file' and model.get('status') != 'ready' else 0
+    out['quoteUsd'] = quote_usd(model, prices) if model.get('source') != 'file' and model.get('status') != 'ready' else 0
     out['moveNames'] = [{'id': move, 'name': MOVES[move][0], 'label': MOVES[move][1]} for move in model.get('moves') or []]
     return out
 
@@ -263,9 +265,15 @@ class Models3D:
         folder = self.folder(series_id)
         return [{**m, 'folder': folder / m['id']} for m in self._read(series_id) if m.get('status') == 'ready']
 
+    def prices(self):
+        """What each step costs now: the picture is the chosen picture model's."""
+        return {**PRICES, 'image': images.price(self.studio.settings)}
+
     def listing(self, series_id):
         self.studio.series.get(series_id)
-        return {'models': [public(m) for m in self._read(series_id)], 'prices': PRICES, 'priceAsOf': PRICE_AS_OF,
+        prices = self.prices()
+        return {'models': [public(m, prices) for m in self._read(series_id)], 'prices': prices, 'priceAsOf': PRICE_AS_OF,
+                'imageModel': images.name(self.studio.settings),
                 'falConnected': bool(self.studio.fal.keys.status().get('connected')), 'needKey': NO_KEY,
                 'moves': [{'id': move, 'name': name, 'label': label} for move, (name, label) in MOVES.items()],
                 'defaultMoves': list(DEFAULT_MOVES), 'maxMoves': MAX_MOVES, 'gameFolder': GAME_FOLDER}
@@ -334,7 +342,8 @@ class Models3D:
         only = (data or {}).get('only')
         if only not in (None, 'image') or (only and 'image' not in owed(model)):
             raise Invalid('이 모델은 그림을 이미 그렸어요.')
-        usd = step_price(model, 'image') if only else quote_usd(model)
+        prices = self.prices()
+        usd = step_price(model, 'image', prices) if only else quote_usd(model, prices)
         if (data or {}).get('confirmUsd') != usd:
             raise Invalid('금액이 바뀌었어요. 새 금액을 확인한 뒤 다시 눌러 주세요.')
         if not self.studio.fal.keys.status().get('connected'):
@@ -377,7 +386,8 @@ class Models3D:
         if record.get('state') == 'done':
             return record['result']
         if record.get('state') != 'pending':
-            self._step(series_id, model_id, step, state='submitting', usd=step_price(model, step), endpoint=endpoint, at=now())
+            self._step(series_id, model_id, step, state='submitting', usd=step_price(model, step, self.prices()),
+                       endpoint=endpoint, at=now())
             try:
                 request = client.submit(endpoint, payload)
             except FalError as exc:
@@ -420,7 +430,9 @@ class Models3D:
             progress(steps_of(model).index(step) / count + .1 / count, STEP_LABELS[step])
 
         said('image')
-        picture = image_result(self._answer(series_id, model_id, 'image', IMAGE, image_payload(model), client, cancel))
+        # A picture already sent is fetched from the model it was sent to (its record); a new one goes to the chosen one.
+        drawer = images.chosen(self.studio.settings)
+        picture = image_result(self._answer(series_id, model_id, 'image', drawer, image_payload(model, drawer), client, cancel))
         if not picture:
             raise FalError('컨셉 그림을 받지 못했어요.', code='fal_response')
         if not files.get('concept'):

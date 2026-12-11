@@ -3,17 +3,15 @@
 A cut says in words what the screen shows (episode_prompts.py); the lines view shows those words beside each line
 and lets the creator change them there. A picture of a cut is one paid fal.ai request (paid.py), made only on a
 press for the amount shown: a sketch to judge the plan by, never footage. It is drawn from the cut's words as they
-were then, and says so when the words have changed since.
+were then, and says so when the words have changed since. The picture model and its price are the settings' (images.py).
 """
 from pathlib import Path
 
-from . import paid
-from .models3d import IMAGE, PRICES
+from . import images, paid
 from .store import CUT_CAMERAS, GAME_SOURCES, Invalid, identifier, now
 
 JOB = 'cut-sketch'
 MAX_CONTENT = 300
-USD = PRICES['image']
 BUSY = {'episode-draft': '줄거리를 받는 중에는 화면을 고칠 수 없어요. 끝난 뒤에 다시 해 주세요.'}
 GONE = '그 사이에 대본이 바뀌었어요. 다시 열어 주세요.'
 AUTO_CUT = 'AI가 만드는 과정은 앱이 알아서 찍어요. 고칠 내용이 없어요.'
@@ -35,12 +33,11 @@ def find_cut(project, cut_id):
     raise Invalid(GONE)
 
 
-def sketch_payload(scene, cut, series):
+def sketch_payload(scene, cut, series, model=images.DEFAULT):
     about = (series or {}).get('description') or ''
     about = f'The game: {about[:200].rstrip(". ")}. Scene: {scene.get("title") or ""}. ' if about else ''
     words = GAME_WORDS if cut.get('source') in GAME_SOURCES else FILM_WORDS
-    return {'prompt': words.format(content=(cut.get('content') or '').rstrip('. '), about=about), 'aspect_ratio': '16:9',
-            'resolution': '1K', 'num_images': 1}
+    return images.payload(model, words.format(content=(cut.get('content') or '').rstrip('. '), about=about), '16:9')
 
 
 class ScreenService:
@@ -107,12 +104,14 @@ class ScreenService:
         if state == 'submitting':
             raise Invalid(paid.UNSURE)
         resumed = state == 'pending'            # sent before, its answer not fetched yet: nothing new is paid
-        if data.get('confirmUsd') != (0 if resumed else USD):
+        usd = images.price(self.studio.settings)
+        if data.get('confirmUsd') != (0 if resumed else usd):
             raise Invalid('금액이 바뀌었어요. 새 금액을 확인한 뒤 다시 눌러 주세요.')
         if not self.studio.fal.keys.status().get('connected'):
             raise Invalid(NO_KEY)
         series = self.studio.series.of_project(project)
-        payload, content = sketch_payload(scene, cut, series), cut.get('content') or ''
+        model = images.chosen(self.studio.settings)
+        payload, content = sketch_payload(scene, cut, series, model), cut.get('content') or ''
         if not resumed:
             self._record(project_id, cut_id, request={}, content=content)   # a new picture is a new request
 
@@ -123,7 +122,7 @@ class ScreenService:
             result = paid.answer(client, now_record.get('request'),
                                  lambda **fields: self._record(project_id, cut_id, request=fields)['request'],
                                  lambda: self.studio.store.mutate(project_id, lambda p: p['sketches'][cut_id].update(request={})),
-                                 IMAGE, payload, USD, lambda: self.studio.check_cancel(cancel),
+                                 model, payload, usd, lambda: self.studio.check_cancel(cancel),
                                  poll=self.poll, deadline=self.deadline)
             url = paid.file_url(result, 'images')
             if not url:

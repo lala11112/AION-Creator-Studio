@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from studio import gamekit, models3d, unitypackage
+from studio import gamekit, images, models3d, unitypackage
 from studio.fal import FalError
 from studio.series_store import clean_series
 from studio.server import Studio
@@ -160,7 +160,7 @@ class FakeFal:
         if endpoint in self.lose_result:
             self.lose_result.discard(endpoint)
             raise FalError('연결이 끊겼어요.', uncertain=True)
-        if endpoint == models3d.IMAGE:
+        if endpoint in images.MODELS:
             return {'images': [{'url': 'https://cdn/concept.png'}]}
         if endpoint == models3d.PROP:
             return {'game_glb': {'url': 'https://cdn/game.glb'}}
@@ -229,25 +229,25 @@ class Models3DTests(unittest.TestCase):
 
     def test_a_prop_costs_a_picture_and_a_mesh_and_asks_for_that_amount(self):
         model = self.add(name='Torii', kind='prop', prompt='붉은 도리이', height=6)
-        self.assertEqual(model['quoteUsd'], .24)
+        self.assertEqual(model['quoteUsd'], .25)
         with self.assertRaises(Invalid):
             self.models.make(self.sid, model['id'], {'confirmUsd': .2})
         self.assertEqual(self.fal.submitted, [])
-        done = self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .24}))
+        done = self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .25}))
         self.assertEqual(done['status'], 'succeeded', done)
         self.assertEqual([endpoint for endpoint, _ in self.fal.submitted], [models3d.IMAGE, models3d.PROP])
         self.assertIn('붉은 도리이', self.fal.submitted[0][1]['prompt'])
         self.assertEqual(self.fal.submitted[1][1], {'image_url': 'https://cdn/concept.png', 'image_type': 'synthetic'})
         made = self.models.listing(self.sid)['models'][0]
-        self.assertEqual((made['status'], made['usd'], made['quoteUsd'], made['files']), ('ready', .24, 0, {'concept': 'concept.png', 'model': 'model.glb'}))
+        self.assertEqual((made['status'], made['usd'], made['quoteUsd'], made['files']), ('ready', .25, 0, {'concept': 'concept.png', 'model': 'model.glb'}))
         self.assertTrue(self.models.concept_path(self.sid, model['id']).is_file())
         with self.assertRaises(Invalid):
             self.models.make(self.sid, model['id'], {'confirmUsd': 0})
 
     def test_a_character_gets_a_rig_and_its_moves_by_name(self):
         model = self.add(name='Hero', kind='character', prompt='네온 사무라이 로봇', height=1.7, moves=[89, 4])
-        self.assertEqual(model['quoteUsd'], 1.64)
-        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': 1.64}))['status'], 'succeeded')
+        self.assertEqual(model['quoteUsd'], 1.65)
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': 1.65}))['status'], 'succeeded')
         self.assertEqual([endpoint for endpoint, _ in self.fal.submitted], [models3d.IMAGE, models3d.CHARACTER, models3d.RIG])
         self.assertEqual(self.fal.submitted[1][1]['pose_mode'], 'a-pose')
         self.assertEqual(self.fal.submitted[2][1], {'model_url': 'https://cdn/model.glb', 'height_meters': 1.7,
@@ -261,10 +261,40 @@ class Models3DTests(unittest.TestCase):
         self.assertIn('https://cdn/a0.fbx', self.fal.downloads)       # FBX before GLB: Unity reads it with no package
         self.assertNotIn('https://cdn/a0.glb', self.fal.downloads)
 
+    def test_the_concept_picture_is_drawn_by_the_picture_model_in_the_settings(self):
+        model = self.add(name='Torii', kind='prop', prompt='붉은 도리이', height=6)
+        self.studio.set_settings({'provider': 'codex', 'imageModel': 'blackforestlabs/flux-3.1/text-to-image'})
+        listed = self.models.listing(self.sid)
+        self.assertEqual((listed['prices']['image'], listed['imageModel'], listed['models'][0]['quoteUsd']), (.03, 'FLUX 3.1', .23))
+        with self.assertRaises(Invalid):   # the price of the model chosen before is no longer the one asked
+            self.models.make(self.sid, model['id'], {'confirmUsd': .25})
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .23}))['status'], 'succeeded')
+        (endpoint, payload), _ = self.fal.submitted
+        self.assertEqual(endpoint, 'blackforestlabs/flux-3.1/text-to-image')
+        self.assertEqual((payload['aspect_ratio'], payload['resolution']), ('1:1', '1k'))
+        self.assertIn('붉은 도리이', payload['prompt'])
+        self.assertEqual(self.models.listing(self.sid)['models'][0]['usd'], .23)
+        # A character asks GPT Image for a standing picture by size.
+        hero = self.add(name='Hero', kind='character', prompt='네온 사무라이 로봇', height=1.7, moves=[4])
+        self.studio.set_settings({'provider': 'codex', 'imageModel': 'openai/gpt-image-2.6/flare/text-to-image'})
+        self.wait(self.models.make(self.sid, hero['id'], {'confirmUsd': 1.65}))
+        endpoint, payload = self.fal.submitted[2]
+        self.assertEqual((endpoint, payload['image_size']), ('openai/gpt-image-2.6/flare/text-to-image', {'width': 960, 'height': 1280}))
+
+    def test_a_picture_sent_before_the_model_changed_is_fetched_from_where_it_was_sent(self):
+        model = self.add(name='Drone', kind='prop', prompt='드론')
+        self.fal.lose_result.add(models3d.IMAGE)
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .25}))['status'], 'failed')
+        self.studio.set_settings({'provider': 'codex', 'imageModel': 'fal-ai/nano-banana-pro'})
+        self.assertEqual(self.models.listing(self.sid)['models'][0]['quoteUsd'], .2)   # the picture is owed no more
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .2}))['status'], 'succeeded')
+        self.assertEqual([endpoint for endpoint, _ in self.fal.submitted], [models3d.IMAGE, models3d.PROP])
+        self.assertEqual(self.models.listing(self.sid)['models'][0]['usd'], .25)
+
     def test_a_lost_answer_is_fetched_again_never_paid_twice(self):
         model = self.add(name='Drone', kind='prop', prompt='드론')
         self.fal.lose_result.add(models3d.PROP)
-        failed = self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .24}))
+        failed = self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .25}))
         self.assertEqual(failed['status'], 'failed')
         now = self.models.listing(self.sid)['models'][0]
         self.assertEqual((now['status'], now['steps'], now['quoteUsd']), ('failed', {'image': 'done', 'mesh': 'pending'}, 0))
@@ -274,16 +304,16 @@ class Models3DTests(unittest.TestCase):
     def test_a_refused_request_is_owed_again_and_an_uncertain_one_waits_for_the_creator(self):
         model = self.add(name='Bomb', kind='prop', prompt='폭탄')
         self.fal.fail_next = FalError('잔액이 부족해요.', code='fal_balance')
-        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .24}))['status'], 'failed')
-        self.assertEqual(self.models.listing(self.sid)['models'][0]['quoteUsd'], .24)
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .25}))['status'], 'failed')
+        self.assertEqual(self.models.listing(self.sid)['models'][0]['quoteUsd'], .25)
         self.fal.fail_next = FalError('답이 없어요.', uncertain=True)
-        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .24}))['status'], 'failed')
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .25}))['status'], 'failed')
         with self.assertRaises(Invalid):   # maybe queued, maybe not: not sent again on its own
             self.models.make(self.sid, model['id'], {'confirmUsd': .2})
         self.assertTrue(self.models.listing(self.sid)['models'][0]['error'])
         freed = self.models.release(self.sid, model['id'])['models'][0]
         self.assertEqual((freed['status'], freed['error']), ('new', None))   # the card no longer shows the old failure
-        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .24}))['status'], 'succeeded')
+        self.assertEqual(self.wait(self.models.make(self.sid, model['id'], {'confirmUsd': .25}))['status'], 'succeeded')
 
     def test_a_model_the_closed_app_was_making_can_be_made_again_or_removed(self):
         drone, lamp = self.add(name='Drone', kind='prop', prompt='드론'), self.add(name='Lamp', kind='prop', prompt='석등')
@@ -305,7 +335,7 @@ class Models3DTests(unittest.TestCase):
         model = self.add(name='Lantern', kind='prop', prompt='석등')
         self.studio.fal.keys = type('Off', (), {'status': lambda self: {'connected': False}})()
         with self.assertRaises(Invalid) as refused:
-            self.models.make(self.sid, model['id'], {'confirmUsd': .24})
+            self.models.make(self.sid, model['id'], {'confirmUsd': .25})
         self.assertIn('fal.ai 키', str(refused.exception))
         self.assertEqual(self.fal.submitted, [])
 

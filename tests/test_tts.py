@@ -110,7 +110,8 @@ class TtsTest(unittest.TestCase):
     def test_settings_hold_model_and_character_voices(self):
         saved = self.studio.set_settings({'provider': 'codex', 'ttsModel': ELEVEN, 'ttsVoices': {'Claude': 'Brian'}})
         self.assertEqual((saved['ttsModel'], saved['ttsVoices']), (ELEVEN, {'Claude': 'Brian'}))
-        for bad in ({'ttsModel': 'fal-ai/unknown'}, {'ttsVoices': 'Brian'}, {'ttsVoices': {'Claude': ''}}):
+        for bad in ({'ttsModel': 'fal-ai/unknown'}, {'ttsVoices': 'Brian'}, {'ttsVoices': {'Claude': ''}},
+                    {'imageModel': 'fal-ai/unknown'}, {'imageModel': 7}):
             with self.assertRaises(Invalid, msg=bad):
                 self.studio.set_settings({'provider': 'codex', **bad})
         self.assertTrue(hasattr(self.studio, 'tts'))

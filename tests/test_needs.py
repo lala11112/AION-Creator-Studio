@@ -6,7 +6,7 @@ import unittest
 import wave
 from pathlib import Path
 
-from studio import ai_router, models3d, needs, paid, screens, sounds
+from studio import ai_router, images, models3d, needs, paid, screens, sounds
 from studio.fal import FalError
 from studio.series_store import clean_series, settings_for, uses_fal
 from studio.server import Studio
@@ -59,7 +59,7 @@ class FakeFal:
 
     def result(self, url):
         endpoint = url.split(':', 1)[1]
-        if endpoint == models3d.IMAGE:
+        if endpoint in images.MODELS:
             return {'images': [{'url': 'https://cdn/picture.png'}]}
         if endpoint in (sounds.SFX, sounds.MUSIC):
             return {'audio': {'url': 'https://cdn/sound.mp3'}}
@@ -229,14 +229,14 @@ class SoundsTests(Base):
     def test_a_model_can_show_its_picture_before_its_mesh_is_paid_for(self):
         self.studio.models3d.add(self.sid, {'name': 'Drone', 'prompt': 'a red drone', 'kind': 'prop'})
         model = self.studio.models3d.listing(self.sid)['models'][0]
-        done = self.wait(self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .04, 'only': 'image'}))
+        done = self.wait(self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .05, 'only': 'image'}))
         self.assertEqual(done['status'], 'succeeded', done.get('error'))
         shown = self.studio.models3d.listing(self.sid)['models'][0]
-        self.assertEqual((shown['status'], shown['steps']['image'], shown['usd'], shown['quoteUsd']), ('new', 'done', .04, .2))
+        self.assertEqual((shown['status'], shown['steps']['image'], shown['usd'], shown['quoteUsd']), ('new', 'done', .05, .2))
         self.assertTrue(self.studio.models3d.concept_path(self.sid, model['id']).is_file())
         self.assertEqual([endpoint for endpoint, _ in self.fal.submitted], [models3d.IMAGE])
         with self.assertRaises(Invalid):                                   # the picture is not drawn, or paid for, twice
-            self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .04, 'only': 'image'})
+            self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .05, 'only': 'image'})
         self.wait(self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .2}))
         self.assertEqual(self.studio.models3d.listing(self.sid)['models'][0]['status'], 'ready')
         self.assertEqual([endpoint for endpoint, _ in self.fal.submitted], [models3d.IMAGE, models3d.PROP])
@@ -319,7 +319,7 @@ class NeedsTests(EpisodeBase):
         model = self.studio.models3d.listing(self.sid)['models'][0]
         self.assertEqual((drone['choice'], drone['refId']), ('make', model['id']))
         self.assertEqual((model['name'], model['kind'], model['height'], model['status'], model['quoteUsd']),
-                         ('ScoutDrone', 'prop', .8, 'new', .24))
+                         ('ScoutDrone', 'prop', .8, 'new', .25))
         self.studio.needs.choose(self.pid, {'id': self.item('SwordHit')['id'], 'choice': 'make'})
         sound = self.sounds.listing(self.sid)['sounds'][0]
         self.assertEqual((sound['name'], sound['source'], sound['status'], sound['quoteUsd']), ('SwordHit', 'fal', 'new', .01))
@@ -366,7 +366,7 @@ class NeedsTests(EpisodeBase):
         model = self.studio.models3d.listing(self.sid)['models'][0]
         project = self.studio.store.get(self.pid)
         self.assertIn('기본 도형', self.studio.needs.brief(project, self.game))           # chosen, not made: shapes
-        self.wait(self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .24}))
+        self.wait(self.studio.models3d.make(self.sid, model['id'], {'confirmUsd': .25}))
         (self.game / 'Packages').mkdir()
         (self.game / 'Packages' / 'manifest.json').write_text('{"dependencies": {}}', encoding='utf-8')
         self.studio.models3d.place(self.sid, self.game)
@@ -404,7 +404,7 @@ class ScreenTests(EpisodeBase):
     def test_a_picture_of_a_cut_is_one_paid_request_drawn_from_its_words(self):
         with self.assertRaises(Invalid):
             self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': 0})
-        done = self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .04}))
+        done = self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05}))
         self.assertEqual(done['status'], 'succeeded', done.get('error'))
         endpoint, payload = self.fal.submitted[0]
         self.assertEqual((endpoint, payload['aspect_ratio']), (models3d.IMAGE, '16:9'))
@@ -415,18 +415,35 @@ class ScreenTests(EpisodeBase):
         # Changed words leave the old picture, which still says what it was drawn from.
         self.screens.edit(self.pid, {'cutId': 'c2', 'content': '드론 다섯 대를 벤다'})
         self.assertEqual(self.studio.store.get(self.pid)['sketches']['c2']['content'], '드론 세 대를 벤다')
-        self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .04}))    # a new picture is a new request
+        self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05}))    # a new picture is a new request
         self.assertEqual(len(self.fal.submitted), 2)
         self.assertEqual(self.studio.store.get(self.pid)['sketches']['c2']['content'], '드론 다섯 대를 벤다')
 
+    def test_a_picture_of_a_cut_is_drawn_by_the_picture_model_in_the_settings(self):
+        self.studio.set_settings({'provider': 'codex', 'imageModel': 'fal-ai/nano-banana-pro'})
+        with self.assertRaises(Invalid):
+            self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05})
+        self.assertEqual(self.fal.submitted, [])
+        self.assertEqual(self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .15}))['status'], 'succeeded')
+        endpoint, payload = self.fal.submitted[0]
+        self.assertEqual((endpoint, payload['aspect_ratio'], payload['resolution']), ('fal-ai/nano-banana-pro', '16:9', '1K'))
+        record = self.studio.store.get(self.pid)['sketches']['c2']['request']
+        self.assertEqual((record['endpoint'], record['usd']), ('fal-ai/nano-banana-pro', .15))
+        self.studio.set_settings({'provider': 'codex', 'imageModel': 'openai/gpt-image-2.6/flare/text-to-image'})
+        self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05}))
+        endpoint, payload = self.fal.submitted[1]
+        self.assertEqual((endpoint, payload['image_size'], payload['quality']),
+                         ('openai/gpt-image-2.6/flare/text-to-image', {'width': 1536, 'height': 864}, 'high'))
+        self.assertNotIn('aspect_ratio', payload)
+
     def test_a_lost_answer_is_not_paid_for_twice(self):
         self.fal.fail_next = FalError('연결이 끊겼어요.', uncertain=True)
-        self.assertEqual(self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .04}))['status'], 'failed')
+        self.assertEqual(self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05}))['status'], 'failed')
         with self.assertRaises(Invalid) as refused:
-            self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .04})
+            self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05})
         self.assertEqual(str(refused.exception), paid.UNSURE)
         self.screens.release(self.pid, {'cutId': 'c2'})
-        self.assertEqual(self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .04}))['status'], 'succeeded')
+        self.assertEqual(self.wait(self.screens.sketch(self.pid, {'cutId': 'c2', 'confirmUsd': .05}))['status'], 'succeeded')
 
 
 if __name__ == '__main__':

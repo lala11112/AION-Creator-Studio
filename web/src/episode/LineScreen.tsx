@@ -6,7 +6,7 @@ import { RELEASE, UNCERTAIN, usdText } from "./gameKitRules";
 import JobProgress from "./JobProgress";
 import { acceptedClip, speakerLabel, type ScriptLine } from "./lineRules";
 import {
-  BUILT_NOTE, CAMERA_NAMES, DEV_WORDS, SCREEN_LIMIT, SKETCH_USD, cutAt, cutPlace, editable, hasCamera, offersSketch, screenProblem, sketchState,
+  BUILT_NOTE, CAMERA_NAMES, DEV_WORDS, SCREEN_LIMIT, cutAt, cutPlace, editable, hasCamera, offersSketch, pictureModel, screenProblem, sketchState,
 } from "./screenRules";
 import { sourceLabel } from "./ScriptStep";
 import { useEpisodeJob } from "./useEpisodeJob";
@@ -48,7 +48,10 @@ export default function LineScreen({ context, project, lines, line, me, locked =
   const cameraName = hasCamera(cut) ? CAMERA_NAMES.find((c) => c.id === cut.camera)?.label : "";
   const tag = [cutPlace(at.index, at.count), sourceLabel(cut.source), cameraName].filter(Boolean).join(" · ");
   const drawing = job.busy === "cut-sketch";
-  const canDraw = editable(cut) && offersSketch(context.currentSeries) && !clip;
+  // The price is the chosen picture model's (settings › 그림 모델); the engine asks for the same amount.
+  const drawer = pictureModel(context.settings);
+  const usd = drawer?.usd ?? 0;
+  const canDraw = editable(cut) && offersSketch(context.currentSeries) && !clip && !!drawer;
 
   function open() {
     setDraft(cut.content);
@@ -135,8 +138,8 @@ export default function LineScreen({ context, project, lines, line, me, locked =
       )}
       {canDraw && !editing && !drawing && drawn !== "unsure" && (asked !== null ? (
         <div className="ep-row">
-          <span className="ep-kit-quote">fal.ai에 <b>{usdText(SKETCH_USD)}</b>를 내고 이 화면을 그림 한 장으로 그려요. 그릴까요?</span>
-          <button className="ep-btn" type="button" onClick={() => payArmed(asked, Date.now()) && draw(SKETCH_USD)}>{usdText(SKETCH_USD)} 결제하고 그리기</button>
+          <span className="ep-kit-quote">fal.ai에 <b>{usdText(usd)}</b>를 내고 이 화면을 그림 한 장으로 그려요. 그릴까요? <small>그림 모델: {drawer?.name}</small></span>
+          <button className="ep-btn" type="button" onClick={() => payArmed(asked, Date.now()) && draw(usd)}>{usdText(usd)} 결제하고 그리기</button>
           <button className="ep-link" type="button" onClick={() => setAsked(null)}>취소</button>
         </div>
       ) : drawn === "fetch" ? (
@@ -147,7 +150,7 @@ export default function LineScreen({ context, project, lines, line, me, locked =
       ) : (
         <div className="ep-row">
           <button className="ep-btn ghost" type="button" disabled={locked} onClick={() => setAsked(Date.now())}>
-            {drawn === "none" ? "그림으로 미리 보기" : drawn === "stale" ? "고친 화면으로 다시 그리기" : "다시 그리기"} · {usdText(SKETCH_USD)}
+            {drawn === "none" ? "그림으로 미리 보기" : drawn === "stale" ? "고친 화면으로 다시 그리기" : "다시 그리기"} · {usdText(usd)}
           </button>
           {drawn === "none" && <small>AI가 이 화면을 그림 한 장으로 그려 줘요. 계획을 보는 용도라 영상에는 안 들어가요.</small>}
         </div>
